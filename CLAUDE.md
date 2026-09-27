@@ -15,22 +15,21 @@
 | AWS | account `677276113002`, region **`ap-southeast-1`** (luôn truyền `--region ap-southeast-1`) |
 | Amplify app word-rain (**đang dùng**) | ID `d2eu1mn2ux8xtn` (`word-rain-v2`), nhánh `main`, URL https://main.d2eu1mn2ux8xtn.amplifyapp.com — nối repo, **push `main` là tự deploy** |
 | Backend stack word-rain | `amplify-d2eu1mn2ux8xtn-main-branch-a76328653a` — bảng `WordSet/Word-igy63z6akfdvnp565snosapwue-NONE`, dữ liệu thật của học sinh |
-| App cũ (thôi dùng) | ID `d32yqkh16ilzqk`, stack `amplify-d32yqkh16ilzqk-main-branch-ee15bf4951` — deploy tay, không nối repo được. Dữ liệu đã chép sang app mới ngày 2026-09-27 |
-| Service role | `AmplifyWordRainServiceRole` (policy `AmplifyBackendDeployFullAccess`), gắn vào cả 2 app |
+| Service role | `AmplifyWordRainServiceRole` (policy `AmplifyBackendDeployFullAccess`), gắn vào app word-rain |
+
+App cũ `d32yqkh16ilzqk` (deploy tay, không nối repo được) đã chuyển dữ liệu sang app mới và bị xoá cùng stack của nó ngày 2026-09-27.
 
 Lịch sử chuyển app và các lỗi build đã gặp: xem `word-rain/DEPLOY.md`.
 
 ## 2. Quy tắc an toàn (bắt buộc)
 
 - **Không xoá nhánh `main` hay app `d2eu1mn2ux8xtn`.** Với Gen 2, xoá nhánh = xoá backend stack + bảng DynamoDB.
-- Không tự xoá app cũ `d32yqkh16ilzqk` — để người dùng tự làm khi đã yên tâm.
 - Lệnh xoá file/thư mục, đọc/ghi DynamoDB thật, hay đổi tài nguyên AWS có thể bị bộ phân loại quyền của Claude Code chặn. Nếu bị chặn: **không lách**, đưa người dùng đúng lệnh để họ tự chạy.
 - Không commit `word-rain/amplify_outputs.json`, `word-rain/.amplify/`, `*.tmp.mjs` (đã có trong `.gitignore`).
 - Không bao giờ in/ghi token GitHub của người dùng vào file hay commit.
 
 ## 3. Việc còn lại
 
-- **Xoá app cũ** (người dùng tự làm; đã chọn gửi link mới cho học sinh, không redirect): `aws amplify delete-app` + xoá stack cũ, xem cuối `word-rain/DEPLOY.md`. Sau khi xoá, gỡ các dòng về app cũ khỏi file này.
 - `wordCount` của Unit 1 (60, thực tế 64) và Unit 2 (15, thực tế 40) sẽ tự đúng khi người dùng lưu lại bài đó qua web — không cần sửa tay.
 - **Deploy reading-iellts** (khi người dùng yêu cầu): Amplify Console → Create new app → GitHub → `all-with-english`, nhánh `main` → tick **"My app is a monorepo"**, root `reading-iellts`. Nếu có route phía client thì thêm rewrite SPA giống word-rain.
 

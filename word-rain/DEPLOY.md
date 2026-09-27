@@ -6,7 +6,7 @@ Ghi lại toàn bộ lệnh đã chạy để deploy backend (Amplify Gen 2: Cog
 - **URL:** https://main.d2eu1mn2ux8xtn.amplifyapp.com
 - **Region:** ap-southeast-1
 - **Cách deploy:** tự động — app nối repo GitHub `AlecVOV/all-with-english` (monorepo, root `word-rain`), mỗi lần push `main` Amplify chạy `amplify.yml` ở gốc repo (backend `ampx pipeline-deploy` + frontend `npm run generate`). Không cần chạy tay lệnh nào.
-- **App cũ:** `d32yqkh16ilzqk` (deploy thủ công, không nối được repo vì Amplify đòi xoá nhánh `main` — tức là xoá luôn backend). Dữ liệu đã chép nguyên sang app mới ngày 2026-09-27 (3 bài, 153 từ, giữ nguyên ID). Các mục 1–7 bên dưới là lịch sử deploy tay của app cũ.
+- **App cũ:** `d32yqkh16ilzqk` (deploy thủ công, không nối được repo vì Amplify đòi xoá nhánh `main` — tức là xoá luôn backend). Dữ liệu đã chép nguyên sang app mới ngày 2026-09-27 (3 bài, 153 từ, giữ nguyên ID), sau đó app cũ và stack `amplify-d32yqkh16ilzqk-main-branch-ee15bf4951` đã bị xoá. Các mục 1–7 bên dưới là lịch sử deploy tay của app cũ.
 
 ## Chuyển sang app mới (2026-09-27)
 
@@ -140,7 +140,7 @@ aws amplify start-deployment --app-id d32yqkh16ilzqk --branch-name main --job-id
 
 ## Dọn dẹp tài nguyên (nếu muốn xoá hết, ví dụ ngừng dùng)
 
-Dùng để xoá **app cũ** `d32yqkh16ilzqk` khi không cần nữa. Stack của app cũ là `amplify-d32yqkh16ilzqk-main-branch-ee15bf4951`; đừng nhầm với stack của app mới (`amplify-d2eu1mn2ux8xtn-main-branch-…`).
+App cũ `d32yqkh16ilzqk` đã được xoá theo đúng cách này (2026-09-27). Với app đang dùng, xoá app/stack = **mất toàn bộ dữ liệu học sinh** — chỉ làm khi thật sự ngừng dùng.
 
 ```bash
 aws amplify delete-app --app-id d32yqkh16ilzqk --region ap-southeast-1
