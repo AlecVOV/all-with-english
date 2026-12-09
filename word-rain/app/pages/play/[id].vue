@@ -51,7 +51,12 @@ onMounted(load);
     <template v-else>
       <h1>{{ title }}</h1>
 
-      <div v-if="result" class="result-card">
+      <div v-if="words.length === 0" class="empty-card">
+        <p>Bài học này chưa có từ nào nên chưa chơi được.</p>
+        <NuxtLink class="btn primary" :to="`/edit/${wordSetId}`">Thêm từ cho bài này</NuxtLink>
+      </div>
+
+      <div v-else-if="result" class="result-card">
         <h2>Kết quả</h2>
         <p v-if="!result.completed" class="ended-early">Kết thúc sớm, còn {{ result.left }} từ chưa gõ được.</p>
         <p>✅ Số từ đúng: {{ result.score }}</p>
@@ -82,6 +87,12 @@ onMounted(load);
 }
 .error {
   color: #b91c1c;
+}
+.empty-card {
+  border: 1px solid #e5e5e5;
+  border-radius: 12px;
+  padding: 1.5rem;
+  text-align: center;
 }
 .result-card {
   border: 1px solid #e5e5e5;
