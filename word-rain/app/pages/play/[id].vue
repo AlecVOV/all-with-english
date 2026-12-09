@@ -43,30 +43,20 @@ onMounted(load);
 
 <template>
   <main class="page">
-    <NuxtLink to="/" class="back-link">← Danh sách bài học</NuxtLink>
+    <NuxtLink to="/" class="back-link">◄ Danh sách bài học</NuxtLink>
 
-    <p v-if="loading">Đang tải...</p>
-    <p v-else-if="error" class="error">{{ error }}</p>
+    <p v-if="loading" class="status" role="status">Đang tải<span class="blink">_</span></p>
+    <p v-else-if="error" class="alert" role="alert">{{ error }}</p>
 
     <template v-else>
-      <h1>{{ title }}</h1>
+      <h1 class="page-title">{{ title }}</h1>
 
-      <div v-if="words.length === 0" class="empty-card">
+      <PixelPanel v-if="words.length === 0" tone="sunken" class="empty">
         <p>Bài học này chưa có từ nào nên chưa chơi được.</p>
-        <NuxtLink class="btn primary" :to="`/edit/${wordSetId}`">Thêm từ cho bài này</NuxtLink>
-      </div>
+        <PixelButton variant="primary" :to="`/edit/${wordSetId}`">Thêm từ cho bài này</PixelButton>
+      </PixelPanel>
 
-      <div v-else-if="result" class="result-card">
-        <h2>Kết quả</h2>
-        <p v-if="!result.completed" class="ended-early">Kết thúc sớm, còn {{ result.left }} từ chưa gõ được.</p>
-        <p>✅ Số từ đúng: {{ result.score }}</p>
-        <p>❌ Số lần trượt: {{ result.misses }}</p>
-        <p>⏱️ Thời gian: {{ result.seconds }} giây</p>
-        <div class="result-actions">
-          <button class="btn primary" @click="playAgain">Chơi lại</button>
-          <NuxtLink class="btn" to="/">Về danh sách</NuxtLink>
-        </div>
-      </div>
+      <StageResult v-else-if="result" :result="result" @replay="playAgain" />
 
       <WordRainGame v-else :key="gameKey" :words="words" @finished="handleFinished" />
     </template>
@@ -74,54 +64,10 @@ onMounted(load);
 </template>
 
 <style scoped>
-.page {
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 2rem 1rem;
-}
-.back-link {
-  display: inline-block;
-  margin-bottom: 1rem;
-  color: #3b82f6;
-  text-decoration: none;
-}
-.error {
-  color: #b91c1c;
-}
-.empty-card {
-  border: 1px solid #e5e5e5;
-  border-radius: 12px;
-  padding: 1.5rem;
-  text-align: center;
-}
-.result-card {
-  border: 1px solid #e5e5e5;
-  border-radius: 12px;
-  padding: 1.5rem;
-  text-align: center;
-}
-.ended-early {
-  color: #92400e;
-}
-.result-actions {
+.empty {
   display: flex;
-  gap: 0.75rem;
-  justify-content: center;
-  margin-top: 1rem;
-}
-.btn {
-  padding: 0.6rem 1.2rem;
-  border-radius: 8px;
-  border: 1px solid #ccc;
-  background: white;
-  text-decoration: none;
-  color: #111;
-  cursor: pointer;
-  font-size: 1rem;
-}
-.btn.primary {
-  background: #16a34a;
-  color: white;
-  border-color: #16a34a;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-4);
 }
 </style>
