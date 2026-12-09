@@ -6,88 +6,88 @@ defineProps<{
     wordCount?: number | null;
     createdAt?: string | null;
   }>;
+  deletingId?: string | null;
 }>();
 
 const emit = defineEmits<{
   delete: [id: string];
 }>();
+
+const slot = (i: number) => `SLOT ${String(i + 1).padStart(2, '0')}`;
 </script>
 
 <template>
-  <ul class="word-set-list">
-    <li v-for="ws in wordSets" :key="ws.id" class="word-set-card">
-      <div class="info">
-        <h3>{{ ws.title }}</h3>
-        <p class="meta">
-          {{ ws.wordCount ?? 0 }} từ
-          <span v-if="ws.createdAt"> · {{ new Date(ws.createdAt).toLocaleDateString('vi-VN') }}</span>
-        </p>
-      </div>
-      <div class="actions">
-        <NuxtLink :to="`/play/${ws.id}`" class="btn play">Chơi</NuxtLink>
-        <NuxtLink :to="`/edit/${ws.id}`" class="btn edit">Sửa</NuxtLink>
-        <NuxtLink :to="`/review/${ws.id}`" class="btn review">Ôn flashcard</NuxtLink>
-        <button class="btn delete" @click="emit('delete', ws.id)">Xoá</button>
-      </div>
+  <ul class="slots">
+    <li v-for="(ws, i) in wordSets" :key="ws.id">
+      <PixelPanel as="article" :label="slot(i)" class="slot">
+        <div class="info">
+          <h2 class="title">{{ ws.title }}</h2>
+          <p class="meta">
+            <span class="count font-arcade">{{ ws.wordCount ?? 0 }}</span> từ
+            <span v-if="ws.createdAt"> · {{ new Date(ws.createdAt).toLocaleDateString('vi-VN') }}</span>
+          </p>
+        </div>
+        <div class="actions">
+          <PixelButton :to="`/play/${ws.id}`" variant="primary">▶ Chơi</PixelButton>
+          <PixelButton :to="`/review/${ws.id}`" variant="info">Ôn flashcard</PixelButton>
+          <PixelButton :to="`/edit/${ws.id}`" variant="secondary">Sửa</PixelButton>
+          <PixelButton
+            variant="danger"
+            :disabled="deletingId === ws.id"
+            :aria-label="`Xoá bài ${ws.title}`"
+            @click="emit('delete', ws.id)"
+          >
+            {{ deletingId === ws.id ? 'Đang xoá…' : 'Xoá' }}
+          </PixelButton>
+        </div>
+      </PixelPanel>
     </li>
   </ul>
 </template>
 
 <style scoped>
-.word-set-list {
+.slots {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: var(--sp-6);
 }
-.word-set-card {
+.slot {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 1rem;
-  padding: 1rem;
-  border: 1px solid #e5e5e5;
-  border-radius: 12px;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
 }
-.info h3 {
-  margin: 0 0 0.25rem;
+.info {
+  min-width: 0;
+  flex: 1 1 240px;
+}
+.title {
+  font-size: var(--fs-lg);
+  overflow-wrap: anywhere;
 }
 .meta {
-  margin: 0;
-  font-size: 0.85rem;
-  color: #666;
+  margin-top: var(--sp-1);
+  color: var(--color-text-muted);
+  font-size: var(--fs-md);
+}
+.count {
+  color: var(--color-accent);
+  font-size: var(--fs-arcade-sm);
 }
 .actions {
   display: flex;
-  gap: 0.5rem;
   flex-wrap: wrap;
+  gap: var(--sp-3);
 }
-.btn {
-  padding: 0.5rem 0.9rem;
-  border-radius: 8px;
-  font-size: 0.9rem;
-  text-decoration: none;
-  border: none;
-  cursor: pointer;
-  font-family: inherit;
-}
-.btn.play {
-  background: #3b82f6;
-  color: white;
-}
-.btn.edit {
-  background: #e5e7eb;
-  color: #111;
-}
-.btn.review {
-  background: #f59e0b;
-  color: white;
-}
-.btn.delete {
-  background: #fee2e2;
-  color: #b91c1c;
+@media (max-width: 480px) {
+  .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
 }
 </style>

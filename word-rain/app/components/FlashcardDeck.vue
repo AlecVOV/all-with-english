@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 
 interface Card {
   id: string;
@@ -10,6 +10,8 @@ interface Card {
 const props = defineProps<{
   cards: Card[];
 }>();
+
+const sound = useSound();
 
 const order = ref<number[]>(props.cards.map((_, i) => i));
 const index = ref(0);
@@ -30,6 +32,7 @@ function prev() {
 
 function flip() {
   flipped.value = !flipped.value;
+  sound.blip();
 }
 
 function shuffle() {
@@ -42,24 +45,61 @@ function shuffle() {
   index.value = 0;
   flipped.value = false;
 }
+
+// ←/→ change card from anywhere on the page, unless the student is typing.
+function handleKeydown(e: KeyboardEvent) {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const target = e.target as HTMLElement | null;
+  if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+  if (e.key === 'ArrowRight') {
+    e.preventDefault();
+    next();
+  } else if (e.key === 'ArrowLeft') {
+    e.preventDefault();
+    prev();
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', handleKeydown));
+onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
 </script>
 
 <template>
   <div class="deck">
-    <p class="progress">Thẻ {{ index + 1 }} / {{ total }}</p>
+    <p class="progress font-arcade" aria-live="polite">
+      <span class="sr-only">Thẻ</span> {{ String(index + 1).padStart(2, '0') }} / {{ String(total).padStart(2, '0') }}
+    </p>
 
-    <div class="card" :class="{ flipped }" @click="flip">
+    <div
+      class="card"
+      :class="{ flipped }"
+      role="button"
+      tabindex="0"
+      :aria-pressed="flipped"
+      :aria-label="flipped ? `Nghĩa: ${current?.meaning}. Bấm để xem từ` : `Từ: ${current?.term}. Bấm để xem nghĩa`"
+      @click="flip"
+      @keydown.enter.prevent="flip"
+      @keydown.space.prevent="flip"
+    >
       <div class="card-inner">
-        <div class="card-face front">{{ current?.term }}</div>
-        <div class="card-face back">{{ current?.meaning }}</div>
+        <div class="card-face front" :aria-hidden="flipped">
+          <span class="corner font-arcade" aria-hidden="true">EN</span>
+          <span class="card-text">{{ current?.term }}</span>
+          <span class="corner bottom font-arcade" aria-hidden="true">EN</span>
+        </div>
+        <div class="card-face back" :aria-hidden="!flipped">
+          <span class="corner font-arcade" aria-hidden="true">VI</span>
+          <span class="card-text">{{ current?.meaning }}</span>
+          <span class="corner bottom font-arcade" aria-hidden="true">VI</span>
+        </div>
       </div>
     </div>
-    <p class="hint">Bấm vào thẻ để lật</p>
+    <p class="hint">Chạm thẻ để lật<span class="keys"> · Space/Enter để lật, ← → để chuyển thẻ</span></p>
 
     <div class="controls">
-      <button @click="prev">← Trước</button>
-      <button @click="shuffle">🔀 Xáo trộn</button>
-      <button @click="next">Sau →</button>
+      <PixelButton @click="prev">◄ Trước</PixelButton>
+      <PixelButton variant="info" @click="shuffle">Xáo trộn</PixelButton>
+      <PixelButton @click="next">Sau ►</PixelButton>
     </div>
   </div>
 </template>
@@ -69,25 +109,34 @@ function shuffle() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 1rem;
+  gap: var(--sp-5);
 }
 .progress {
-  color: #666;
-  margin: 0;
+  font-size: var(--fs-arcade-md);
+  color: var(--color-accent);
 }
 .card {
   width: 100%;
-  max-width: 420px;
-  height: 260px;
+  max-width: 440px;
+  height: 280px;
   perspective: 1000px;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.card:focus-visible {
+  outline: var(--border) solid var(--color-focus);
+  outline-offset: 8px;
 }
 .card-inner {
   position: relative;
   width: 100%;
   height: 100%;
-  transition: transform 0.5s;
   transform-style: preserve-3d;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .card-inner {
+    transition: transform 0.4s steps(6);
+  }
 }
 .card.flipped .card-inner {
   transform: rotateY(180deg);
@@ -98,38 +147,63 @@ function shuffle() {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 1.5rem;
+  padding: var(--sp-10) var(--sp-6);
   text-align: center;
-  font-size: 1.5rem;
-  font-weight: 600;
-  border-radius: 16px;
   backface-visibility: hidden;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  border: var(--border) solid var(--color-shadow);
+  box-shadow:
+    inset 0 0 0 var(--border) var(--px-paper),
+    inset 0 0 0 calc(var(--border) * 2) var(--color-shadow),
+    var(--shadow-lg);
 }
 .card-face.front {
-  background: #3b82f6;
-  color: white;
+  background: var(--px-yellow);
+  color: var(--color-text-on-light);
 }
 .card-face.back {
-  background: #f59e0b;
-  color: white;
+  background: var(--px-cyan);
+  color: var(--color-text-on-light);
   transform: rotateY(180deg);
 }
+.card-text {
+  font-size: var(--fs-xl);
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+.corner {
+  position: absolute;
+  top: var(--sp-4);
+  left: var(--sp-4);
+  font-size: var(--fs-arcade-sm);
+}
+.corner.bottom {
+  top: auto;
+  left: auto;
+  bottom: var(--sp-4);
+  right: var(--sp-4);
+}
 .hint {
-  font-size: 0.85rem;
-  color: #999;
-  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--color-text-muted);
+  text-align: center;
 }
 .controls {
   display: flex;
-  gap: 0.75rem;
+  justify-content: center;
+  gap: var(--sp-3);
 }
-.controls button {
-  padding: 0.6rem 1.1rem;
-  border-radius: 8px;
-  border: 1px solid #ccc;
-  background: white;
-  cursor: pointer;
-  font-size: 0.95rem;
+@media (max-width: 480px) {
+  .controls {
+    gap: var(--sp-2);
+  }
+  .controls :deep(.px-btn) {
+    padding-inline: var(--sp-3);
+  }
+}
+/* keyboard shortcuts mean nothing on a touch-only phone */
+@media (hover: none) and (pointer: coarse) {
+  .keys {
+    display: none;
+  }
 }
 </style>

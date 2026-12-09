@@ -1,5 +1,6 @@
 import { generateClient } from 'aws-amplify/data';
 import type { Schema } from '../../amplify/data/resource';
+import { newRecordId, runInBatches, runOne, summarizeFailures } from '../utils/mutationBatch';
 
 const client = generateClient<Schema>();
 
@@ -61,27 +62,32 @@ async function listWordsOfSet(wordSetId: string): Promise<WordRecord[]> {
   return all;
 }
 
-async function createWords(wordSetId: string, words: WordInput[]) {
-  const results = await Promise.all(
-    words.map((w, index) =>
-      client.models.Word.create({
-        wordSetId,
-        term: w.term,
-        meaning: w.meaning,
-        order: index,
-      })
-    )
-  );
-  const failed = results.filter((r) => r.errors || !r.data);
-  if (failed.length) {
-    const detail = failed.flatMap((r) => r.errors ?? []).map((e) => e.message).join(', ');
-    throw new Error(`Không lưu được ${failed.length}/${words.length} từ${detail ? `: ${detail}` : ''}`);
-  }
-}
-
 export interface WordInput {
   term: string;
   meaning: string;
+}
+
+/**
+ * Creates every word with a client-generated id. Returns all the ids it tried,
+ * including failed ones: a "failed" create may still have landed if only its
+ * response was lost, so a rollback must try to delete those too.
+ */
+async function createWords(wordSetId: string, words: WordInput[]) {
+  const planned = words.map((w, index) => ({
+    id: newRecordId(),
+    wordSetId,
+    term: w.term,
+    meaning: w.meaning,
+    order: index,
+  }));
+  const { failed } = await runInBatches(planned, (w) => client.models.Word.create(w));
+  return { ids: planned.map((w) => w.id), failed };
+}
+
+/** Deletes words by id; returns the ones that could not be deleted. */
+async function deleteWords(ids: string[]) {
+  const { failed } = await runInBatches(ids, (id) => client.models.Word.delete({ id }));
+  return failed;
 }
 
 /**
@@ -90,27 +96,55 @@ export interface WordInput {
  * to keep the whole app inside Amplify Hosting + AppSync + DynamoDB free tier.
  */
 export function useWordSets() {
+  /**
+   * All or nothing: if any word fails to save, the words already written and
+   * the WordSet are deleted again, so no half-saved lesson (with a wrong
+   * wordCount) is left behind to be saved a second time as a duplicate.
+   */
   async function createWordSet(title: string, words: WordInput[]) {
-    const { data: wordSet, errors: setErrors } = await client.models.WordSet.create({
-      title,
-      wordCount: words.length,
-    });
-
-    if (setErrors || !wordSet) {
-      throw new Error(setErrors?.map((e) => e.message).join(', ') ?? 'Không tạo được bài học');
+    const wordSetId = newRecordId();
+    try {
+      await runOne(() => client.models.WordSet.create({ id: wordSetId, title, wordCount: words.length }));
+    } catch (e) {
+      throw new Error(`Không tạo được bài học (${(e as Error).message}), bấm lưu để thử lại.`);
     }
 
-    await createWords(wordSet.id, words);
+    const { ids, failed } = await createWords(wordSetId, words);
+    if (failed.length === 0) return { id: wordSetId, title, wordCount: words.length };
 
-    return wordSet;
+    const reason = `Không lưu được ${failed.length}/${words.length} từ (${summarizeFailures(failed)})`;
+    const leftover = await deleteWords(ids);
+    let setRemoved = false;
+    if (leftover.length === 0) {
+      try {
+        await runOne(() => client.models.WordSet.delete({ id: wordSetId }));
+        setRemoved = true;
+      } catch {
+        // reported below
+      }
+    }
+    if (setRemoved) throw new Error(`${reason}. Bài học chưa được tạo, bấm lưu để thử lại.`);
+    throw new Error(
+      `${reason}, và chưa dọn được bản lưu dở. Bài học có thể đang thiếu từ: hãy vào Sửa để lưu lại hoặc Xoá bài đó.`,
+    );
   }
 
+  /** Every lesson, newest first. A list call returns one page, so follow nextToken to the end. */
   async function listWordSets() {
-    const { data, errors } = await client.models.WordSet.list();
-    if (errors) {
-      throw new Error(errors.map((e) => e.message).join(', '));
-    }
-    return data.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+    const all: Schema['WordSet']['type'][] = [];
+    let nextToken: string | null | undefined = null;
+    do {
+      const page: Awaited<ReturnType<typeof client.models.WordSet.list>> = await client.models.WordSet.list({
+        limit: 1000,
+        nextToken,
+      });
+      if (page.errors?.length) {
+        throw new Error(page.errors.map((e) => e.message).join(', '));
+      }
+      all.push(...page.data);
+      nextToken = page.nextToken;
+    } while (nextToken);
+    return all.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
   }
 
   async function getWordSetWithWords(wordSetId: string) {
@@ -127,35 +161,55 @@ export function useWordSets() {
     };
   }
 
+  /**
+   * Replaces the whole word list (simplest way to handle add/remove/reorder;
+   * editing is rare, not a hot path). New words are written first and the old
+   * ones deleted only once every new word is saved, so a dropped connection
+   * can never leave the lesson empty: at worst it holds old + new words, and
+   * saving again cleans that up (the old leftovers are re-read and deleted).
+   */
   async function updateWordSet(wordSetId: string, title: string, words: WordInput[]) {
-    const { errors: setErrors } = await client.models.WordSet.update({
-      id: wordSetId,
-      title,
-      wordCount: words.length,
-    });
-    if (setErrors) {
-      throw new Error(setErrors.map((e) => e.message).join(', '));
-    }
-
     const existingWords = await listWordsOfSet(wordSetId);
 
-    // Simplest correct way to reconcile add/remove/reorder: replace all words.
-    // Lesson word counts are small, and editing is infrequent (unlike gameplay),
-    // so this stays well within the "avoid needless writes" guidance for hot paths.
-    await Promise.all(existingWords.map((w) => client.models.Word.delete({ id: w.id })));
+    const { ids: newIds, failed } = await createWords(wordSetId, words);
+    if (failed.length > 0) {
+      const leftover = await deleteWords(newIds);
+      const reason = `Không lưu được ${failed.length}/${words.length} từ (${summarizeFailures(failed)})`;
+      if (leftover.length === 0) throw new Error(`${reason}. Bài học vẫn giữ nguyên như cũ, bấm lưu để thử lại.`);
+      throw new Error(`${reason}. Bài học có thể đang lẫn vài từ mới, bấm lưu lại để sửa.`);
+    }
 
-    await createWords(wordSetId, words);
+    try {
+      await runOne(() => client.models.WordSet.update({ id: wordSetId, title, wordCount: words.length }));
+    } catch (e) {
+      const leftover = await deleteWords(newIds);
+      const reason = `Không cập nhật được bài học (${(e as Error).message})`;
+      if (leftover.length === 0) throw new Error(`${reason}. Bài học vẫn giữ nguyên như cũ, bấm lưu để thử lại.`);
+      throw new Error(`${reason}. Bài học có thể đang lẫn vài từ mới, bấm lưu lại để sửa.`);
+    }
+
+    const notDeleted = await deleteWords(existingWords.map((w) => w.id));
+    if (notDeleted.length > 0) {
+      throw new Error(
+        `Đã lưu danh sách mới, nhưng còn ${notDeleted.length} từ cũ chưa xoá được (${summarizeFailures(notDeleted)}). ` +
+          'Bấm lưu lại một lần nữa để dọn.',
+      );
+    }
   }
 
+  /** Deletes the words first; the WordSet goes only if every word is gone, so no Word is orphaned. */
   async function deleteWordSet(wordSetId: string) {
     const words = await listWordsOfSet(wordSetId);
 
-    await Promise.all(words.map((w) => client.models.Word.delete({ id: w.id })));
-
-    const { errors } = await client.models.WordSet.delete({ id: wordSetId });
-    if (errors) {
-      throw new Error(errors.map((e) => e.message).join(', '));
+    const notDeleted = await deleteWords(words.map((w) => w.id));
+    if (notDeleted.length > 0) {
+      throw new Error(
+        `Không xoá được ${notDeleted.length}/${words.length} từ (${summarizeFailures(notDeleted)}). ` +
+          'Bài học chưa bị xoá, thử lại sau.',
+      );
     }
+
+    await runOne(() => client.models.WordSet.delete({ id: wordSetId }));
   }
 
   return {

@@ -7,11 +7,14 @@
     "dev": "nuxt dev",
     "generate": "nuxt generate",
     "preview": "nuxt preview",
+    "test": "vitest run",
     "postinstall": "nuxt prepare",
     "sandbox": "ampx sandbox",
     "amplify:deploy": "ampx pipeline-deploy --branch main --app-id $AMPLIFY_APP_ID"
   },
   "dependencies": {
+    "@fontsource/press-start-2p": "^5.3.1",
+    "@fontsource/vt323": "^5.3.1",
     "aws-amplify": "^6.22.0",
     "nuxt": "^4.5.2",
     "vue": "^3.5.43",
@@ -21,6 +24,7 @@
     "@aws-amplify/backend": "^1.25.1",
     "@aws-amplify/backend-cli": "^1.10.0",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^3.2.7"
   }
 }

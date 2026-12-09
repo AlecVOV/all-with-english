@@ -1,0 +1,156 @@
+<script setup lang="ts">
+import { ref, onMounted, onBeforeUnmount } from 'vue';
+import type { GameResult } from './WordRainGame.vue';
+
+const props = defineProps<{
+  result: GameResult;
+}>();
+
+const emit = defineEmits<{
+  replay: [];
+}>();
+
+const sound = useSound();
+const shownScore = ref(0);
+const replayRef = ref<{ focus: () => void } | null>(null);
+let rafId: number | null = null;
+
+const pad = (n: number, width: number) => String(n).padStart(width, '0');
+const time = (s: number) => `${pad(Math.floor(s / 60), 2)}:${pad(s % 60, 2)}`;
+
+// Count the score up like an arcade tally; jump straight to it if the player
+// prefers reduced motion.
+function countUp() {
+  const target = props.result.score;
+  if (target === 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    shownScore.value = target;
+    return;
+  }
+  const duration = Math.min(1500, 300 + target * 40);
+  const start = performance.now();
+  const step = (now: number) => {
+    const t = Math.min(1, (now - start) / duration);
+    const next = Math.round(target * t);
+    if (next !== shownScore.value) {
+      shownScore.value = next;
+      sound.key();
+    }
+    if (t < 1) rafId = requestAnimationFrame(step);
+  };
+  rafId = requestAnimationFrame(step);
+}
+
+onMounted(() => {
+  if (props.result.completed) sound.clear();
+  else sound.miss();
+  countUp();
+  replayRef.value?.focus();
+});
+
+onBeforeUnmount(() => {
+  if (rafId !== null) cancelAnimationFrame(rafId);
+});
+</script>
+
+<template>
+  <PixelPanel tone="accent" class="result" aria-labelledby="result-title">
+    <h2 id="result-title" class="headline font-arcade" :class="{ over: !result.completed }">
+      {{ result.completed ? 'STAGE CLEAR!' : 'GAME OVER' }}
+    </h2>
+    <p v-if="result.completed" class="sub">Xuất sắc! Bạn đã gõ đúng hết các từ.</p>
+    <p v-else class="sub ended-early">Kết thúc sớm, còn {{ result.left }} từ chưa gõ được.</p>
+
+    <dl class="tally">
+      <div class="row">
+        <dt class="font-arcade">SCORE</dt>
+        <dd class="font-arcade score" aria-live="off">
+          <span class="sr-only">{{ result.score }} từ đúng</span>
+          <span aria-hidden="true">{{ pad(shownScore, 4) }}</span>
+        </dd>
+      </div>
+      <div class="row">
+        <dt class="font-arcade">MISS</dt>
+        <dd class="font-arcade miss">
+          <span class="sr-only">{{ result.misses }} lần trượt</span>
+          <span aria-hidden="true">{{ pad(result.misses, 2) }}</span>
+        </dd>
+      </div>
+      <div class="row">
+        <dt class="font-arcade">TIME</dt>
+        <dd class="font-arcade">
+          <span class="sr-only">{{ result.seconds }} giây</span>
+          <span aria-hidden="true">{{ time(result.seconds) }}</span>
+        </dd>
+      </div>
+    </dl>
+
+    <div class="actions">
+      <PixelButton ref="replayRef" variant="primary" size="lg" @click="emit('replay')">▶ Chơi lại</PixelButton>
+      <PixelButton to="/" size="lg">Về danh sách</PixelButton>
+    </div>
+  </PixelPanel>
+</template>
+
+<style scoped>
+.result {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-5);
+  padding: var(--sp-10) var(--sp-4);
+  text-align: center;
+  background-color: var(--color-surface-sunken);
+  background-image: var(--pattern-stars);
+}
+.headline {
+  font-size: var(--fs-arcade-xl);
+  line-height: 1.3;
+  color: var(--color-success);
+  text-shadow: 4px 4px 0 var(--color-shadow);
+}
+.headline.over {
+  color: var(--color-danger);
+}
+.sub {
+  font-size: var(--fs-md);
+}
+.ended-early {
+  color: var(--px-orange);
+}
+.tally {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  width: min(100%, 320px);
+  margin: 0;
+}
+.row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding-bottom: var(--sp-2);
+  border-bottom: 2px dashed var(--color-border-dim);
+}
+dt {
+  color: var(--color-text-muted);
+  font-size: var(--fs-arcade-sm);
+}
+dd {
+  margin: 0;
+  color: var(--color-accent);
+  font-size: var(--fs-arcade-md);
+}
+dd.score {
+  font-size: var(--fs-arcade-lg);
+}
+dd.miss {
+  color: var(--color-danger);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-4);
+}
+</style>

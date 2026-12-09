@@ -42,11 +42,11 @@ onMounted(load);
 
 <template>
   <main class="page">
-    <NuxtLink to="/" class="back-link">← Danh sách bài học</NuxtLink>
-    <h1>Sửa bài học</h1>
+    <NuxtLink to="/" class="back-link">◄ Danh sách bài học</NuxtLink>
+    <h1 class="page-title">Sửa bài học</h1>
 
-    <p v-if="loading">Đang tải...</p>
-    <p v-else-if="loadError" class="error">{{ loadError }}</p>
+    <p v-if="loading" class="status" role="status">Đang tải<span class="blink">_</span></p>
+    <p v-else-if="loadError" class="alert" role="alert">{{ loadError }}</p>
     <WordSetForm
       v-else
       ref="formRef"
@@ -57,23 +57,3 @@ onMounted(load);
     />
   </main>
 </template>
-
-<style scoped>
-.page {
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 2rem 1rem;
-}
-.back-link {
-  display: inline-block;
-  margin-bottom: 1rem;
-  color: #3b82f6;
-  text-decoration: none;
-}
-h1 {
-  margin-bottom: 1.5rem;
-}
-.error {
-  color: #b91c1c;
-}
-</style>

@@ -30,31 +30,16 @@ onMounted(load);
 
 <template>
   <main class="page">
-    <NuxtLink to="/" class="back-link">← Danh sách bài học</NuxtLink>
+    <NuxtLink to="/" class="back-link">◄ Danh sách bài học</NuxtLink>
 
-    <p v-if="loading">Đang tải...</p>
-    <p v-else-if="error" class="error">{{ error }}</p>
+    <p v-if="loading" class="status" role="status">Đang tải<span class="blink">_</span></p>
+    <p v-else-if="error" class="alert" role="alert">{{ error }}</p>
     <template v-else>
-      <h1>{{ title }}</h1>
+      <h1 class="page-title">{{ title }}</h1>
       <FlashcardDeck v-if="cards.length" :cards="cards" />
-      <p v-else>Bài học chưa có từ nào.</p>
+      <PixelPanel v-else tone="sunken">
+        <p>Bài học chưa có từ nào.</p>
+      </PixelPanel>
     </template>
   </main>
 </template>
-
-<style scoped>
-.page {
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 2rem 1rem;
-}
-.back-link {
-  display: inline-block;
-  margin-bottom: 1rem;
-  color: #3b82f6;
-  text-decoration: none;
-}
-.error {
-  color: #b91c1c;
-}
-</style>
