@@ -54,10 +54,30 @@ export function isPrefixMatch(term: string, typed: string): boolean {
 /** Minimum horizontal distance (in % of the field) between two consecutive words. */
 export const MIN_X_GAP = 30;
 
+/**
+ * Students found the original "slow" (3.5 %/s) already fast, so it is now
+ * "fast", and medium/slow fall slower still. Spawn intervals grow with the
+ * fall time so a slow round isn't crowded with words.
+ * Time for a word to cross the field at the start of a round:
+ * fast ≈ 29 s, medium ≈ 42 s, slow ≈ 63 s.
+ */
+/**
+ * What the target block shows while the student types: the typed part of the
+ * term, then one "_" per letter still to type. Spaces, hyphens and apostrophes
+ * stay visible ("look after" + "lo" → "lo__ _____", "don't" + "do" → "do_'_").
+ * Returns null when the typed text is not the start of the term.
+ */
+export function maskTerm(term: string, typed: string): string | null {
+  if (!isPrefixMatch(term, typed)) return null;
+  const t = normalizeAnswer(term);
+  const done = normalizeAnswer(typed).length;
+  return t.slice(0, done) + t.slice(done).replace(/[^\s'\-]/g, '_');
+}
+
 export const SPEED_PRESETS: Record<GameSpeed, SpeedPreset> = {
-  slow: { base: 3.5, step: 0.18, spawnIntervalMs: 3200 },
-  medium: { base: 6, step: 0.3, spawnIntervalMs: 2200 },
-  fast: { base: 9, step: 0.45, spawnIntervalMs: 1600 },
+  slow: { base: 1.6, step: 0.08, spawnIntervalMs: 4600 },
+  medium: { base: 2.4, step: 0.12, spawnIntervalMs: 3800 },
+  fast: { base: 3.5, step: 0.18, spawnIntervalMs: 3200 },
 };
 
 /**
