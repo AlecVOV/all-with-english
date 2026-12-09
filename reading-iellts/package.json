@@ -14,6 +14,8 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource/press-start-2p": "^5.3.1",
+    "@fontsource/vt323": "^5.3.1",
     "marked": "^12.0.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"

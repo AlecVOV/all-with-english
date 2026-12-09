@@ -51,6 +51,31 @@
     @apply cursor-not-allowed opacity-50;
   }
 
+  /* ---- Lớp pixel nhẹ (chỉ màn chọn đề + đầu màn kết quả, xem tokens.css) --
+     VT323/Press Start 2P chỉ có một độ đậm: đặt font-normal và tắt bold giả,
+     nếu không trình duyệt tự "tô đậm" làm nhoè nét pixel. */
+  .font-px {
+    @apply font-pixel font-normal;
+    font-synthesis: none;
+  }
+  .font-arc {
+    @apply font-arcade font-normal tabular-nums;
+    font-synthesis: none;
+  }
+  /* Nút pixel: thêm vào sau .btn + biến thể màu. Nhấn thì "lún" xuống —
+     chuyển động duy nhất, và chỉ là phản hồi cho thao tác của người dùng. */
+  .btn-px {
+    @apply font-px rounded-px border-px3 border-ink text-px-md shadow-px-sm;
+    padding-block: 0.3rem;
+  }
+  .btn-px:active:not(:disabled) {
+    @apply translate-x-0.5 translate-y-0.5 shadow-none;
+  }
+  /* Khung pixel: viền dày, góc vuông, bóng cứng */
+  .card-px {
+    @apply rounded-px border-px3 border-ink bg-surface shadow-px;
+  }
+
   /* ---- Ô nhập ----------------------------------------------------- */
   .field {
     @apply rounded border border-line-field bg-surface px-2 py-1 text-ink;

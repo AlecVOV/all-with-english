@@ -87,6 +87,32 @@
   --sh-pop: 0 4px 14px rgb(36 34 32 / 0.16);
   --sh-dialog: 0 12px 32px rgb(36 34 32 / 0.24);
 
+  /* ---- Pixel: lớp trang trí NHẸ ------------------------------------
+     Chỉ dùng ở màn chọn đề / màn bắt đầu và phần đầu + thẻ điểm của màn kết
+     quả. KHÔNG dùng trong khung thi (ExamShell, PassagePane, QuestionPane,
+     BottomNav, component câu hỏi) — khung thi phải giống máy thi thật.
+     Font pixel chỉ cho tiêu đề, nút, con số điểm; mô tả và intro giữ font thường.
+     Không thêm màu mới: bóng cứng dùng --c-ink (15.9:1 trên trắng), nên mọi
+     cặp chữ/nền vẫn là các cặp đã đo ở trên. */
+  /* VT323: có subset vietnamese, đã đo cmap: đủ dấu tiếng Việt và ā ś ī Đ
+     trong tên đề (thiếu ṣ ṇ — trình duyệt mượn font kế tiếp cho riêng glyph đó). */
+  --font-pixel: 'VT323', 'Cascadia Mono', Consolas, monospace;
+  /* Press Start 2P: KHÔNG có dấu tiếng Việt → chỉ cho số và chữ ASCII. */
+  --font-arcade: 'Press Start 2P', 'VT323', monospace;
+  /* VT323 nhỏ con so với cỡ chữ: 22px VT323 ≈ chữ thường 15–16px. */
+  --fs-px-md: 1.375rem; /* 22 — nút */
+  --fs-px-lg: 1.75rem; /* 28 — tiêu đề thẻ đề */
+  --fs-px-xl: 2.25rem; /* 36 — tiêu đề màn */
+  /* Press Start 2P to bề ngang: 12px đã đọc rõ; sàn vẫn là 12px. */
+  --fs-arcade-sm: 0.75rem; /* 12 */
+  --fs-arcade-md: 1rem; /* 16 */
+  --fs-arcade-lg: 1.5rem; /* 24 */
+  --fs-arcade-xl: 2rem; /* 32 — số điểm */
+  --bw-px: 3px; /* viền dày, màu --c-ink */
+  --r-px: 0; /* góc vuông cho khối pixel */
+  --sh-px: 4px 4px 0 var(--c-ink); /* bóng cứng, không blur */
+  --sh-px-sm: 2px 2px 0 var(--c-ink);
+
   /* ---- Focus: một kiểu duy nhất cho toàn app ---------------------- */
   --focus-w: 2px;
   --focus-c: var(--c-accent);
