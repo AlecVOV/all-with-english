@@ -6,8 +6,18 @@ const props = defineProps<{
   words: GameWord[];
 }>();
 
+export interface GameResult {
+  score: number;
+  misses: number;
+  seconds: number;
+  /** false when the player ended the round early */
+  completed: boolean;
+  /** words not yet typed correctly when the round ended */
+  left: number;
+}
+
 const emit = defineEmits<{
-  finished: [{ score: number; misses: number; seconds: number }];
+  finished: [GameResult];
 }>();
 
 const SPEED_KEY = 'wordrain:speed';
@@ -30,6 +40,7 @@ function loadSavedSpeed(): GameSpeed {
 const game = useGameState();
 const typed = ref('');
 const inputRef = ref<HTMLInputElement | null>(null);
+const resumeRef = ref<HTMLButtonElement | null>(null);
 const shake = ref(false);
 const started = ref(false);
 const selectedSpeed = ref<GameSpeed>(loadSavedSpeed());
@@ -56,11 +67,7 @@ function loop(ts: number) {
   game.tick(dt);
 
   if (game.isFinished.value) {
-    emit('finished', {
-      score: game.score.value,
-      misses: game.misses.value,
-      seconds: game.elapsedSeconds.value,
-    });
+    emitFinished(0);
     return;
   }
 
@@ -72,9 +79,29 @@ function loop(ts: number) {
   rafId = requestAnimationFrame(loop);
 }
 
+function emitFinished(left: number) {
+  emit('finished', {
+    score: game.score.value,
+    misses: game.misses.value,
+    seconds: game.elapsedSeconds.value,
+    completed: game.isCompleted.value,
+    left,
+  });
+}
+
 function pauseGame() {
   game.pause();
   stopLoop();
+  nextTick(() => resumeRef.value?.focus());
+}
+
+// Missed words go back into the queue forever, so a word the student cannot
+// type would otherwise keep the round going with no way to see the results.
+function quitGame() {
+  const left = game.remaining.value.length + game.falling.value.length;
+  stopLoop();
+  game.finish(false);
+  emitFinished(left);
 }
 
 function resumeGame() {
@@ -160,7 +187,8 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 
         <div v-if="game.isPaused.value" class="pause-overlay" role="dialog" aria-modal="true" aria-labelledby="pause-title">
           <p id="pause-title" class="pause-title">Tạm dừng</p>
-          <button type="button" class="pause-btn" @click="resumeGame">Chơi tiếp</button>
+          <button ref="resumeRef" type="button" class="pause-btn" @click="resumeGame">Chơi tiếp</button>
+          <button type="button" class="pause-btn secondary" @click="quitGame">Kết thúc, xem kết quả</button>
         </div>
       </div>
 
@@ -173,6 +201,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           placeholder="Gõ từ tiếng Anh..."
         />
         <button type="submit">Gửi</button>
+        <button type="button" class="quit-btn" @click="pauseGame">Kết thúc</button>
       </form>
     </template>
   </div>
@@ -275,6 +304,16 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   font-weight: 600;
   font-size: 1rem;
   cursor: pointer;
+}
+.pause-btn.secondary {
+  background: white;
+  color: #1e3a8a;
+  border: 2px solid #93c5fd;
+}
+.input-row .quit-btn {
+  background: white;
+  color: #b91c1c;
+  border: 2px solid #fca5a5;
 }
 .input-row {
   display: flex;

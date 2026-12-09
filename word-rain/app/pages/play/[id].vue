@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue';
 import type { GameWord } from '../../composables/useGameState';
+import type { GameResult } from '../../components/WordRainGame.vue';
 
 const route = useRoute();
 const { getWordSetWithWords } = useWordSets();
@@ -9,7 +10,7 @@ const title = ref('');
 const words = ref<GameWord[]>([]);
 const loading = ref(true);
 const error = ref('');
-const result = ref<{ score: number; misses: number; seconds: number } | null>(null);
+const result = ref<GameResult | null>(null);
 const gameKey = ref(0); // bump to force-remount the game component on replay
 
 const wordSetId = computed(() => String(route.params.id));
@@ -28,7 +29,7 @@ async function load() {
   }
 }
 
-function handleFinished(r: { score: number; misses: number; seconds: number }) {
+function handleFinished(r: GameResult) {
   result.value = r;
 }
 
@@ -52,6 +53,7 @@ onMounted(load);
 
       <div v-if="result" class="result-card">
         <h2>Kết quả</h2>
+        <p v-if="!result.completed" class="ended-early">Kết thúc sớm, còn {{ result.left }} từ chưa gõ được.</p>
         <p>✅ Số từ đúng: {{ result.score }}</p>
         <p>❌ Số lần trượt: {{ result.misses }}</p>
         <p>⏱️ Thời gian: {{ result.seconds }} giây</p>
@@ -86,6 +88,9 @@ onMounted(load);
   border-radius: 12px;
   padding: 1.5rem;
   text-align: center;
+}
+.ended-early {
+  color: #92400e;
 }
 .result-actions {
   display: flex;

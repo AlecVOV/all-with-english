@@ -28,6 +28,23 @@ interface SpeedPreset {
  */
 export const MAX_TICK_SECONDS = 0.1;
 
+/**
+ * Canonical form used to compare what was typed with a term. Phone keyboards
+ * "smart"-replace punctuation (iOS turns ' into ’), which would make a word
+ * like "don't" impossible to type, so curly quotes and dash variants are
+ * folded to ASCII; spaces are collapsed and case is ignored.
+ */
+export function normalizeAnswer(text: string): string {
+  return text
+    .normalize('NFC')
+    .replace(/[‘’‚‛′ʼ`´]/g, "'")
+    .replace(/[“”„‟″]/g, '"')
+    .replace(/[‐-―−]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 export const SPEED_PRESETS: Record<GameSpeed, SpeedPreset> = {
   slow: { base: 3.5, step: 0.18, spawnIntervalMs: 3200 },
   medium: { base: 6, step: 0.3, spawnIntervalMs: 2200 },
@@ -48,6 +65,8 @@ export function useGameState() {
   const finishedAt = ref<number | null>(null);
   const isRunning = ref(false);
   const isPaused = ref(false);
+  /** True when the round ended because every word was typed, false if the player quit. */
+  const isCompleted = ref(false);
 
   let fallCounter = 0;
   let spawnTimer: ReturnType<typeof setInterval> | null = null;
@@ -107,6 +126,7 @@ export function useGameState() {
     finishedAt.value = null;
     isRunning.value = true;
     isPaused.value = false;
+    isCompleted.value = false;
     pausedAt = null;
     pausedTotalMs = 0;
     fallCounter = 0;
@@ -131,7 +151,8 @@ export function useGameState() {
     startSpawning();
   }
 
-  function finish() {
+  function finish(completed = false) {
+    isCompleted.value = completed;
     if (pausedAt !== null) pausedTotalMs += Date.now() - pausedAt;
     pausedAt = null;
     isPaused.value = false;
@@ -167,17 +188,18 @@ export function useGameState() {
       falling.value.length === 0 &&
       isRunning.value
     ) {
-      finish();
+      finish(true);
     }
   }
 
   /** Try to match typed text against currently falling words (closest to bottom wins). */
   function submit(typed: string): boolean {
-    const normalized = typed.trim().toLowerCase();
+    if (!isRunning.value || isPaused.value) return false;
+    const normalized = normalizeAnswer(typed);
     if (!normalized) return false;
 
     const candidates = falling.value
-      .filter((w) => w.term.trim().toLowerCase() === normalized)
+      .filter((w) => normalizeAnswer(w.term) === normalized)
       .sort((a, b) => b.y - a.y);
 
     const hit = candidates[0];
@@ -191,7 +213,7 @@ export function useGameState() {
       falling.value.length === 0 &&
       isRunning.value
     ) {
-      finish();
+      finish(true);
     }
 
     return true;
@@ -208,6 +230,7 @@ export function useGameState() {
     finishedAt.value = null;
     isRunning.value = false;
     isPaused.value = false;
+    isCompleted.value = false;
     pausedAt = null;
     pausedTotalMs = 0;
   }
@@ -220,6 +243,7 @@ export function useGameState() {
     misses,
     isRunning,
     isPaused,
+    isCompleted,
     isFinished,
     elapsedSeconds,
     start,
