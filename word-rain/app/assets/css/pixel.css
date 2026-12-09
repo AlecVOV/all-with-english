@@ -1,0 +1,243 @@
+/*
+ * Word Rain pixel design system.
+ * Components use these variables only — no raw hex values elsewhere.
+ *
+ * Contrast (WCAG, measured): paper/navy 11.5, paper/night 14.7, mist/navy 6.2,
+ * mist/night 7.9, yellow/navy 9.1, red/night 5.6, ink/yellow 13.4,
+ * ink/lime 12.0, ink/cyan 10.8, paper/crimson 6.0, ink/mist 9.1.
+ * --px-slate, --px-green and --px-blue are below 4.5:1 for text: use them
+ * only for borders and decoration.
+ */
+
+:root {
+  /* 16-color palette */
+  --px-black: #05060d;
+  --px-ink: #0b0d1a;
+  --px-night: #171b36;
+  --px-navy: #252c5c;
+  --px-steel: #3d4785;
+  --px-slate: #6b74a8;
+  --px-mist: #a9b0d6;
+  --px-paper: #f4efe1;
+  --px-red: #ff5a6e;
+  --px-crimson: #b3142f;
+  --px-orange: #ff9e3d;
+  --px-yellow: #ffd23f;
+  --px-lime: #7ce35b;
+  --px-green: #1f8a4c;
+  --px-cyan: #4fd1ee;
+  --px-blue: #3a64e0;
+
+  /* roles */
+  --color-bg: var(--px-night);
+  --color-bg-grid: var(--px-ink);
+  --color-surface: var(--px-navy);
+  --color-surface-sunken: var(--px-ink);
+  --color-border: var(--px-paper);
+  --color-border-dim: var(--px-steel);
+  --color-shadow: var(--px-black);
+  --color-text: var(--px-paper);
+  --color-text-muted: var(--px-mist);
+  --color-text-on-light: var(--px-ink);
+  --color-accent: var(--px-yellow);
+  --color-danger: var(--px-red);
+  --color-danger-bg: var(--px-crimson);
+  --color-success: var(--px-lime);
+  --color-info: var(--px-cyan);
+  --color-focus: var(--px-yellow);
+  --color-scanline: rgb(5 6 13 / 0.22); /* black at 22% */
+
+  /* spacing: multiples of 4px */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 48px;
+  --sp-16: 64px;
+
+  /* shape */
+  --border: 4px;
+  --shadow: 4px 4px 0 var(--color-shadow);
+  --shadow-lg: 8px 8px 0 var(--color-shadow);
+  --bevel: inset -4px -4px 0 rgb(0 0 0 / 0.3), inset 4px 4px 0 rgb(255 255 255 / 0.3);
+
+  /*
+   * Fonts. VT323 has a real Vietnamese subset (checked on Fontsource /
+   * Google Fonts and rendered); Press Start 2P has none, so it is used only
+   * for numbers and English words (logo, HUD, arcade titles).
+   */
+  --font-pixel: 'VT323', ui-monospace, 'Cascadia Mono', Menlo, monospace;
+  --font-arcade: 'Press Start 2P', 'VT323', ui-monospace, monospace;
+  --font-read: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+  /* VT323 is small for its size: never set Vietnamese text below --fs-sm */
+  --fs-sm: 20px;
+  --fs-md: 24px;
+  --fs-lg: 32px;
+  --fs-xl: 44px;
+  --fs-arcade-xs: 8px;
+  --fs-arcade-sm: 12px;
+  --fs-arcade-md: 16px;
+  --fs-arcade-lg: 24px;
+  --fs-arcade-xl: 32px;
+  --fs-read: 16px;
+
+  /*
+   * Decorative tiles for the game field (colors are palette values, URL-encoded):
+   * rain = steel 2x8 drops, stars = mist/yellow 2x2 dots.
+   */
+  --pattern-rain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' shape-rendering='crispEdges'%3E%3Cg fill='%233d4785'%3E%3Crect x='6' y='4' width='2' height='8'/%3E%3Crect x='38' y='30' width='2' height='8'/%3E%3Crect x='70' y='12' width='2' height='8'/%3E%3Crect x='22' y='60' width='2' height='8'/%3E%3Crect x='56' y='74' width='2' height='8'/%3E%3Crect x='86' y='50' width='2' height='8'/%3E%3C/g%3E%3C/svg%3E");
+  --pattern-stars: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128' shape-rendering='crispEdges'%3E%3Cg fill='%23a9b0d6' fill-opacity='.55'%3E%3Crect x='12' y='18' width='2' height='2'/%3E%3Crect x='90' y='40' width='2' height='2'/%3E%3Crect x='50' y='96' width='2' height='2'/%3E%3Crect x='116' y='110' width='2' height='2'/%3E%3C/g%3E%3Crect x='70' y='8' width='2' height='2' fill='%23ffd23f' fill-opacity='.7'/%3E%3Crect x='28' y='70' width='2' height='2' fill='%234fd1ee' fill-opacity='.6'/%3E%3C/svg%3E");
+
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  border-radius: 0;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background-color: var(--color-bg);
+  /* 8px pixel grid */
+  background-image:
+    linear-gradient(var(--color-bg-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-bg-grid) 1px, transparent 1px);
+  background-size: 8px 8px;
+  color: var(--color-text);
+  font-family: var(--font-pixel);
+  font-size: var(--fs-md);
+  line-height: 1.2;
+  font-size-adjust: from-font;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: 400;
+  line-height: 1.1;
+}
+
+p {
+  margin: 0;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: var(--border) solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--color-accent);
+  color: var(--color-text-on-light);
+}
+
+/* ---------- shared helpers ---------- */
+
+.page {
+  max-width: 800px;
+  margin: 0 auto;
+  /* top padding clears the fixed sound toggle in the corner */
+  padding: var(--sp-16) var(--sp-4) var(--sp-12);
+}
+
+.font-arcade {
+  font-family: var(--font-arcade);
+  letter-spacing: 0;
+  /* body's from-font value is VT323's small x-height ratio; inherited here
+     it would shrink Press Start 2P (tall x-height) to a fraction of its size */
+  font-size-adjust: none;
+}
+
+.font-read {
+  font-family: var(--font-read);
+}
+
+.text-muted {
+  color: var(--color-text-muted);
+}
+
+.text-danger {
+  color: var(--color-danger);
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-4);
+  color: var(--color-info);
+  font-size: var(--fs-md);
+  text-decoration: none;
+}
+.back-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.page-title {
+  font-size: var(--fs-xl);
+  margin-bottom: var(--sp-4);
+  text-shadow: 4px 4px 0 var(--color-shadow);
+  overflow-wrap: anywhere;
+}
+
+.status {
+  font-size: var(--fs-md);
+  color: var(--color-text-muted);
+}
+
+.alert {
+  padding: var(--sp-3) var(--sp-4);
+  border: var(--border) solid var(--color-danger);
+  background: var(--color-surface-sunken);
+  color: var(--color-danger);
+  font-size: var(--fs-md);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* blinking "INSERT COIN" style text — once a second, opt-in to motion */
+@keyframes px-blink {
+  50% {
+    opacity: 0;
+  }
+}
+/* html.fx-off is set by the in-game "Hiệu ứng" toggle (useSettings) */
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.fx-off) .blink {
+    animation: px-blink 1s steps(1) infinite;
+  }
+}

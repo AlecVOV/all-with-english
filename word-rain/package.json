@@ -13,6 +13,8 @@
     "amplify:deploy": "ampx pipeline-deploy --branch main --app-id $AMPLIFY_APP_ID"
   },
   "dependencies": {
+    "@fontsource/press-start-2p": "^5.3.1",
+    "@fontsource/vt323": "^5.3.1",
     "aws-amplify": "^6.22.0",
     "nuxt": "^4.5.2",
     "vue": "^3.5.43",
