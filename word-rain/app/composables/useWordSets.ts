@@ -129,12 +129,22 @@ export function useWordSets() {
     );
   }
 
+  /** Every lesson, newest first. A list call returns one page, so follow nextToken to the end. */
   async function listWordSets() {
-    const { data, errors } = await client.models.WordSet.list();
-    if (errors) {
-      throw new Error(errors.map((e) => e.message).join(', '));
-    }
-    return data.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+    const all: Schema['WordSet']['type'][] = [];
+    let nextToken: string | null | undefined = null;
+    do {
+      const page: Awaited<ReturnType<typeof client.models.WordSet.list>> = await client.models.WordSet.list({
+        limit: 1000,
+        nextToken,
+      });
+      if (page.errors?.length) {
+        throw new Error(page.errors.map((e) => e.message).join(', '));
+      }
+      all.push(...page.data);
+      nextToken = page.nextToken;
+    } while (nextToken);
+    return all.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
   }
 
   async function getWordSetWithWords(wordSetId: string) {
