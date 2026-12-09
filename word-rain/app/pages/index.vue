@@ -5,6 +5,8 @@ const { listWordSets, deleteWordSet } = useWordSets();
 const wordSets = ref<Awaited<ReturnType<typeof listWordSets>>>([]);
 const loading = ref(true);
 const error = ref('');
+const deleteError = ref('');
+const deletingId = ref<string | null>(null);
 
 async function load() {
   loading.value = true;
@@ -19,12 +21,18 @@ async function load() {
 }
 
 async function handleDelete(id: string) {
+  if (deletingId.value) return;
   if (!confirm('Xoá bài học này? Không thể hoàn tác.')) return;
+  deleteError.value = '';
+  deletingId.value = id;
   try {
     await deleteWordSet(id);
     wordSets.value = wordSets.value.filter((w) => w.id !== id);
   } catch (e: any) {
-    error.value = e.message ?? 'Không xoá được bài học';
+    // Keep the list on screen: a failed delete must not look like a failed load.
+    deleteError.value = e.message ?? 'Không xoá được bài học';
+  } finally {
+    deletingId.value = null;
   }
 }
 
@@ -41,6 +49,8 @@ onMounted(load);
     <p v-if="loading">Đang tải...</p>
     <p v-else-if="error" class="error">{{ error }}</p>
     <template v-else>
+      <p v-if="deleteError" class="error" role="alert">{{ deleteError }}</p>
+      <p v-if="deletingId" class="hint" role="status">Đang xoá bài học...</p>
       <p v-if="wordSets.length === 0" class="empty">
         Chưa có bài học nào. Bấm "Bài học mới" để bắt đầu nhập từ vựng.
       </p>
@@ -76,6 +86,9 @@ h1 {
 }
 .error {
   color: #b91c1c;
+}
+.hint {
+  color: #666;
 }
 .empty {
   color: #666;
