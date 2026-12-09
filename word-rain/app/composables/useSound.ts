@@ -1,0 +1,106 @@
+import { useSettings } from './useSettings';
+
+/**
+ * 8-bit sound effects synthesized with the Web Audio API (square/triangle
+ * oscillators) — no audio files to license or download.
+ *
+ * Browsers only let an AudioContext start after a user gesture, so the
+ * context is created lazily by unlock(), which app.vue calls on the first
+ * pointerdown/keydown. Until then every effect is a silent no-op.
+ */
+
+// Classroom-friendly: quiet master volume.
+const MASTER_VOLUME = 0.12;
+
+let ctx: AudioContext | null = null;
+let master: GainNode | null = null;
+
+function unlock() {
+  if (typeof window === 'undefined') return;
+  const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctor) return;
+  if (!ctx) {
+    ctx = new Ctor();
+    master = ctx.createGain();
+    master.gain.value = MASTER_VOLUME;
+    master.connect(ctx.destination);
+  }
+  if (ctx.state === 'suspended') void ctx.resume();
+}
+
+interface Note {
+  freq: number;
+  /** seconds after the effect starts */
+  at: number;
+  dur: number;
+  type?: OscillatorType;
+  vol?: number;
+  /** glide to this frequency over the note */
+  slideTo?: number;
+}
+
+function play(notes: Note[]) {
+  const { soundOn } = useSettings();
+  if (!soundOn.value || !ctx || !master || ctx.state !== 'running') return;
+  const now = ctx.currentTime + 0.01;
+  for (const n of notes) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const start = now + n.at;
+    const end = start + n.dur;
+    osc.type = n.type ?? 'square';
+    osc.frequency.setValueAtTime(n.freq, start);
+    if (n.slideTo) osc.frequency.linearRampToValueAtTime(n.slideTo, end);
+    // short attack/release so notes don't click
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(n.vol ?? 1, start + 0.005);
+    gain.gain.setValueAtTime(n.vol ?? 1, Math.max(start + 0.005, end - 0.02));
+    gain.gain.linearRampToValueAtTime(0, end);
+    osc.connect(gain).connect(master);
+    osc.start(start);
+    osc.stop(end + 0.02);
+  }
+}
+
+const sounds = {
+  /** a key typed in the answer box */
+  key: () => play([{ freq: 1200, at: 0, dur: 0.018, vol: 0.18 }]),
+  /** correct word */
+  hit: () =>
+    play([
+      { freq: 660, at: 0, dur: 0.05, vol: 0.5 },
+      { freq: 880, at: 0.05, dur: 0.05, vol: 0.5 },
+      { freq: 1320, at: 0.1, dur: 0.08, vol: 0.45 },
+    ]),
+  /** submitted text matched nothing */
+  wrong: () => play([{ freq: 180, at: 0, dur: 0.16, vol: 0.45, slideTo: 120 }]),
+  /** a word reached the ground */
+  miss: () => play([{ freq: 440, at: 0, dur: 0.28, type: 'triangle', vol: 0.9, slideTo: 90 }]),
+  /** round starts */
+  start: () =>
+    play([
+      { freq: 392, at: 0, dur: 0.08, vol: 0.45 },
+      { freq: 523, at: 0.09, dur: 0.08, vol: 0.45 },
+      { freq: 659, at: 0.18, dur: 0.08, vol: 0.45 },
+      { freq: 784, at: 0.27, dur: 0.16, vol: 0.45 },
+    ]),
+  /** every word cleared */
+  clear: () =>
+    play([
+      { freq: 523, at: 0, dur: 0.1, vol: 0.45 },
+      { freq: 659, at: 0.1, dur: 0.1, vol: 0.45 },
+      { freq: 784, at: 0.2, dur: 0.1, vol: 0.45 },
+      { freq: 1047, at: 0.3, dur: 0.12, vol: 0.45 },
+      { freq: 784, at: 0.44, dur: 0.08, vol: 0.4 },
+      { freq: 1047, at: 0.54, dur: 0.35, vol: 0.45 },
+      { freq: 262, at: 0.54, dur: 0.35, type: 'triangle', vol: 0.8 },
+    ]),
+  /** small UI blip (toggles, flips) */
+  blip: () => play([{ freq: 990, at: 0, dur: 0.04, vol: 0.3 }]),
+};
+
+export type SoundName = keyof typeof sounds;
+
+export function useSound() {
+  return { unlock, ...sounds };
+}
