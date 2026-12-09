@@ -39,13 +39,13 @@ export default function ReviewScreen({ test, score, onRetryTypes, onExit }: Prop
 
   return (
     <div className="min-h-screen bg-surface-2">
-      <header className="border-b border-line bg-surface px-5 py-3">
+      <header className="border-b-px3 border-ink bg-surface px-5 py-3">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="truncate text-lg font-bold">{test.title}</h1>
+            <h1 className="font-px truncate text-px-lg">{test.title}</h1>
             <p className="truncate text-base text-ink-2">{test.passageTitle}</p>
           </div>
-          <button onClick={onExit} className="btn btn-quiet">
+          <button onClick={onExit} className="btn btn-quiet btn-px">
             Về danh sách đề
           </button>
         </div>
@@ -154,17 +154,17 @@ export default function ReviewScreen({ test, score, onRetryTypes, onExit }: Prop
 
 function ScoreCard({ score }: { score: Score }): JSX.Element {
   return (
-    <section className="card p-5">
-      <div className="flex flex-wrap items-end gap-x-10 gap-y-4">
+    <section className="card-px p-5">
+      <div className="flex flex-wrap items-end gap-x-10 gap-y-5">
         <Figure label="Điểm thô">
-          <span className="tabular-nums">{score.raw}</span>
-          <span className="text-2xl text-ink-3">/{score.total}</span>
+          <span>{score.raw}</span>
+          <span className="text-arcade-md text-ink-3">/{score.total}</span>
         </Figure>
         <Figure label="Tỉ lệ đúng">
-          <span className="tabular-nums">{Math.round(score.percent * 100)}%</span>
+          <span>{Math.round(score.percent * 100)}%</span>
         </Figure>
         <Figure label="Band ước lượng">
-          <span className="tabular-nums text-accent">{score.band}</span>
+          <span className="text-accent">{score.band}</span>
         </Figure>
       </div>
       <p className="mt-3 max-w-2xl border-t border-line pt-3 text-base text-ink-2">
@@ -179,7 +179,8 @@ function Figure({ label, children }: { label: string; children: React.ReactNode 
   return (
     <div>
       <div className="text-sm text-ink-2">{label}</div>
-      <div className="text-3xl font-bold leading-tight">{children}</div>
+      {/* Con số điểm: chỉ chứa chữ số, %, /, <, . — ASCII, nên dùng được font arcade. */}
+      <div className="font-arc mt-2 text-arcade-xl">{children}</div>
     </div>
   );
 }
