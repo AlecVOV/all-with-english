@@ -106,47 +106,49 @@ defineExpose({ setSubmitting: (v: boolean) => (submitting.value = v), setError: 
 </script>
 
 <template>
-  <form class="word-set-form" @submit.prevent="handleSubmit">
-    <label class="field">
-      <span>Tên bài học</span>
-      <input v-model="title" type="text" placeholder="Ví dụ: Unit 1 - Family" required />
-    </label>
+  <form class="word-set-form" novalidate @submit.prevent="handleSubmit">
+    <PixelPanel label="STAGE NAME">
+      <PixelInput v-model="title" label="Tên bài học" placeholder="Ví dụ: Unit 1 - Family" required />
+    </PixelPanel>
 
-    <div class="mode-tabs">
-      <button type="button" :class="{ active: mode === 'bulk' }" @click="mode = 'bulk'">
-        Nhập nhanh
-      </button>
-      <button type="button" :class="{ active: mode === 'manual' }" @click="mode = 'manual'">
-        Nhập từng cặp
-      </button>
-    </div>
-
-    <div v-if="mode === 'bulk'" class="bulk-mode">
-      <label class="field">
-        <span>Mỗi dòng 1 từ, dạng "từ - nghĩa" hoặc "từ | nghĩa"</span>
-        <textarea
-          v-model="bulkText"
-          rows="8"
-          placeholder="apple - quả táo&#10;banana - quả chuối"
-        />
-      </label>
-      <p class="hint">Xem trước: {{ bulkPreview.filter(w => w.term).length }} từ</p>
-    </div>
-
-    <div v-else class="manual-mode">
-      <div v-for="(w, i) in manualWords" :key="w.key" class="manual-row">
-        <input v-model="w.term" type="text" placeholder="Từ" />
-        <input v-model="w.meaning" type="text" placeholder="Nghĩa" />
-        <button type="button" class="remove-btn" @click="removeManualRow(i)">✕</button>
+    <PixelPanel label="WORDS">
+      <div class="mode-tabs" role="group" aria-label="Cách nhập từ">
+        <button type="button" class="tab" :aria-pressed="mode === 'bulk'" @click="mode = 'bulk'">Nhập nhanh</button>
+        <button type="button" class="tab" :aria-pressed="mode === 'manual'" @click="mode = 'manual'">Nhập từng cặp</button>
       </div>
-      <button type="button" class="add-btn" @click="addManualRow">+ Thêm dòng</button>
-    </div>
 
-    <p v-if="error" class="error">{{ error }}</p>
+      <div v-if="mode === 'bulk'" class="bulk-mode">
+        <PixelInput
+          v-model="bulkText"
+          multiline
+          readable
+          :rows="10"
+          label="Mỗi dòng 1 từ: “từ - nghĩa” hoặc “từ | nghĩa”"
+          placeholder="apple - quả táo&#10;banana - quả chuối"
+          spellcheck="false"
+          autocapitalize="off"
+        />
+        <p class="preview" aria-live="polite">
+          Xem trước: <span class="font-arcade count">{{ bulkPreview.filter((w) => w.term).length }}</span> từ
+        </p>
+      </div>
 
-    <button type="submit" class="submit-btn" :disabled="submitting">
-      {{ submitting ? 'Đang lưu...' : submitLabel }}
-    </button>
+      <div v-else class="manual-mode">
+        <div v-for="(w, i) in manualWords" :key="w.key" class="manual-row">
+          <span class="row-no font-arcade" aria-hidden="true">{{ String(i + 1).padStart(2, '0') }}</span>
+          <PixelInput v-model="w.term" readable placeholder="Từ" :aria-label="`Từ số ${i + 1}`" autocapitalize="off" />
+          <PixelInput v-model="w.meaning" readable placeholder="Nghĩa" :aria-label="`Nghĩa số ${i + 1}`" />
+          <button type="button" class="remove-btn" :aria-label="`Xoá dòng ${i + 1}`" @click="removeManualRow(i)">✕</button>
+        </div>
+        <PixelButton size="sm" @click="addManualRow">+ Thêm dòng</PixelButton>
+      </div>
+    </PixelPanel>
+
+    <p v-if="error" class="alert" role="alert">{{ error }}</p>
+
+    <PixelButton type="submit" variant="success" size="lg" block :disabled="submitting">
+      {{ submitting ? 'Đang lưu…' : submitLabel }}
+    </PixelButton>
   </form>
 </template>
 
@@ -154,92 +156,78 @@ defineExpose({ setSubmitting: (v: boolean) => (submitting.value = v), setError: 
 .word-set-form {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
-  max-width: 560px;
-}
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
-.field span {
-  font-weight: 600;
-  font-size: 0.9rem;
-}
-input,
-textarea {
-  padding: 0.6rem 0.75rem;
-  border: 1px solid #ccc;
-  border-radius: 8px;
-  font-size: 1rem;
-  font-family: inherit;
+  gap: var(--sp-6);
 }
 .mode-tabs {
   display: flex;
-  gap: 0.5rem;
+  margin-bottom: var(--sp-4);
 }
-.mode-tabs button {
-  padding: 0.5rem 1rem;
-  border: 1px solid #ccc;
-  background: #f5f5f5;
-  border-radius: 8px;
+.tab {
+  min-height: 44px;
+  padding: var(--sp-1) var(--sp-4);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-muted);
+  border: var(--border) solid var(--color-border-dim);
+  font-size: var(--fs-md);
   cursor: pointer;
 }
-.mode-tabs button.active {
-  background: #3b82f6;
-  color: white;
-  border-color: #3b82f6;
+.tab + .tab {
+  border-left: 0;
 }
-.hint {
-  font-size: 0.85rem;
-  color: #666;
-  margin: 0;
+.tab[aria-pressed='true'] {
+  background: var(--color-accent);
+  color: var(--color-text-on-light);
+  border-color: var(--color-shadow);
+}
+.preview {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-md);
+  color: var(--color-text-muted);
+}
+.count {
+  color: var(--color-accent);
+  font-size: var(--fs-arcade-sm);
 }
 .manual-mode {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--sp-3);
+  align-items: flex-start;
 }
 .manual-row {
-  display: flex;
-  gap: 0.5rem;
+  display: grid;
+  grid-template-columns: auto 1fr 1fr 48px;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
 }
-.manual-row input {
-  flex: 1;
+.row-no {
+  font-size: var(--fs-arcade-xs);
+  color: var(--color-text-muted);
 }
 .remove-btn {
-  border: none;
-  background: #fee2e2;
-  color: #b91c1c;
-  border-radius: 8px;
-  width: 2.5rem;
+  width: 48px;
+  height: 48px;
+  background: var(--color-danger-bg);
+  color: var(--px-paper);
+  border: var(--border) solid var(--color-shadow);
+  font-size: var(--fs-md);
   cursor: pointer;
 }
-.add-btn {
-  align-self: flex-start;
-  border: 1px dashed #999;
-  background: none;
-  border-radius: 8px;
-  padding: 0.4rem 0.8rem;
-  cursor: pointer;
-}
-.error {
-  color: #b91c1c;
-  font-size: 0.9rem;
-  margin: 0;
-}
-.submit-btn {
-  padding: 0.7rem 1rem;
-  border: none;
-  border-radius: 8px;
-  background: #16a34a;
-  color: white;
-  font-weight: 600;
-  font-size: 1rem;
-  cursor: pointer;
-}
-.submit-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+@media (max-width: 480px) {
+  .manual-row {
+    grid-template-columns: 1fr 48px;
+  }
+  .row-no {
+    grid-column: 1 / -1;
+  }
+  .manual-row > :nth-child(3) {
+    grid-column: 1;
+  }
+  .remove-btn {
+    grid-column: 2;
+    grid-row: 2 / span 2;
+    height: 100%;
+  }
 }
 </style>
