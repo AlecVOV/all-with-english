@@ -27,21 +27,21 @@ export default function TestPicker({ tests, onStart, onResume }: Props): JSX.Ele
 
   return (
     <main className="mx-auto max-w-3xl px-6 py-8">
-      <button onClick={() => setPicked(null)} className="mb-4 text-base text-accent hover:underline">
+      <button onClick={() => setPicked(null)} className="font-px mb-4 text-px-md text-accent hover:underline">
         ← Chọn đề khác
       </button>
 
-      <h1 className="text-xl font-bold">{picked.title}</h1>
-      <p className="mt-0.5 text-md text-ink-2">{picked.passageTitle}</p>
+      <h1 className="font-px text-px-xl">{picked.title}</h1>
+      <p className="mt-1 text-md text-ink-2">{picked.passageTitle}</p>
 
       {picked.intro && (
         <div
-          className="prose-md card mt-5 p-4 text-base text-ink-2"
+          className="prose-md card-px mt-5 p-4 text-base text-ink-2"
           dangerouslySetInnerHTML={{ __html: mdIntro(picked.intro) }}
         />
       )}
 
-      <div className="card mt-4 divide-y divide-line">
+      <div className="card-px mt-5 divide-y divide-line">
         <Row label="Tên thí sinh" htmlFor="candidate">
           <input
             id="candidate"
@@ -83,7 +83,7 @@ export default function TestPicker({ tests, onStart, onResume }: Props): JSX.Ele
                       setMinutes(m);
                       setCustom('');
                     }}
-                    className={'btn ' + (on ? 'btn-primary' : 'btn-quiet')}
+                    className={'btn btn-px ' + (on ? 'btn-primary' : 'btn-quiet')}
                   >
                     {m} phút
                   </button>
@@ -115,7 +115,7 @@ export default function TestPicker({ tests, onStart, onResume }: Props): JSX.Ele
 
       <button
         onClick={() => onStart(picked, mode, mins, candidate.trim() || 'Candidate')}
-        className="btn btn-primary mt-5 px-6 py-2.5 text-md"
+        className="btn btn-primary btn-px mt-6 px-6 text-px-lg"
       >
         Vào làm bài
       </button>
@@ -138,8 +138,9 @@ function PickList({
 
   return (
     <main className="mx-auto max-w-3xl px-6 py-8">
-      <h1 className="text-xl font-bold">IELTS Academic Reading</h1>
-      <p className="mt-1 text-base text-ink-2">
+      {/* Chuỗi ASCII thuần nên dùng được font arcade (không có dấu tiếng Việt). */}
+      <h1 className="font-arc text-arcade-md sm:text-arcade-lg">IELTS Academic Reading</h1>
+      <p className="mt-3 text-base text-ink-2">
         {tests.length} đề đang có trong <code className="rounded bg-surface-3 px-1">test/</code>. Thả thêm một file{' '}
         <code className="rounded bg-surface-3 px-1">.md</code> vào đó rồi tải lại trang là có thêm đề.
       </p>
@@ -167,7 +168,7 @@ function PickList({
         </section>
       )}
 
-      <ul className="mt-5 space-y-2">
+      <ul className="mt-6 space-y-4">
         {tests.map((t) => {
           const saved = loadSession(t.id);
           const inProgress = saved && !saved.submitted;
@@ -175,13 +176,13 @@ function PickList({
           return (
             <li
               key={t.id}
-              className="card relative flex items-center gap-4 px-4 py-3 transition-colors hover:border-line-strong hover:bg-surface-3/60"
+              className="card-px relative flex items-center gap-4 px-4 py-3 transition-colors hover:bg-surface-3/60"
             >
               <div className="min-w-0 flex-1">
-                <h2 className="flex items-baseline gap-2 text-lg font-semibold">
+                <h2 className="font-px flex items-baseline gap-3 text-px-lg">
                   {t.frontmatter && (
-                    <span className="shrink-0 text-base font-normal tabular-nums text-ink-3">
-                      {t.frontmatter.workbook_id}
+                    <span className="font-arc shrink-0 text-arcade-sm text-ink-3">
+                      {String(t.frontmatter.workbook_id).padStart(2, '0')}
                     </span>
                   )}
                   {/* Cả thẻ là vùng bấm: ::after phủ kín thẻ, nhưng vẫn là <button> thật
@@ -205,9 +206,9 @@ function PickList({
               </div>
 
               {inProgress && (
-                <button onClick={() => onResume(t)} className="btn btn-quiet relative z-10 shrink-0">
+                <button onClick={() => onResume(t)} className="btn btn-quiet btn-px relative z-10 shrink-0">
                   Làm tiếp
-                  <span className="text-sm font-normal tabular-nums text-ink-2">
+                  <span className="font-arc text-arcade-sm text-ink-2">
                     {done}/{t.totalQuestions}
                   </span>
                 </button>
@@ -263,22 +264,23 @@ function ModeCard({
       aria-checked={on}
       onClick={onClick}
       className={
-        'flex h-full flex-col rounded-md border p-3 text-left transition-colors ' +
-        (on ? 'border-accent bg-accent-soft' : 'border-line hover:border-line-strong hover:bg-surface-3/60')
+        'flex h-full flex-col rounded-px border-px3 p-3 text-left transition-colors ' +
+        (on ? 'border-accent bg-accent-soft shadow-px-sm' : 'border-line-field hover:bg-surface-3/60')
       }
     >
-      <span className="flex items-center gap-1.5 font-semibold">
+      <span className="font-px flex items-center gap-2 text-px-md">
+        {/* Ô chọn vuông kiểu pixel thay cho chấm tròn. */}
         <span
           aria-hidden="true"
           className={
-            'grid h-4 w-4 shrink-0 place-items-center rounded-full border ' +
+            'grid h-4 w-4 shrink-0 place-items-center rounded-px border-2 ' +
             (on ? 'border-accent bg-accent' : 'border-line-field')
           }
         >
-          {on && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
+          {on && <span className="h-1.5 w-1.5 rounded-px bg-white" />}
         </span>
         {title}
-        {hint && <span className="text-sm font-normal text-ink-3">({hint})</span>}
+        {hint && <span className="font-sans text-sm text-ink-3">({hint})</span>}
       </span>
       <span className="mt-1.5 text-base leading-snug text-ink-2">{desc}</span>
     </button>
