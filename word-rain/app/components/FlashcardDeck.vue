@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 
 interface Card {
   id: string;
@@ -42,19 +42,46 @@ function shuffle() {
   index.value = 0;
   flipped.value = false;
 }
+
+// ←/→ change card from anywhere on the page, unless the student is typing.
+function handleKeydown(e: KeyboardEvent) {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const target = e.target as HTMLElement | null;
+  if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+  if (e.key === 'ArrowRight') {
+    e.preventDefault();
+    next();
+  } else if (e.key === 'ArrowLeft') {
+    e.preventDefault();
+    prev();
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', handleKeydown));
+onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
 </script>
 
 <template>
   <div class="deck">
-    <p class="progress">Thẻ {{ index + 1 }} / {{ total }}</p>
+    <p class="progress" aria-live="polite">Thẻ {{ index + 1 }} / {{ total }}</p>
 
-    <div class="card" :class="{ flipped }" @click="flip">
+    <div
+      class="card"
+      :class="{ flipped }"
+      role="button"
+      tabindex="0"
+      :aria-pressed="flipped"
+      :aria-label="flipped ? `Nghĩa: ${current?.meaning}. Bấm để xem từ` : `Từ: ${current?.term}. Bấm để xem nghĩa`"
+      @click="flip"
+      @keydown.enter.prevent="flip"
+      @keydown.space.prevent="flip"
+    >
       <div class="card-inner">
-        <div class="card-face front">{{ current?.term }}</div>
-        <div class="card-face back">{{ current?.meaning }}</div>
+        <div class="card-face front" :aria-hidden="flipped">{{ current?.term }}</div>
+        <div class="card-face back" :aria-hidden="!flipped">{{ current?.meaning }}</div>
       </div>
     </div>
-    <p class="hint">Bấm vào thẻ để lật</p>
+    <p class="hint">Bấm vào thẻ (hoặc Space/Enter) để lật · ← → để chuyển thẻ</p>
 
     <div class="controls">
       <button @click="prev">← Trước</button>
@@ -81,6 +108,10 @@ function shuffle() {
   height: 260px;
   perspective: 1000px;
   cursor: pointer;
+}
+.card:focus-visible {
+  outline: 3px solid #1e3a8a;
+  outline-offset: 4px;
 }
 .card-inner {
   position: relative;
