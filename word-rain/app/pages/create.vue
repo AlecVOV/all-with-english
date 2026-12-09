@@ -8,7 +8,7 @@ const formRef = ref();
 
 async function handleSubmit(title: string, words: WordInput[]) {
   try {
-    const wordSet = await createWordSet(title, words);
+    await createWordSet(title, words);
     router.push('/');
   } catch (e: any) {
     formRef.value?.setError(e.message ?? 'Có lỗi xảy ra, thử lại nhé');
