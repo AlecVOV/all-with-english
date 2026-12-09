@@ -42,55 +42,65 @@ onMounted(load);
 <template>
   <main class="page">
     <header class="page-header">
-      <h1>🌧️ Word Rain</h1>
-      <NuxtLink to="/create" class="btn-create">+ Bài học mới</NuxtLink>
+      <h1 class="logo font-arcade">
+        <span class="logo-word">WORD</span>
+        <span class="logo-word rain">RAIN</span>
+      </h1>
+      <p class="tagline">Gõ đúng từ tiếng Anh trước khi nó rơi chạm đất!</p>
+      <PixelButton to="/create" variant="success" size="lg">+ Bài học mới</PixelButton>
     </header>
 
-    <p v-if="loading">Đang tải...</p>
-    <p v-else-if="error" class="error">{{ error }}</p>
+    <p v-if="loading" class="status" role="status">Đang tải<span class="blink">_</span></p>
+    <p v-else-if="error" class="alert" role="alert">{{ error }}</p>
     <template v-else>
-      <p v-if="deleteError" class="error" role="alert">{{ deleteError }}</p>
-      <p v-if="deletingId" class="hint" role="status">Đang xoá bài học...</p>
-      <p v-if="wordSets.length === 0" class="empty">
-        Chưa có bài học nào. Bấm "Bài học mới" để bắt đầu nhập từ vựng.
-      </p>
-      <WordSetList v-else :word-sets="wordSets" @delete="handleDelete" />
+      <p v-if="deleteError" class="alert" role="alert">{{ deleteError }}</p>
+      <h2 class="section-title font-arcade">SELECT STAGE</h2>
+      <PixelPanel v-if="wordSets.length === 0" tone="sunken">
+        <p class="empty">Chưa có bài học nào. Bấm “Bài học mới” để bắt đầu nhập từ vựng.</p>
+      </PixelPanel>
+      <WordSetList v-else :word-sets="wordSets" :deleting-id="deletingId" @delete="handleDelete" />
     </template>
   </main>
 </template>
 
 <style scoped>
-.page {
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 2rem 1rem;
-}
 .page-header {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 1.5rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-10);
+}
+.logo {
+  display: flex;
   flex-wrap: wrap;
-  gap: 1rem;
+  gap: var(--sp-4);
+  font-size: var(--fs-arcade-xl);
+  line-height: 1.2;
+  color: var(--color-info);
+  text-shadow: 4px 4px 0 var(--color-shadow);
 }
-h1 {
-  margin: 0;
+.logo .rain {
+  color: var(--color-accent);
 }
-.btn-create {
-  background: #16a34a;
-  color: white;
-  padding: 0.6rem 1rem;
-  border-radius: 8px;
-  text-decoration: none;
-  font-weight: 600;
+.tagline {
+  font-size: var(--fs-md);
+  color: var(--color-text-muted);
 }
-.error {
-  color: #b91c1c;
+.section-title {
+  margin: var(--sp-6) 0 var(--sp-4);
+  font-size: var(--fs-arcade-md);
+  color: var(--color-accent);
 }
-.hint {
-  color: #666;
+.alert {
+  margin-bottom: var(--sp-4);
 }
 .empty {
-  color: #666;
+  font-size: var(--fs-md);
+}
+@media (max-width: 480px) {
+  .logo {
+    font-size: var(--fs-arcade-lg);
+  }
 }
 </style>
