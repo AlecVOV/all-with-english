@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { isPrefixMatch, type GameWord, type GameSpeed } from '../composables/useGameState';
+import { isPrefixMatch, maskTerm, type FallingWord, type GameWord, type GameSpeed } from '../composables/useGameState';
 
 const props = defineProps<{
   words: GameWord[];
@@ -87,26 +87,130 @@ const targetId = computed(() => {
   return best?.id ?? null;
 });
 
+// ---------- cannon: aims at the word being typed, fires on a correct answer ----------
+
+// The barrel pivots this far above the ground (see .gun / .barrel in CSS).
+const GUN_PIVOT_ABOVE_GROUND = 18;
+const gunAngle = ref(0); // degrees, 0 = straight up
+const firing = ref(false);
+
+interface Box {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** Box of a falling block, relative to the field's padding box (what absolute children use). */
+function blockBox(fallId: number): Box | null {
+  const field = fieldRef.value;
+  const el = field?.querySelector<HTMLElement>(`[data-fall-id="${fallId}"]`);
+  if (!field || !el) return null;
+  const f = field.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  return {
+    left: r.left - f.left - field.clientLeft,
+    top: r.top - f.top - field.clientTop,
+    width: r.width,
+    height: r.height,
+  };
+}
+
+function gunPivot() {
+  const field = fieldRef.value;
+  const w = field?.clientWidth ?? 0;
+  const h = field?.clientHeight ?? fieldHeight.value;
+  return { x: w / 2, y: h - GROUND_HEIGHT - GUN_PIVOT_ABOVE_GROUND };
+}
+
+/** Degrees to rotate an up-pointing barrel so it points at (x, y). */
+function angleTo(x: number, y: number) {
+  const p = gunPivot();
+  return (Math.atan2(x - p.x, p.y - y) * 180) / Math.PI;
+}
+
+/** Called every frame: follow the current target, or rest pointing up. */
+function aimGun() {
+  const id = targetId.value;
+  const box = id === null ? null : blockBox(id);
+  gunAngle.value = box ? angleTo(box.left + box.width / 2, box.top + box.height / 2) : 0;
+}
+
 // ---------- effects ----------
 
 interface Burst {
   id: number;
+  cx: number;
+  cy: number;
+}
+interface Shot {
+  id: number;
   x: number;
-  top: number;
+  y: number;
+  len: number;
+  angle: number; // degrees, 0 = pointing right
+}
+interface Ghost extends Box {
+  id: number;
+  text: string;
 }
 const bursts = ref<Burst[]>([]);
-let burstCounter = 0;
+const shots = ref<Shot[]>([]);
+const ghosts = ref<Ghost[]>([]);
+let effectCounter = 0;
+/** Hold the result screen briefly so the last word's shot is seen. */
+let finishHoldUntil = 0;
 const PARTICLES = Array.from({ length: 8 }, (_, i) => {
   const angle = (i / 8) * Math.PI * 2;
   return { dx: `${Math.round(Math.cos(angle) * 40)}px`, dy: `${Math.round(Math.sin(angle) * 40)}px` };
 });
 
-function addBurst(x: number, y: number) {
-  const id = ++burstCounter;
-  bursts.value.push({ id, x, top: yToPx(y) + BLOCK_HEIGHT / 2 });
+function addBurst(cx: number, cy: number) {
+  const id = ++effectCounter;
+  bursts.value.push({ id, cx, cy });
   setTimeout(() => {
     bursts.value = bursts.value.filter((b) => b.id !== id);
   }, 700);
+}
+
+/**
+ * The word was typed correctly: game state has already removed it, but its
+ * block is still in the DOM until the next render, so measure it now, leave a
+ * "ghost" copy in its place, fire a beam from the cannon, then blow it up.
+ */
+const SHOT_TRAVEL_MS = 150;
+function fireAt(hit: FallingWord) {
+  const box =
+    blockBox(hit.fallId) ??
+    // fallback (should not happen): estimate from the word's position
+    { left: ((fieldRef.value?.clientWidth ?? 0) * hit.x) / 100 - 60, top: yToPx(hit.y), width: 120, height: BLOCK_HEIGHT };
+  const cx = box.left + box.width / 2;
+  const cy = box.top + box.height / 2;
+  const p = gunPivot();
+  const id = ++effectCounter;
+
+  gunAngle.value = angleTo(cx, cy);
+  firing.value = true;
+  setTimeout(() => (firing.value = false), 120);
+  shots.value.push({
+    id,
+    x: p.x,
+    y: p.y,
+    len: Math.hypot(cx - p.x, cy - p.y),
+    angle: (Math.atan2(cy - p.y, cx - p.x) * 180) / Math.PI,
+  });
+  ghosts.value.push({ id, ...box, text: hit.meaning });
+  sound.shoot();
+  finishHoldUntil = performance.now() + SHOT_TRAVEL_MS + 350;
+
+  setTimeout(() => {
+    ghosts.value = ghosts.value.filter((g) => g.id !== id);
+    addBurst(cx, cy);
+    sound.hit();
+  }, SHOT_TRAVEL_MS);
+  setTimeout(() => {
+    shots.value = shots.value.filter((sh) => sh.id !== id);
+  }, 300);
 }
 
 // Ground flash is capped well under 3 flashes per second (WCAG 2.3.1).
@@ -159,9 +263,16 @@ function loop(ts: number) {
   game.tick(dt);
 
   if (game.isFinished.value) {
+    // let the final shot play out before switching to the result screen
+    if (performance.now() < finishHoldUntil) {
+      rafId = requestAnimationFrame(loop);
+      return;
+    }
     emitFinished(0);
     return;
   }
+
+  aimGun();
 
   if (game.isPaused.value) {
     rafId = null;
@@ -229,8 +340,7 @@ function startGame(speed: GameSpeed) {
 function handleSubmit() {
   const hit = game.submit(typed.value);
   if (hit) {
-    sound.hit();
-    addBurst(hit.x, hit.y);
+    fireAt(hit);
   } else if (typed.value.trim()) {
     sound.wrong();
     shake.value = true;
@@ -325,15 +435,41 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
             target: targetId === w.fallId,
             danger: w.y > 75,
           }"
+          :data-fall-id="w.fallId"
           :style="{ left: w.x + '%', transform: `translate(-${w.x}%, ${yToPx(w.y)}px)` }"
         >
-          <span v-if="targetId === w.fallId" class="typed font-arcade" aria-hidden="true">{{ typed.trim() }}</span>
-          {{ w.meaning }}
+          <span class="meaning">{{ w.meaning }}</span>
+          <!-- typed letters + one blank per letter left: "ap___" -->
+          <span v-if="targetId === w.fallId" class="mask font-arcade" aria-hidden="true">{{ maskTerm(w.term, typed) }}</span>
         </div>
 
-        <div v-for="b in bursts" :key="b.id" class="burst" :style="{ left: b.x + '%', top: b.top + 'px' }" aria-hidden="true">
+        <!-- a word just hit stays in place for the beam's travel time, then explodes -->
+        <div
+          v-for="g in ghosts"
+          :key="`ghost-${g.id}`"
+          class="block ghost"
+          :style="{ left: g.left + 'px', top: g.top + 'px', width: g.width + 'px', minHeight: g.height + 'px' }"
+          aria-hidden="true"
+        >
+          <span class="meaning">{{ g.text }}</span>
+        </div>
+
+        <div
+          v-for="sh in shots"
+          :key="`shot-${sh.id}`"
+          class="beam"
+          :style="{ left: sh.x + 'px', top: sh.y + 'px', width: sh.len + 'px', rotate: `${sh.angle}deg` }"
+          aria-hidden="true"
+        />
+
+        <div v-for="b in bursts" :key="b.id" class="burst" :style="{ left: b.cx + 'px', top: b.cy + 'px' }" aria-hidden="true">
           <span v-for="(p, i) in PARTICLES" :key="i" class="particle" :style="{ '--dx': p.dx, '--dy': p.dy }" />
           <span class="plus font-arcade">+1</span>
+        </div>
+
+        <div class="gun" :class="{ firing }" aria-hidden="true">
+          <div class="barrel" :style="{ transform: `rotate(${gunAngle}deg)` }" />
+          <div class="turret" />
         </div>
 
         <div class="ground" :class="{ flash: groundFlash }" />
@@ -555,16 +691,103 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   color: var(--color-text-on-light);
   border-color: var(--color-shadow);
 }
-.typed {
-  position: absolute;
-  bottom: calc(100% + var(--sp-2));
-  left: 50%;
-  transform: translateX(-50%);
+.meaning {
+  display: block;
+}
+.mask {
+  display: block;
+  margin-top: var(--sp-1);
   padding: 2px var(--sp-1);
   background: var(--color-shadow);
   color: var(--color-accent);
-  font-size: var(--fs-arcade-xs);
+  font-size: var(--fs-arcade-sm);
+  letter-spacing: 2px;
   white-space: pre;
+  font-size-adjust: none;
+}
+
+/* the block of a word just hit, frozen where it was for the beam to reach it */
+.block.ghost {
+  z-index: 2;
+  transform: none;
+  max-width: none;
+  background: var(--px-paper);
+  color: var(--color-text-on-light);
+  border-color: var(--color-accent);
+}
+
+/* ---------- cannon ---------- */
+.gun {
+  position: absolute;
+  left: 50%;
+  bottom: 8px; /* sits on the ground */
+  z-index: 3;
+  width: 56px;
+  height: 52px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.turret {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 48px;
+  height: 18px; /* pivot = top of the turret = GUN_PIVOT_ABOVE_GROUND */
+  transform: translateX(-50%);
+  background: var(--px-steel);
+  border: var(--border) solid var(--color-shadow);
+  box-shadow: inset 0 4px 0 var(--px-slate);
+}
+.turret::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  width: 28px;
+  height: 10px;
+  transform: translateX(-50%);
+  background: var(--px-cyan);
+  border: var(--border) solid var(--color-shadow);
+  border-bottom: 0;
+}
+.barrel {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  width: 12px;
+  height: 32px;
+  margin-left: -6px;
+  background: var(--px-paper);
+  border: 2px solid var(--color-shadow);
+  transform-origin: 50% 100%;
+}
+/* muzzle flash at the barrel tip */
+.gun.firing .barrel::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -14px;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--px-orange);
+}
+
+/* The shot: a dashed pixel laser from the barrel to the word. Its angle is the
+   `rotate` property (set inline), not `transform`, so the `scale` grow below
+   stretches it along its own axis: individual transform properties apply
+   translate → rotate → scale, whereas `scale` with `transform: rotate()`
+   would scale in screen axes and bend the beam off target. */
+.beam {
+  position: absolute;
+  z-index: 4;
+  height: 4px;
+  margin-top: -2px;
+  transform-origin: 0 50%;
+  background: repeating-linear-gradient(90deg, var(--color-accent) 0 8px, var(--px-paper) 8px 12px);
+  pointer-events: none;
+  animation: fade-out 0.3s steps(3) forwards;
 }
 
 .ground {
@@ -644,7 +867,23 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
     transform: translateX(4px);
   }
 }
+@keyframes beam-grow {
+  from {
+    scale: 0 1;
+  }
+  to {
+    scale: 1 1;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
+  .gun.firing .barrel {
+    translate: 0 3px; /* recoil */
+  }
+  .beam {
+    animation:
+      beam-grow 0.12s steps(4) forwards,
+      fade-out 0.3s steps(3) forwards;
+  }
   .particle {
     animation: burst-out 0.45s steps(6) forwards;
   }

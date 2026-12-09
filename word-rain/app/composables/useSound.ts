@@ -72,6 +72,12 @@ const sounds = {
       { freq: 880, at: 0.05, dur: 0.05, vol: 0.5 },
       { freq: 1320, at: 0.1, dur: 0.08, vol: 0.45 },
     ]),
+  /** the cannon fires at the word just typed */
+  shoot: () =>
+    play([
+      { freq: 1500, at: 0, dur: 0.1, vol: 0.35, slideTo: 300 },
+      { freq: 90, at: 0, dur: 0.06, type: 'triangle', vol: 0.9 },
+    ]),
   /** submitted text matched nothing */
   wrong: () => play([{ freq: 180, at: 0, dur: 0.16, vol: 0.45, slideTo: 120 }]),
   /** a word reached the ground */

@@ -3,6 +3,7 @@ import {
   MAX_TICK_SECONDS,
   MIN_X_GAP,
   isPrefixMatch,
+  maskTerm,
   SPEED_PRESETS,
   normalizeAnswer,
   useGameState,
@@ -51,6 +52,40 @@ describe('isPrefixMatch', () => {
   it('matches nothing for empty or blank input', () => {
     expect(isPrefixMatch('apple', '')).toBe(false);
     expect(isPrefixMatch('apple', '   ')).toBe(false);
+  });
+});
+
+describe('maskTerm', () => {
+  it('shows typed letters then one blank per remaining letter', () => {
+    expect(maskTerm('apple', 'a')).toBe('a____');
+    expect(maskTerm('apple', 'ap')).toBe('ap___');
+    expect(maskTerm('apple', 'apple')).toBe('apple');
+  });
+
+  it('keeps spaces, hyphens and apostrophes visible', () => {
+    expect(maskTerm('look after', 'lo')).toBe('lo__ _____');
+    expect(maskTerm("don't", 'do')).toBe("do_'_");
+    expect(maskTerm('x-ray', 'x')).toBe('x-___');
+  });
+
+  it('follows normalization (case, curly apostrophe)', () => {
+    expect(maskTerm("Don't", 'DON’')).toBe("don'_");
+  });
+
+  it('is null when the typed text does not start the term', () => {
+    expect(maskTerm('apple', 'b')).toBeNull();
+    expect(maskTerm('apple', '')).toBeNull();
+  });
+});
+
+describe('SPEED_PRESETS', () => {
+  it('orders slow < medium < fast, with fast at the old "slow" pace', () => {
+    const { slow, medium, fast } = SPEED_PRESETS;
+    expect(slow.base).toBeLessThan(medium.base);
+    expect(medium.base).toBeLessThan(fast.base);
+    expect(fast.base).toBe(3.5);
+    expect(slow.spawnIntervalMs).toBeGreaterThan(medium.spawnIntervalMs);
+    expect(medium.spawnIntervalMs).toBeGreaterThan(fast.spawnIntervalMs);
   });
 });
 
@@ -106,7 +141,9 @@ describe('useGameState', () => {
   it('puts a missed word back in the queue and keeps the round going', () => {
     const game = useGameState();
     game.start([word('apple')], 'fast');
-    for (let i = 0; i < 200; i++) game.tick(MAX_TICK_SECONDS);
+    // long enough for the word to cross the whole field at the fast pace
+    const seconds = Math.ceil(100 / SPEED_PRESETS.fast.base) + 1;
+    for (let i = 0; i < seconds / MAX_TICK_SECONDS; i++) game.tick(MAX_TICK_SECONDS);
 
     expect(game.misses.value).toBeGreaterThanOrEqual(1);
     expect(game.isFinished.value).toBe(false);
