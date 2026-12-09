@@ -23,8 +23,18 @@ const title = ref(props.initialTitle);
 const bulkText = ref(
   props.initialWords.map((w) => `${w.term} - ${w.meaning}`).join('\n')
 );
-const manualWords = ref<WordInput[]>(
-  props.initialWords.length ? props.initialWords.map((w) => ({ ...w })) : [{ term: '', meaning: '' }]
+// Each manual row carries its own key so v-for keeps inputs attached to the
+// right row when one in the middle is removed (an index key would shift them).
+interface ManualRow extends WordInput {
+  key: number;
+}
+let nextRowKey = 0;
+function makeRow(w: WordInput = { term: '', meaning: '' }): ManualRow {
+  return { key: nextRowKey++, term: w.term, meaning: w.meaning };
+}
+
+const manualWords = ref<ManualRow[]>(
+  props.initialWords.length ? props.initialWords.map((w) => makeRow(w)) : [makeRow()]
 );
 const mode = ref<'bulk' | 'manual'>('bulk');
 const error = ref('');
@@ -55,7 +65,7 @@ function parseBulkText(text: string): WordInput[] {
 const bulkPreview = computed(() => parseBulkText(bulkText.value));
 
 function addManualRow() {
-  manualWords.value.push({ term: '', meaning: '' });
+  manualWords.value.push(makeRow());
 }
 
 function removeManualRow(index: number) {
@@ -124,7 +134,7 @@ defineExpose({ setSubmitting: (v: boolean) => (submitting.value = v), setError: 
     </div>
 
     <div v-else class="manual-mode">
-      <div v-for="(w, i) in manualWords" :key="i" class="manual-row">
+      <div v-for="(w, i) in manualWords" :key="w.key" class="manual-row">
         <input v-model="w.term" type="text" placeholder="Từ" />
         <input v-model="w.meaning" type="text" placeholder="Nghĩa" />
         <button type="button" class="remove-btn" @click="removeManualRow(i)">✕</button>
