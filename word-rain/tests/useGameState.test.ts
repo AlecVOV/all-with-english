@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MAX_TICK_SECONDS,
+  MIN_X_GAP,
+  isPrefixMatch,
   SPEED_PRESETS,
   normalizeAnswer,
   useGameState,
@@ -39,11 +41,24 @@ describe('normalizeAnswer', () => {
   });
 });
 
+describe('isPrefixMatch', () => {
+  it('matches the start of a term, normalized', () => {
+    expect(isPrefixMatch("don't", 'DON’')).toBe(true);
+    expect(isPrefixMatch('look after', 'look  a')).toBe(true);
+    expect(isPrefixMatch('apple', 'apx')).toBe(false);
+  });
+
+  it('matches nothing for empty or blank input', () => {
+    expect(isPrefixMatch('apple', '')).toBe(false);
+    expect(isPrefixMatch('apple', '   ')).toBe(false);
+  });
+});
+
 describe('useGameState', () => {
   it('accepts an answer typed with smart punctuation and extra spaces', () => {
     const game = useGameState();
     game.start([word("don't")], 'medium');
-    expect(game.submit('  Don’t ')).toBe(true);
+    expect(game.submit('  Don’t ')).toBeTruthy();
     expect(game.score.value).toBe(1);
     game.reset();
   });
@@ -51,7 +66,7 @@ describe('useGameState', () => {
   it('matches a multi-word term typed with doubled spaces', () => {
     const game = useGameState();
     game.start([word('look after')], 'medium');
-    expect(game.submit('look   after')).toBe(true);
+    expect(game.submit('look   after')).toMatchObject({ term: 'look after' });
     game.reset();
   });
 
@@ -76,12 +91,12 @@ describe('useGameState', () => {
   it('finishes as completed once every word is typed', () => {
     const game = useGameState();
     game.start([word('apple'), word('pear')], 'medium');
-    expect(game.submit('apple')).toBe(true);
+    expect(game.submit('apple')).toMatchObject({ term: 'apple' });
     expect(game.isFinished.value).toBe(false);
 
     vi.advanceTimersByTime(SPEED_PRESETS.medium.spawnIntervalMs);
     expect(game.falling.value.map((w) => w.term)).toEqual(['pear']);
-    expect(game.submit('pear')).toBe(true);
+    expect(game.submit('pear')).toMatchObject({ term: 'pear' });
 
     expect(game.isFinished.value).toBe(true);
     expect(game.isCompleted.value).toBe(true);
@@ -119,7 +134,7 @@ describe('useGameState', () => {
     vi.advanceTimersByTime(SPEED_PRESETS.medium.spawnIntervalMs * 3);
     expect(game.falling.value).toHaveLength(1);
     expect(game.falling.value[0]!.y).toBe(yBefore);
-    expect(game.submit('apple')).toBe(false);
+    expect(game.submit('apple')).toBeNull();
 
     game.resume();
     vi.advanceTimersByTime(SPEED_PRESETS.medium.spawnIntervalMs);
@@ -128,6 +143,22 @@ describe('useGameState', () => {
     // 3 intervals paused + 1 running: only the running time counts.
     game.finish(false);
     expect(game.elapsedSeconds.value).toBe(Math.round(SPEED_PRESETS.medium.spawnIntervalMs / 1000));
+  });
+
+  it('spreads consecutive words apart horizontally so they do not overlap', () => {
+    const game = useGameState();
+    for (let round = 0; round < 20; round++) {
+      game.start(Array.from({ length: 12 }, (_, i) => word(`w${i}`)), 'fast');
+      vi.advanceTimersByTime(SPEED_PRESETS.fast.spawnIntervalMs * 11);
+      const xs = game.falling.value.map((w) => w.x);
+      expect(xs).toHaveLength(12);
+      for (let i = 1; i < xs.length; i++) {
+        expect(Math.abs(xs[i]! - xs[i - 1]!)).toBeGreaterThanOrEqual(MIN_X_GAP - 1e-9);
+        expect(xs[i]).toBeGreaterThanOrEqual(10);
+        expect(xs[i]).toBeLessThanOrEqual(90);
+      }
+    }
+    game.reset();
   });
 
   it('ends at once for an empty word list (why the play page blocks it)', () => {

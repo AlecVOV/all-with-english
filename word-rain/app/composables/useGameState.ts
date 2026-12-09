@@ -45,6 +45,15 @@ export function normalizeAnswer(text: string): string {
     .toLowerCase();
 }
 
+/** True when what has been typed so far is the start of `term` (used to highlight targets). */
+export function isPrefixMatch(term: string, typed: string): boolean {
+  const t = normalizeAnswer(typed);
+  return t.length > 0 && normalizeAnswer(term).startsWith(t);
+}
+
+/** Minimum horizontal distance (in % of the field) between two consecutive words. */
+export const MIN_X_GAP = 30;
+
 export const SPEED_PRESETS: Record<GameSpeed, SpeedPreset> = {
   slow: { base: 3.5, step: 0.18, spawnIntervalMs: 3200 },
   medium: { base: 6, step: 0.3, spawnIntervalMs: 2200 },
@@ -71,6 +80,7 @@ export function useGameState() {
   let fallCounter = 0;
   let spawnTimer: ReturnType<typeof setInterval> | null = null;
   let preset: SpeedPreset = SPEED_PRESETS.medium;
+  let lastSpawnX: number | null = null;
   let pausedAt: number | null = null;
   let pausedTotalMs = 0;
 
@@ -101,6 +111,22 @@ export function useGameState() {
     }, preset.spawnIntervalMs);
   }
 
+  /**
+   * Horizontal position (10–90%) for a new word, at least MIN_X_GAP away from
+   * the previous one: consecutive words are only about one block apart
+   * vertically, so on a narrow phone screen they would otherwise overlap.
+   */
+  function pickX(): number {
+    let x = 10 + Math.random() * 80;
+    if (lastSpawnX !== null && Math.abs(x - lastSpawnX) < MIN_X_GAP) {
+      // mirror into the other side of the field, then clamp to the range
+      x = lastSpawnX < 50 ? Math.max(x, lastSpawnX + MIN_X_GAP) : Math.min(x, lastSpawnX - MIN_X_GAP);
+      x = Math.min(90, Math.max(10, x));
+    }
+    lastSpawnX = x;
+    return x;
+  }
+
   function spawnNext() {
     if (remaining.value.length === 0) return;
     const word = remaining.value.shift()!;
@@ -108,7 +134,7 @@ export function useGameState() {
     falling.value.push({
       ...word,
       fallId: fallCounter,
-      x: 10 + Math.random() * 80,
+      x: pickX(),
       y: 0,
       speed: preset.base + score.value * preset.step,
     });
@@ -130,6 +156,7 @@ export function useGameState() {
     pausedAt = null;
     pausedTotalMs = 0;
     fallCounter = 0;
+    lastSpawnX = null;
 
     spawnNext();
     startSpawning();
@@ -192,18 +219,21 @@ export function useGameState() {
     }
   }
 
-  /** Try to match typed text against currently falling words (closest to bottom wins). */
-  function submit(typed: string): boolean {
-    if (!isRunning.value || isPaused.value) return false;
+  /**
+   * Try to match typed text against currently falling words (closest to
+   * bottom wins). Returns the word that was hit, or null.
+   */
+  function submit(typed: string): FallingWord | null {
+    if (!isRunning.value || isPaused.value) return null;
     const normalized = normalizeAnswer(typed);
-    if (!normalized) return false;
+    if (!normalized) return null;
 
     const candidates = falling.value
       .filter((w) => normalizeAnswer(w.term) === normalized)
       .sort((a, b) => b.y - a.y);
 
     const hit = candidates[0];
-    if (!hit) return false;
+    if (!hit) return null;
 
     falling.value = falling.value.filter((w) => w.fallId !== hit.fallId);
     score.value += 1;
@@ -216,7 +246,7 @@ export function useGameState() {
       finish(true);
     }
 
-    return true;
+    return hit;
   }
 
   function reset() {
