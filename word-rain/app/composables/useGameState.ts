@@ -21,6 +21,13 @@ interface SpeedPreset {
   spawnIntervalMs: number;
 }
 
+/**
+ * Longest step tick() will simulate. requestAnimationFrame stops while the tab
+ * is hidden, so the first frame after coming back can report a dt of minutes;
+ * without a cap every falling word would jump to the bottom at once.
+ */
+export const MAX_TICK_SECONDS = 0.1;
+
 export const SPEED_PRESETS: Record<GameSpeed, SpeedPreset> = {
   slow: { base: 3.5, step: 0.18, spawnIntervalMs: 3200 },
   medium: { base: 6, step: 0.3, spawnIntervalMs: 2200 },
@@ -40,10 +47,13 @@ export function useGameState() {
   const startedAt = ref<number | null>(null);
   const finishedAt = ref<number | null>(null);
   const isRunning = ref(false);
+  const isPaused = ref(false);
 
   let fallCounter = 0;
   let spawnTimer: ReturnType<typeof setInterval> | null = null;
   let preset: SpeedPreset = SPEED_PRESETS.medium;
+  let pausedAt: number | null = null;
+  let pausedTotalMs = 0;
 
   const isFinished = computed(
     () => isRunning.value === false && finishedAt.value !== null
@@ -52,7 +62,8 @@ export function useGameState() {
   const elapsedSeconds = computed(() => {
     if (!startedAt.value) return 0;
     const end = finishedAt.value ?? Date.now();
-    return Math.max(0, Math.round((end - startedAt.value) / 1000));
+    const paused = pausedTotalMs + (pausedAt !== null ? end - pausedAt : 0);
+    return Math.max(0, Math.round((end - startedAt.value - paused) / 1000));
   });
 
   function stopSpawning() {
@@ -60,6 +71,15 @@ export function useGameState() {
       clearInterval(spawnTimer);
       spawnTimer = null;
     }
+  }
+
+  function startSpawning() {
+    stopSpawning();
+    spawnTimer = setInterval(() => {
+      if (remaining.value.length > 0) {
+        spawnNext();
+      }
+    }, preset.spawnIntervalMs);
   }
 
   function spawnNext() {
@@ -86,26 +106,45 @@ export function useGameState() {
     startedAt.value = Date.now();
     finishedAt.value = null;
     isRunning.value = true;
+    isPaused.value = false;
+    pausedAt = null;
+    pausedTotalMs = 0;
     fallCounter = 0;
 
     spawnNext();
-    spawnTimer = setInterval(() => {
-      if (remaining.value.length > 0) {
-        spawnNext();
-      }
-    }, preset.spawnIntervalMs);
+    startSpawning();
+  }
+
+  /** Freeze the round: no falling, no spawning, and the clock stops. */
+  function pause() {
+    if (!isRunning.value || isPaused.value) return;
+    isPaused.value = true;
+    pausedAt = Date.now();
+    stopSpawning();
+  }
+
+  function resume() {
+    if (!isRunning.value || !isPaused.value) return;
+    if (pausedAt !== null) pausedTotalMs += Date.now() - pausedAt;
+    pausedAt = null;
+    isPaused.value = false;
+    startSpawning();
   }
 
   function finish() {
+    if (pausedAt !== null) pausedTotalMs += Date.now() - pausedAt;
+    pausedAt = null;
+    isPaused.value = false;
     isRunning.value = false;
     finishedAt.value = Date.now();
     stopSpawning();
     falling.value = [];
   }
 
-  /** Advance falling words by dt seconds; returns words that hit the bottom. */
+  /** Advance falling words by dt seconds (capped at MAX_TICK_SECONDS). */
   function tick(dt: number) {
-    if (!isRunning.value) return;
+    if (!isRunning.value || isPaused.value) return;
+    dt = Math.min(Math.max(dt, 0), MAX_TICK_SECONDS);
     const missedNow: FallingWord[] = [];
 
     falling.value = falling.value.filter((w) => {
@@ -168,6 +207,9 @@ export function useGameState() {
     startedAt.value = null;
     finishedAt.value = null;
     isRunning.value = false;
+    isPaused.value = false;
+    pausedAt = null;
+    pausedTotalMs = 0;
   }
 
   return {
@@ -177,10 +219,13 @@ export function useGameState() {
     score,
     misses,
     isRunning,
+    isPaused,
     isFinished,
     elapsedSeconds,
     start,
     tick,
+    pause,
+    resume,
     submit,
     finish,
     reset,

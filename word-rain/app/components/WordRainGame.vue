@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onBeforeUnmount, nextTick } from 'vue';
+import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import type { GameWord, GameSpeed } from '../composables/useGameState';
 
 const props = defineProps<{
@@ -37,6 +37,17 @@ const selectedSpeed = ref<GameSpeed>(loadSavedSpeed());
 let rafId: number | null = null;
 let lastTs: number | null = null;
 
+function stopLoop() {
+  if (rafId !== null) cancelAnimationFrame(rafId);
+  rafId = null;
+}
+
+function startLoop() {
+  stopLoop();
+  lastTs = null;
+  rafId = requestAnimationFrame(loop);
+}
+
 function loop(ts: number) {
   if (lastTs === null) lastTs = ts;
   const dt = (ts - lastTs) / 1000;
@@ -53,7 +64,29 @@ function loop(ts: number) {
     return;
   }
 
+  if (game.isPaused.value) {
+    rafId = null;
+    return;
+  }
+
   rafId = requestAnimationFrame(loop);
+}
+
+function pauseGame() {
+  game.pause();
+  stopLoop();
+}
+
+function resumeGame() {
+  game.resume();
+  startLoop();
+  nextTick(() => inputRef.value?.focus());
+}
+
+// rAF stops in a hidden tab but the spawn timer would not, so freeze the whole
+// round when the student switches tab or locks the phone, and let them resume.
+function handleVisibilityChange() {
+  if (document.hidden && game.isRunning.value) pauseGame();
 }
 
 function startGame(speed: GameSpeed) {
@@ -64,9 +97,8 @@ function startGame(speed: GameSpeed) {
     // ignore — persistence is a convenience, not a requirement
   }
   started.value = true;
-  lastTs = null;
   game.start(props.words, speed);
-  rafId = requestAnimationFrame(loop);
+  startLoop();
   nextTick(() => inputRef.value?.focus());
 }
 
@@ -79,8 +111,11 @@ function handleSubmit() {
   typed.value = '';
 }
 
+onMounted(() => document.addEventListener('visibilitychange', handleVisibilityChange));
+
 onBeforeUnmount(() => {
-  if (rafId) cancelAnimationFrame(rafId);
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
+  stopLoop();
   game.reset();
 });
 
@@ -122,9 +157,14 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           {{ w.meaning }}
         </div>
         <div class="ground-line" />
+
+        <div v-if="game.isPaused.value" class="pause-overlay" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+          <p id="pause-title" class="pause-title">Tạm dừng</p>
+          <button type="button" class="pause-btn" @click="resumeGame">Chơi tiếp</button>
+        </div>
       </div>
 
-      <form class="input-row" :class="{ shake }" @submit.prevent="handleSubmit">
+      <form v-show="!game.isPaused.value" class="input-row" :class="{ shake }" @submit.prevent="handleSubmit">
         <input
           ref="inputRef"
           v-model="typed"
@@ -210,6 +250,31 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   right: 0;
   height: 4px;
   background: #ef4444;
+}
+.pause-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  background: rgba(238, 242, 255, 0.92);
+}
+.pause-title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+.pause-btn {
+  padding: 0.7rem 1.4rem;
+  border: none;
+  border-radius: 10px;
+  background: #3b82f6;
+  color: white;
+  font-weight: 600;
+  font-size: 1rem;
+  cursor: pointer;
 }
 .input-row {
   display: flex;
