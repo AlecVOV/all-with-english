@@ -198,6 +198,11 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           v-model="typed"
           type="text"
           autocomplete="off"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
+          enterkeyhint="send"
+          aria-label="Gõ từ tiếng Anh"
           placeholder="Gõ từ tiếng Anh..."
         />
         <button type="submit">Gửi</button>
