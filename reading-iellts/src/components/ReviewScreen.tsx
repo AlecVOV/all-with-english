@@ -201,26 +201,32 @@ function ByType({
       <h2 className="font-bold">Theo dạng câu hỏi — yếu nhất lên đầu</h2>
       <ul className="mt-3 space-y-1">
         {weakest.map((t) => (
-          <li key={t.typeIndex} className="flex items-center gap-3 text-base">
+          // Màn hẹp: tên dạng một dòng, thanh + số xuống dòng dưới, thụt
+          // thẳng hàng với tên (pl-11 = w-8 + gap-3). Từ `sm` trở lên: một
+          // hàng như cũ. Trước đây hàng rộng cố định ~580px nên ở 375px cả
+          // màn kết quả cuộn ngang.
+          <li key={t.typeIndex} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-base">
             <span className="w-8 shrink-0 text-right text-sm tabular-nums text-ink-2">D{t.typeIndex}</span>
-            <span className="w-80 shrink-0 truncate" title={t.typeName}>
+            <span className="min-w-0 flex-1 truncate sm:w-80 sm:flex-none" title={t.typeName}>
               {t.typeName}
             </span>
-            {/* Rãnh luôn có viền nên 0% vẫn đọc được là "làm sai hết", không
-                biến mất thành một vệt xám trống (audit G4). */}
-            <span className="h-3 min-w-20 flex-1 overflow-hidden rounded-sm border border-line bg-surface-3">
-              <span
-                className={
-                  'block h-full ' + (t.ratio >= WEAK ? 'bg-ok' : t.ratio >= 0.5 ? 'bg-warn' : 'bg-bad')
-                }
-                style={{ width: `${Math.max(t.ratio * 100, t.ratio > 0 ? 2 : 0)}%` }}
-              />
-            </span>
-            <span className="w-14 shrink-0 text-right tabular-nums">
-              {t.correct}/{t.total}
-            </span>
-            <span className="w-12 shrink-0 text-right text-sm tabular-nums text-ink-2">
-              {Math.round(t.ratio * 100)}%
+            <span className="flex basis-full items-center gap-3 pl-11 sm:min-w-0 sm:flex-1 sm:basis-auto sm:pl-0">
+              {/* Rãnh luôn có viền nên 0% vẫn đọc được là "làm sai hết", không
+                  biến mất thành một vệt xám trống (audit G4). */}
+              <span className="h-3 min-w-20 flex-1 overflow-hidden rounded-sm border border-line bg-surface-3">
+                <span
+                  className={
+                    'block h-full ' + (t.ratio >= WEAK ? 'bg-ok' : t.ratio >= 0.5 ? 'bg-warn' : 'bg-bad')
+                  }
+                  style={{ width: `${Math.max(t.ratio * 100, t.ratio > 0 ? 2 : 0)}%` }}
+                />
+              </span>
+              <span className="w-14 shrink-0 text-right tabular-nums">
+                {t.correct}/{t.total}
+              </span>
+              <span className="w-12 shrink-0 text-right text-sm tabular-nums text-ink-2">
+                {Math.round(t.ratio * 100)}%
+              </span>
             </span>
           </li>
         ))}
