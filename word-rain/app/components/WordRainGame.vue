@@ -660,8 +660,18 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 }
 .hud-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
+}
+/* phones: the progress bar takes a row of its own, the buttons share the next */
+@media (max-width: 480px) {
+  .hud-row .progress {
+    flex-basis: 100%;
+  }
+  .hud-btn.quit {
+    margin-left: auto;
+  }
 }
 .progress {
   flex: 1;
@@ -695,6 +705,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 }
 .hud-btn.quit {
   color: var(--color-danger);
+  white-space: nowrap;
 }
 .hud-btn.pause {
   display: grid;
