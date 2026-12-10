@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { blockMask, isPrefixMatch, SPEED_LABELS, type FallingWord, type GameWord, type GameSpeed } from '../composables/useGameState';
+import {
+  blockMask,
+  isPrefixMatch,
+  LIVES,
+  SPEED_LABELS,
+  type FallingWord,
+  type GameRule,
+  type GameSpeed,
+  type GameWord,
+} from '../composables/useGameState';
 
 const props = defineProps<{
   words: GameWord[];
@@ -14,6 +23,9 @@ export interface GameResult {
   /** longest run of correct answers */
   maxCombo: number;
   speed: GameSpeed;
+  rule: GameRule;
+  /** the round ended on the last life (lives rule) */
+  outOfLives: boolean;
   misses: number;
   seconds: number;
   /** false when the player ended the round early */
@@ -29,6 +41,20 @@ const emit = defineEmits<{
 }>();
 
 const SPEED_KEY = 'wordrain:speed';
+const RULE_KEY = 'wordrain:rule';
+const RULE_OPTIONS: { value: GameRule; label: string; hint: string }[] = [
+  { value: 'practice', label: 'Luyện tập', hint: 'Trượt bao nhiêu cũng được, từ trượt sẽ rơi lại.' },
+  { value: 'lives', label: `${LIVES} mạng`, hint: `Để ${LIVES} từ chạm đất là GAME OVER.` },
+];
+
+function loadSavedRule(): GameRule {
+  try {
+    if (localStorage.getItem(RULE_KEY) === 'lives') return 'lives';
+  } catch {
+    // storage unavailable — default rule
+  }
+  return 'practice';
+}
 const SPEED_OPTIONS = (['slow', 'medium', 'fast'] as const).map((value) => ({ value, label: SPEED_LABELS[value] }));
 
 function loadSavedSpeed(): GameSpeed {
@@ -54,6 +80,18 @@ const fieldRef = ref<HTMLElement | null>(null);
 const shake = ref(false);
 const started = ref(false);
 const selectedSpeed = ref<GameSpeed>(loadSavedSpeed());
+const selectedRule = ref<GameRule>(loadSavedRule());
+const ruleHint = computed(() => RULE_OPTIONS.find((r) => r.value === selectedRule.value)?.hint ?? '');
+
+function chooseRule(rule: GameRule) {
+  selectedRule.value = rule;
+  sound.blip();
+  try {
+    localStorage.setItem(RULE_KEY, rule);
+  } catch {
+    // ignore — persistence is a convenience
+  }
+}
 
 // ---------- field size (falling words move with transform, in px) ----------
 
@@ -286,7 +324,7 @@ function loop(ts: number) {
       rafId = requestAnimationFrame(loop);
       return;
     }
-    emitFinished(0);
+    emitFinished();
     return;
   }
 
@@ -300,16 +338,18 @@ function loop(ts: number) {
   rafId = requestAnimationFrame(loop);
 }
 
-function emitFinished(leftCount: number) {
+function emitFinished() {
   emit('finished', {
     cleared: game.cleared.value,
     points: game.points.value,
     maxCombo: game.maxCombo.value,
     speed: selectedSpeed.value,
+    rule: selectedRule.value,
+    outOfLives: game.outOfLives.value,
     misses: game.misses.value,
     seconds: game.elapsedSeconds.value,
     completed: game.isCompleted.value,
-    left: leftCount,
+    left: game.leftAtEnd.value,
     missedIds: [...game.missedIds.value],
   });
 }
@@ -331,10 +371,9 @@ function resumeGame() {
 // Missed words go back into the queue forever, so a word the student cannot
 // type would otherwise keep the round going with no way to see the results.
 function quitGame() {
-  const leftCount = left.value;
   stopLoop();
   game.finish(false);
-  emitFinished(leftCount);
+  emitFinished();
 }
 
 // rAF stops in a hidden tab but the spawn timer would not, so freeze the whole
@@ -373,7 +412,7 @@ function startGame(speed: GameSpeed) {
   started.value = true;
   sound.unlock();
   sound.start();
-  game.start(props.words, speed);
+  game.start(props.words, speed, { rule: selectedRule.value });
   startLoop();
   nextTick(() => {
     observeField();
@@ -436,6 +475,19 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
       <p class="insert-coin font-arcade blink" aria-hidden="true">INSERT COIN</p>
       <h2 class="press-start font-arcade">PRESS START</h2>
       <p class="stage-info"><span class="font-arcade num">{{ pad(total, 2) }}</span> từ đang chờ rơi</p>
+      <p id="rule-label" class="speed-label">Luật chơi:</p>
+      <div class="rule-options" role="group" aria-labelledby="rule-label" aria-describedby="rule-hint">
+        <PixelButton
+          v-for="opt in RULE_OPTIONS"
+          :key="opt.value"
+          :variant="opt.value === selectedRule ? 'info' : 'secondary'"
+          :aria-pressed="opt.value === selectedRule"
+          @click="chooseRule(opt.value)"
+        >
+          {{ opt.label }}
+        </PixelButton>
+      </div>
+      <p id="rule-hint" class="hint">{{ ruleHint }}</p>
       <p id="speed-label" class="speed-label">Chọn tốc độ rơi:</p>
       <div class="speed-options" role="group" aria-labelledby="speed-label">
         <PixelButton
@@ -448,7 +500,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           {{ opt.label }}
         </PixelButton>
       </div>
-      <p class="hint">Tốc độ đã chọn được nhớ cho lần sau.</p>
+      <p class="hint">Luật chơi và tốc độ được nhớ cho lần sau.</p>
       <!-- extra actions from the page, e.g. the share button -->
       <slot name="attract" />
     </PixelPanel>
@@ -464,6 +516,24 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           </p>
           <p class="stat"><span class="k">MISS</span> <span class="v miss">{{ pad(game.misses.value, 2) }}</span></p>
           <p class="stat"><span class="k">LEFT</span> <span class="v">{{ pad(left, 2) }}</span></p>
+          <p v-if="game.lives.value !== null" class="stat lives">
+            <span class="k">LIFE</span>
+            <span class="hearts" aria-hidden="true">
+              <svg
+                v-for="n in LIVES"
+                :key="n"
+                class="heart"
+                :class="{ lost: n > (game.lives.value ?? 0) }"
+                viewBox="0 0 7 6"
+                width="14"
+                height="12"
+                shape-rendering="crispEdges"
+              >
+                <path fill="currentColor" d="M1 0h2v1h1V0h2v1h1v2H6v1H5v1H4v1H3V5H2V4H1V3H0V1h1z" />
+              </svg>
+            </span>
+            <span class="sr-only">còn {{ game.lives.value }} mạng</span>
+          </p>
         </div>
         <div class="hud-row">
           <div
@@ -618,6 +688,12 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   color: var(--color-info);
   font-size: var(--fs-arcade-md);
 }
+.rule-options {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-3);
+}
 .speed-options {
   display: flex;
   flex-wrap: wrap;
@@ -653,6 +729,18 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 }
 .stat .v.miss {
   color: var(--color-danger);
+}
+.hearts {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: var(--sp-1);
+  vertical-align: middle;
+}
+.heart {
+  color: var(--color-danger);
+}
+.heart.lost {
+  color: var(--color-border-dim);
 }
 .stat .mult {
   margin-left: var(--sp-1);

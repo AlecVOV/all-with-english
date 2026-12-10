@@ -2,7 +2,7 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue';
 import type { GameResult } from './WordRainGame.vue';
 import type { HighScoreResult } from '../utils/highScore';
-import { SPEED_LABELS } from '../composables/useGameState';
+import { LIVES, SPEED_LABELS } from '../composables/useGameState';
 
 const props = defineProps<{
   result: GameResult;
@@ -62,6 +62,7 @@ onBeforeUnmount(() => {
       {{ result.completed ? 'STAGE CLEAR!' : 'GAME OVER' }}
     </h2>
     <p v-if="result.completed" class="sub">Xuất sắc! Bạn đã gõ đúng hết các từ.</p>
+    <p v-else-if="result.outOfLives" class="sub ended-early">Hết mạng! Còn {{ result.left }} từ chưa gõ được.</p>
     <p v-else class="sub ended-early">Kết thúc sớm, còn {{ result.left }} từ chưa gõ được.</p>
 
     <p v-if="record?.isNew" class="new-record font-arcade" role="status">
@@ -98,7 +99,7 @@ onBeforeUnmount(() => {
           <span aria-hidden="true">{{ time(result.seconds) }}</span>
         </dd>
       </div>
-      <div v-if="record" class="row">
+      <div v-if="record?.best" class="row">
         <dt class="font-arcade">HI-SCORE</dt>
         <dd class="font-arcade best">
           <span class="sr-only">kỷ lục: {{ record.best }} điểm</span>
@@ -106,8 +107,9 @@ onBeforeUnmount(() => {
         </dd>
       </div>
     </dl>
-    <p v-if="record" class="record-note">
-      Kỷ lục ở tốc độ {{ SPEED_LABELS[result.speed] }}, chỉ lưu trên máy này.
+    <p v-if="record?.best" class="record-note">
+      Kỷ lục ở tốc độ {{ SPEED_LABELS[result.speed] }}<template v-if="result.rule === 'lives'">, chế độ {{ LIVES }} mạng</template>,
+      chỉ lưu trên máy này.
     </p>
 
     <PixelButton

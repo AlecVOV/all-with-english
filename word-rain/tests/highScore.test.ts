@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { readBest, recordScore } from '../app/utils/highScore';
+import { readBest, recordScore, scoreVariant } from '../app/utils/highScore';
 
 class MemoryStorage implements Storage {
   private map = new Map<string, string>();
@@ -75,5 +75,20 @@ describe('recordScore', () => {
   it('works without any storage', () => {
     expect(recordScore('set-1', 'fast', 5, null)).toEqual({ best: 5, previous: null, isNew: false });
     expect(readBest('set-1', 'fast', null)).toBeNull();
+  });
+});
+
+describe('scoreVariant', () => {
+  it('keeps the plain speed for practice so older records still count', () => {
+    expect(scoreVariant('fast')).toBe('fast');
+    expect(scoreVariant('fast', 'practice')).toBe('fast');
+  });
+
+  it('gives the lives rule its own record per speed', () => {
+    expect(scoreVariant('fast', 'lives')).toBe('lives-fast');
+    recordScore('set-1', scoreVariant('fast'), 10, store);
+    recordScore('set-1', scoreVariant('fast', 'lives'), 4, store);
+    expect(readBest('set-1', 'fast', store)).toBe(10);
+    expect(readBest('set-1', 'lives-fast', store)).toBe(4);
   });
 });

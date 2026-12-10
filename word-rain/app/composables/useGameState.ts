@@ -15,6 +15,14 @@ export interface FallingWord extends GameWord {
 
 export type GameSpeed = 'slow' | 'medium' | 'fast';
 
+/** practice: misses only go back to the queue; lives: the LIVES-th miss ends the round. */
+export type GameRule = 'practice' | 'lives';
+export const LIVES = 3;
+
+export interface StartOptions {
+  rule?: GameRule;
+}
+
 interface SpeedPreset {
   base: number; // percent/sec before any word is cleared
   step: number; // speed increase per word cleared
@@ -139,6 +147,12 @@ export function useGameState() {
   const isPaused = ref(false);
   /** True when the round ended because every word was typed, false if the player quit. */
   const isCompleted = ref(false);
+  /** Lives left in 'lives' mode; null in practice mode (unlimited). */
+  const lives = ref<number | null>(null);
+  /** The round ended because the last life was lost. */
+  const outOfLives = ref(false);
+  /** Words not yet cleared when the round ended (finish() empties the field). */
+  const leftAtEnd = ref(0);
 
   let fallCounter = 0;
   let spawnTimer: ReturnType<typeof setInterval> | null = null;
@@ -203,8 +217,11 @@ export function useGameState() {
     });
   }
 
-  function start(words: GameWord[], speed: GameSpeed = 'medium') {
+  function start(words: GameWord[], speed: GameSpeed = 'medium', options: StartOptions = {}) {
     stopSpawning();
+    lives.value = options.rule === 'lives' ? LIVES : null;
+    outOfLives.value = false;
+    leftAtEnd.value = 0;
     preset = SPEED_PRESETS[speed];
     queue.value = words;
     remaining.value = [...words];
@@ -254,6 +271,8 @@ export function useGameState() {
   }
 
   function finish(completed = false) {
+    if (!isRunning.value) return;
+    leftAtEnd.value = remaining.value.length + falling.value.length;
     isCompleted.value = completed;
     if (pausedAt !== null) pausedTotalMs += Date.now() - pausedAt;
     pausedAt = null;
@@ -285,6 +304,14 @@ export function useGameState() {
       for (const w of missedNow) if (!missedIds.value.includes(w.id)) missedIds.value.push(w.id);
       // Missed words go back to the end of the queue to be retried.
       remaining.value.push(...missedNow.map(({ fallId, x, y, speed, ...w }) => w));
+      if (lives.value !== null) {
+        lives.value = Math.max(0, lives.value - missedNow.length);
+        if (lives.value === 0) {
+          outOfLives.value = true;
+          finish(false);
+          return;
+        }
+      }
     }
 
     if (
@@ -351,6 +378,9 @@ export function useGameState() {
     isRunning.value = false;
     isPaused.value = false;
     isCompleted.value = false;
+    lives.value = null;
+    outOfLives.value = false;
+    leftAtEnd.value = 0;
     pausedAt = null;
     pausedTotalMs = 0;
   }
@@ -370,6 +400,9 @@ export function useGameState() {
     isRunning,
     isPaused,
     isCompleted,
+    lives,
+    outOfLives,
+    leftAtEnd,
     isFinished,
     elapsedSeconds,
     start,

@@ -1,12 +1,17 @@
 /**
  * Best points per lesson, kept in this browser only (localStorage, no AWS):
  * key `wordrain:best:<wordSetId>` → JSON object { <variant>: points }.
- * The variant is the speed ('slow' | 'medium' | 'fast'); other modes can add
- * their own variant names later without touching existing records.
+ * The variant is scoreVariant(): the plain speed for the original game
+ * (practice rule), so records kept before modes existed still count.
  */
 const PREFIX = 'wordrain:best:';
 
 type Records = Record<string, number>;
+
+/** Record slot for a way of playing: 'fast' (practice), 'lives-fast', … */
+export function scoreVariant(speed: string, rule: string = 'practice'): string {
+  return rule === 'practice' ? speed : `${rule}-${speed}`;
+}
 
 export interface HighScoreResult {
   /** the record after this round */

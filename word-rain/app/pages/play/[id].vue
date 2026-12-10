@@ -2,7 +2,7 @@
 import { ref, onMounted, computed } from 'vue';
 import type { GameWord } from '../../composables/useGameState';
 import type { GameResult } from '../../components/WordRainGame.vue';
-import { recordScore, type HighScoreResult } from '../../utils/highScore';
+import { recordScore, scoreVariant, type HighScoreResult } from '../../utils/highScore';
 
 const route = useRoute();
 const { getWordSetWithWords } = useWordSets();
@@ -34,7 +34,7 @@ async function load() {
 }
 
 function handleFinished(r: GameResult) {
-  record.value = recordScore(wordSetId.value, r.speed, r.points);
+  record.value = recordScore(wordSetId.value, scoreVariant(r.speed, r.rule), r.points);
   result.value = r;
 }
 

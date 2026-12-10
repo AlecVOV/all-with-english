@@ -6,6 +6,7 @@ import {
   maskTerm,
   SPEED_PRESETS,
   comboMultiplier,
+  LIVES,
   blockMask,
   HINT_FROM_Y,
   normalizeAnswer,
@@ -340,5 +341,77 @@ describe('combo scoring', () => {
     game.start(words(2), 'slow');
     expect([game.points.value, game.combo.value, game.maxCombo.value, game.lastGain.value]).toEqual([0, 0, 0, 0]);
     game.reset();
+  });
+});
+
+describe('lives rule (3 mạng)', () => {
+  const fallSeconds = Math.ceil(100 / SPEED_PRESETS.fast.base) + 1;
+  /** Let whatever is falling reach the ground, then bring the next word in. */
+  function dropOne(game: ReturnType<typeof useGameState>) {
+    for (let i = 0; i < fallSeconds / MAX_TICK_SECONDS && game.isRunning.value; i++) game.tick(MAX_TICK_SECONDS);
+    vi.advanceTimersByTime(SPEED_PRESETS.fast.spawnIntervalMs);
+  }
+
+  it('starts with LIVES lives and loses one per word that lands', () => {
+    const game = useGameState();
+    game.start([word('apple')], 'fast', { rule: 'lives' });
+    expect(game.lives.value).toBe(LIVES);
+    dropOne(game);
+    expect(game.lives.value).toBe(LIVES - 1);
+    expect(game.isRunning.value).toBe(true);
+    game.reset();
+  });
+
+  it('ends the round, not completed, on the last life', () => {
+    const game = useGameState();
+    game.start([word('apple'), word('pear')], 'fast', { rule: 'lives' });
+    game.submit('apple');
+    vi.advanceTimersByTime(SPEED_PRESETS.fast.spawnIntervalMs); // pear comes in
+    for (let i = 0; i < LIVES; i++) dropOne(game);
+    expect(game.lives.value).toBe(0);
+    expect(game.outOfLives.value).toBe(true);
+    expect(game.isFinished.value).toBe(true);
+    expect(game.isCompleted.value).toBe(false);
+    expect(game.misses.value).toBe(LIVES);
+    expect(game.leftAtEnd.value).toBe(1); // pear was never cleared
+    expect(game.cleared.value).toBe(1);
+  });
+
+  it('a wrong answer costs no life', () => {
+    const game = useGameState();
+    game.start([word('apple')], 'fast', { rule: 'lives' });
+    game.submit('nope');
+    expect(game.lives.value).toBe(LIVES);
+    game.reset();
+  });
+
+  it('can still be cleared with lives left', () => {
+    const game = useGameState();
+    game.start([word('apple')], 'fast', { rule: 'lives' });
+    dropOne(game);
+    game.submit('apple');
+    expect(game.isCompleted.value).toBe(true);
+    expect(game.outOfLives.value).toBe(false);
+    expect(game.lives.value).toBe(LIVES - 1);
+  });
+
+  it('practice mode has no lives and never ends on misses', () => {
+    const game = useGameState();
+    game.start([word('apple')], 'fast');
+    expect(game.lives.value).toBeNull();
+    for (let i = 0; i < LIVES + 2; i++) dropOne(game);
+    expect(game.isRunning.value).toBe(true);
+    expect(game.misses.value).toBe(LIVES + 2);
+    game.reset();
+  });
+
+  it('records how many words were left when the player quits', () => {
+    const game = useGameState();
+    game.start([word('apple'), word('pear'), word('plum')], 'fast');
+    game.submit('apple');
+    game.finish(false);
+    expect(game.leftAtEnd.value).toBe(2);
+    game.finish(false); // a second finish changes nothing
+    expect(game.leftAtEnd.value).toBe(2);
   });
 });
