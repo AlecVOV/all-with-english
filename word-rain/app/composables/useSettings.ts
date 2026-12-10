@@ -7,6 +7,22 @@ import { ref, watch } from 'vue';
 const SOUND_KEY = 'wordrain:sound';
 const FX_KEY = 'wordrain:fx';
 const SPEAK_KEY = 'wordrain:speak';
+const VOLUME_KEY = 'wordrain:volume';
+
+/** Stored volume → 0–1, rounded to 0.05; anything unreadable → 1 (full, i.e. the quiet built-in level). */
+export function parseVolume(raw: string | null): number {
+  const n = raw === null || raw.trim() === '' ? NaN : Number(raw);
+  if (!Number.isFinite(n)) return 1;
+  return Math.round(Math.min(1, Math.max(0, n)) * 20) / 20;
+}
+
+function loadVolume(): number {
+  try {
+    return parseVolume(localStorage.getItem(VOLUME_KEY));
+  } catch {
+    return 1;
+  }
+}
 
 function load(key: string, fallback: boolean): boolean {
   try {
@@ -35,6 +51,8 @@ const soundOn = ref(hasWindow ? load(SOUND_KEY, true) : true);
 const fxOn = ref(hasWindow ? load(FX_KEY, true) : true);
 /** Say each correctly typed word aloud (only while sound is on too). */
 const speakOn = ref(hasWindow ? load(SPEAK_KEY, true) : true);
+/** 0–1, scales every sound effect and the spoken words. */
+const volume = ref(hasWindow ? loadVolume() : 1);
 
 function applyFxClass(on: boolean) {
   if (typeof document !== 'undefined') document.documentElement.classList.toggle('fx-off', !on);
@@ -44,6 +62,13 @@ if (hasWindow) {
   applyFxClass(fxOn.value);
   watch(soundOn, (v) => save(SOUND_KEY, v));
   watch(speakOn, (v) => save(SPEAK_KEY, v));
+  watch(volume, (v) => {
+    try {
+      localStorage.setItem(VOLUME_KEY, String(v));
+    } catch {
+      // ignore — persistence is a convenience
+    }
+  });
   watch(fxOn, (v) => {
     save(FX_KEY, v);
     applyFxClass(v);
@@ -51,5 +76,5 @@ if (hasWindow) {
 }
 
 export function useSettings() {
-  return { soundOn, fxOn, speakOn };
+  return { soundOn, fxOn, speakOn, volume };
 }

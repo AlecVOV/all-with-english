@@ -1,3 +1,4 @@
+import { watch } from 'vue';
 import { useSettings } from './useSettings';
 
 /**
@@ -9,7 +10,7 @@ import { useSettings } from './useSettings';
  * pointerdown/keydown. Until then every effect is a silent no-op.
  */
 
-// Classroom-friendly: quiet master volume.
+// Classroom-friendly: quiet master volume, scaled by the player's volume slider.
 const MASTER_VOLUME = 0.12;
 
 let ctx: AudioContext | null = null;
@@ -22,7 +23,7 @@ function unlock() {
   if (!ctx) {
     ctx = new Ctor();
     master = ctx.createGain();
-    master.gain.value = MASTER_VOLUME;
+    master.gain.value = MASTER_VOLUME * useSettings().volume.value;
     master.connect(ctx.destination);
   }
   if (ctx.state === 'suspended') void ctx.resume();
@@ -61,6 +62,10 @@ function play(notes: Note[]) {
     osc.stop(end + 0.02);
   }
 }
+
+watch(useSettings().volume, (v) => {
+  if (master) master.gain.value = MASTER_VOLUME * v;
+});
 
 const sounds = {
   /** a key typed in the answer box */

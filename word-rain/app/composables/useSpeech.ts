@@ -35,17 +35,18 @@ function synth(): SpeechSynthesis | null {
 synth()?.getVoices();
 
 export function useSpeech() {
-  const { soundOn, speakOn } = useSettings();
+  const { soundOn, speakOn, volume } = useSettings();
 
   function speak(text: string) {
     const s = synth();
-    if (!s || !soundOn.value || !speakOn.value || document.hidden || !text.trim()) return;
+    if (!s || !soundOn.value || !speakOn.value || volume.value === 0 || document.hidden || !text.trim()) return;
     const voice = pickEnglishVoice(s.getVoices());
     if (!voice) return;
     const u = new SpeechSynthesisUtterance(text);
     u.voice = voice;
     u.lang = voice.lang;
     u.rate = 0.9;
+    u.volume = volume.value;
     s.cancel(); // never queue up behind the previous word
     s.speak(u);
   }

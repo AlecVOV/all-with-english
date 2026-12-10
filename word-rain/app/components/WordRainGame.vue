@@ -344,11 +344,20 @@ function handleVisibilityChange() {
 }
 
 // Esc pauses a running round and resumes a paused one. Left alone while a
-// native <dialog> is open: Esc belongs to that dialog (it closes it).
+// native <dialog> or popover (volume) is open: Esc belongs to it (closes it).
+function overlayOpen(): boolean {
+  if (document.querySelector('dialog[open]')) return true;
+  try {
+    return document.querySelector(':popover-open') !== null;
+  } catch {
+    return false; // browser without popover support
+  }
+}
+
 function handleKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.repeat) return;
   if (!started.value || !game.isRunning.value) return;
-  if (document.querySelector('dialog[open]')) return;
+  if (overlayOpen()) return;
   e.preventDefault();
   if (game.isPaused.value) resumeGame();
   else pauseGame();

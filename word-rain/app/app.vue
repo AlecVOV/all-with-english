@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount } from 'vue';
+import { computed, onMounted, onBeforeUnmount } from 'vue';
 
-const { soundOn } = useSettings();
+const { soundOn, volume } = useSettings();
+/** The slider works in whole percent, the setting in 0–1. */
+const volumePct = computed({
+  get: () => Math.round(volume.value * 100),
+  set: (v: number) => (volume.value = Math.min(100, Math.max(0, v)) / 100),
+});
 const sound = useSound();
 
 // Browsers allow audio only after a user gesture: create the AudioContext on
@@ -27,34 +32,63 @@ function toggleSound() {
 <template>
   <div>
     <NuxtRouteAnnouncer />
-    <button
-      type="button"
-      class="sound-toggle"
-      :aria-pressed="soundOn"
-      :title="soundOn ? 'Đang bật tiếng — bấm để tắt' : 'Đang tắt tiếng — bấm để bật'"
-      @click="toggleSound"
-    >
-      <svg viewBox="0 0 16 16" width="24" height="24" aria-hidden="true" shape-rendering="crispEdges">
-        <path fill="currentColor" d="M1 6h3v4H1zM4 5h2v6H4zM6 3h2v10H6zM8 1h2v14H8z" />
-        <template v-if="soundOn">
-          <path fill="currentColor" d="M12 5h1v6h-1zM14 3h1v10h-1z" />
-        </template>
-        <template v-else>
-          <path fill="currentColor" d="M11 5h1v1h-1zM12 6h1v1h-1zM13 7h1v2h-1zM12 9h1v1h-1zM11 10h1v1h-1zM15 5h-1v1h1zM14 6h-1v1h1zM14 9h-1v1h1zM15 10h-1v1h1z" />
-        </template>
-      </svg>
-      <span class="sr-only">Âm thanh</span>
-    </button>
+    <div class="audio-controls">
+      <!-- native popover: Esc and a click outside close it, focus returns to the button -->
+      <button type="button" class="corner-btn" popovertarget="volume-popover" title="Âm lượng">
+        <svg viewBox="0 0 16 16" width="24" height="24" aria-hidden="true" shape-rendering="crispEdges">
+          <path fill="currentColor" d="M1 3h14v2H1zM1 11h14v2H1zM4 1h3v6H4zM9 9h3v6H9z" />
+        </svg>
+        <span class="sr-only">Âm lượng</span>
+      </button>
+      <button
+        type="button"
+        class="corner-btn sound-toggle"
+        :aria-pressed="soundOn"
+        :title="soundOn ? 'Đang bật tiếng — bấm để tắt' : 'Đang tắt tiếng — bấm để bật'"
+        @click="toggleSound"
+      >
+        <svg viewBox="0 0 16 16" width="24" height="24" aria-hidden="true" shape-rendering="crispEdges">
+          <path fill="currentColor" d="M1 6h3v4H1zM4 5h2v6H4zM6 3h2v10H6zM8 1h2v14H8z" />
+          <template v-if="soundOn">
+            <path fill="currentColor" d="M12 5h1v6h-1zM14 3h1v10h-1z" />
+          </template>
+          <template v-else>
+            <path fill="currentColor" d="M11 5h1v1h-1zM12 6h1v1h-1zM13 7h1v2h-1zM12 9h1v1h-1zM11 10h1v1h-1zM15 5h-1v1h1zM14 6h-1v1h1zM14 9h-1v1h1zM15 10h-1v1h1z" />
+          </template>
+        </svg>
+        <span class="sr-only">Âm thanh</span>
+      </button>
+    </div>
+    <div id="volume-popover" popover class="volume-popover">
+      <label for="volume-range" class="volume-label">
+        Âm lượng <span class="font-arcade pct">{{ volumePct }}%</span>
+      </label>
+      <input
+        id="volume-range"
+        v-model.number="volumePct"
+        type="range"
+        min="0"
+        max="100"
+        step="5"
+        class="volume-range"
+        @change="sound.blip()"
+      />
+      <p v-if="!soundOn" class="volume-off">Đang tắt tiếng — bấm nút loa để bật.</p>
+    </div>
     <NuxtPage />
   </div>
 </template>
 
 <style scoped>
-.sound-toggle {
+.audio-controls {
   position: fixed;
   top: var(--sp-2);
   right: var(--sp-2);
   z-index: 50;
+  display: flex;
+  gap: var(--sp-2);
+}
+.corner-btn {
   display: grid;
   place-items: center;
   width: 48px;
@@ -66,12 +100,50 @@ function toggleSound() {
   box-shadow: var(--shadow);
   cursor: pointer;
 }
+.corner-btn:active {
+  transform: translate(4px, 4px);
+  box-shadow: none;
+}
 .sound-toggle[aria-pressed='false'] {
   color: var(--color-text-muted);
   border-color: var(--color-border-dim);
 }
-.sound-toggle:active {
-  transform: translate(4px, 4px);
-  box-shadow: none;
+.volume-popover {
+  /* the popover sits in the top layer: place it under the corner buttons */
+  position: fixed;
+  inset: auto;
+  top: calc(var(--sp-2) + 48px + var(--sp-2));
+  right: var(--sp-2);
+  margin: 0;
+  width: min(280px, calc(100vw - 2 * var(--sp-2)));
+  padding: var(--sp-4);
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: var(--border) solid var(--color-border);
+  box-shadow:
+    inset 0 0 0 var(--border) var(--color-shadow),
+    var(--shadow-lg);
+}
+.volume-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: var(--fs-md);
+}
+.pct {
+  color: var(--color-accent);
+  font-size: var(--fs-arcade-sm);
+}
+.volume-range {
+  width: 100%;
+  height: 32px;
+  margin: var(--sp-2) 0 0;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+.volume-off {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--color-text-muted);
 }
 </style>
