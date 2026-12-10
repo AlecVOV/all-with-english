@@ -14,6 +14,8 @@ export interface GameResult {
   completed: boolean;
   /** words not yet typed correctly when the round ended */
   left: number;
+  /** ids of the words that reached the ground at least once */
+  missedIds: string[];
 }
 
 const emit = defineEmits<{
@@ -290,6 +292,7 @@ function emitFinished(leftCount: number) {
     seconds: game.elapsedSeconds.value,
     completed: game.isCompleted.value,
     left: leftCount,
+    missedIds: [...game.missedIds.value],
   });
 }
 

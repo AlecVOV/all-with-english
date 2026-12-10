@@ -90,6 +90,8 @@ export function useGameState() {
   const falling = ref<FallingWord[]>([]);
   const score = ref(0);
   const misses = ref(0);
+  /** Ids of every word that reached the ground at least once this round, in first-miss order. */
+  const missedIds = ref<string[]>([]);
   const startedAt = ref<number | null>(null);
   const finishedAt = ref<number | null>(null);
   const isRunning = ref(false);
@@ -168,6 +170,7 @@ export function useGameState() {
     falling.value = [];
     score.value = 0;
     misses.value = 0;
+    missedIds.value = [];
     startedAt.value = Date.now();
     finishedAt.value = null;
     isRunning.value = true;
@@ -233,6 +236,7 @@ export function useGameState() {
 
     if (missedNow.length > 0) {
       misses.value += missedNow.length;
+      for (const w of missedNow) if (!missedIds.value.includes(w.id)) missedIds.value.push(w.id);
       // Missed words go back to the end of the queue to be retried.
       remaining.value.push(...missedNow.map(({ fallId, x, y, speed, ...w }) => w));
     }
@@ -283,6 +287,7 @@ export function useGameState() {
     falling.value = [];
     score.value = 0;
     misses.value = 0;
+    missedIds.value = [];
     startedAt.value = null;
     finishedAt.value = null;
     isRunning.value = false;
@@ -298,6 +303,7 @@ export function useGameState() {
     falling,
     score,
     misses,
+    missedIds,
     isRunning,
     isPaused,
     isCompleted,

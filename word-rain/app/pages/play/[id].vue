@@ -5,6 +5,7 @@ import type { GameResult } from '../../components/WordRainGame.vue';
 
 const route = useRoute();
 const { getWordSetWithWords } = useWordSets();
+const handoff = useLessonHandoff();
 
 const title = ref('');
 const words = ref<GameWord[]>([]);
@@ -22,6 +23,7 @@ async function load() {
     const { wordSet, words: fetched } = await getWordSetWithWords(wordSetId.value);
     title.value = wordSet.title;
     words.value = fetched.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning }));
+    handoff.remember({ id: wordSetId.value, title: title.value, words: words.value });
   } catch (e: any) {
     error.value = e.message ?? 'Không tải được bài học';
   } finally {
@@ -56,7 +58,7 @@ onMounted(load);
         <PixelButton variant="primary" :to="`/edit/${wordSetId}`">Thêm từ cho bài này</PixelButton>
       </PixelPanel>
 
-      <StageResult v-else-if="result" :result="result" @replay="playAgain" />
+      <StageResult v-else-if="result" :result="result" :word-set-id="wordSetId" @replay="playAgain" />
 
       <WordRainGame v-else :key="gameKey" :words="words" @finished="handleFinished" />
     </template>

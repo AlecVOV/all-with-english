@@ -4,6 +4,7 @@ import type { GameResult } from './WordRainGame.vue';
 
 const props = defineProps<{
   result: GameResult;
+  wordSetId: string;
 }>();
 
 const emit = defineEmits<{
@@ -83,6 +84,14 @@ onBeforeUnmount(() => {
         </dd>
       </div>
     </dl>
+
+    <PixelButton
+      v-if="result.missedIds.length"
+      variant="info"
+      :to="`/review/${wordSetId}?only=${result.missedIds.join(',')}`"
+    >
+      Ôn {{ result.missedIds.length }} từ vừa trượt
+    </PixelButton>
 
     <div class="actions">
       <PixelButton ref="replayRef" variant="primary" size="lg" @click="emit('replay')">▶ Chơi lại</PixelButton>

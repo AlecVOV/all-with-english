@@ -151,6 +151,32 @@ describe('useGameState', () => {
     game.reset();
   });
 
+  it('remembers each missed word once, even when it is missed again', () => {
+    const game = useGameState();
+    game.start([word('apple', 'id-a')], 'fast');
+    const fall = () => {
+      const seconds = Math.ceil(100 / SPEED_PRESETS.fast.base) + 1;
+      for (let i = 0; i < seconds / MAX_TICK_SECONDS; i++) game.tick(MAX_TICK_SECONDS);
+    };
+    fall();
+    vi.advanceTimersByTime(SPEED_PRESETS.fast.spawnIntervalMs); // missed word comes back
+    fall();
+    expect(game.misses.value).toBe(2);
+    expect(game.missedIds.value).toEqual(['id-a']);
+
+    game.start([word('apple', 'id-a')], 'fast');
+    expect(game.missedIds.value).toEqual([]);
+    game.reset();
+  });
+
+  it('has no missed words when every word is typed in time', () => {
+    const game = useGameState();
+    game.start([word('apple', 'id-a')], 'medium');
+    game.submit('apple');
+    expect(game.isCompleted.value).toBe(true);
+    expect(game.missedIds.value).toEqual([]);
+  });
+
   it('can be ended early, which is not a completed round', () => {
     const game = useGameState();
     game.start([word('apple'), word('pear')], 'medium');
