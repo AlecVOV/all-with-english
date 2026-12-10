@@ -2,6 +2,7 @@
 import { ref, onMounted, computed } from 'vue';
 import type { GameWord } from '../../composables/useGameState';
 import type { GameResult } from '../../components/WordRainGame.vue';
+import { recordScore, type HighScoreResult } from '../../utils/highScore';
 
 const route = useRoute();
 const { getWordSetWithWords } = useWordSets();
@@ -12,6 +13,7 @@ const words = ref<GameWord[]>([]);
 const loading = ref(true);
 const error = ref('');
 const result = ref<GameResult | null>(null);
+const record = ref<HighScoreResult | null>(null);
 const gameKey = ref(0); // bump to force-remount the game component on replay
 
 const wordSetId = computed(() => String(route.params.id));
@@ -32,6 +34,7 @@ async function load() {
 }
 
 function handleFinished(r: GameResult) {
+  record.value = recordScore(wordSetId.value, r.speed, r.points);
   result.value = r;
 }
 
@@ -58,7 +61,7 @@ onMounted(load);
         <PixelButton variant="primary" :to="`/edit/${wordSetId}`">Thêm từ cho bài này</PixelButton>
       </PixelPanel>
 
-      <StageResult v-else-if="result" :result="result" :word-set-id="wordSetId" @replay="playAgain" />
+      <StageResult v-else-if="result" :result="result" :record="record" :word-set-id="wordSetId" @replay="playAgain" />
 
       <WordRainGame v-else :key="gameKey" :words="words" @finished="handleFinished" />
     </template>

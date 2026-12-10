@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { isPrefixMatch, maskTerm, type FallingWord, type GameWord, type GameSpeed } from '../composables/useGameState';
+import { isPrefixMatch, maskTerm, SPEED_LABELS, type FallingWord, type GameWord, type GameSpeed } from '../composables/useGameState';
 
 const props = defineProps<{
   words: GameWord[];
@@ -13,6 +13,7 @@ export interface GameResult {
   points: number;
   /** longest run of correct answers */
   maxCombo: number;
+  speed: GameSpeed;
   misses: number;
   seconds: number;
   /** false when the player ended the round early */
@@ -28,11 +29,7 @@ const emit = defineEmits<{
 }>();
 
 const SPEED_KEY = 'wordrain:speed';
-const SPEED_OPTIONS: { value: GameSpeed; label: string }[] = [
-  { value: 'slow', label: 'Chậm' },
-  { value: 'medium', label: 'Vừa' },
-  { value: 'fast', label: 'Nhanh' },
-];
+const SPEED_OPTIONS = (['slow', 'medium', 'fast'] as const).map((value) => ({ value, label: SPEED_LABELS[value] }));
 
 function loadSavedSpeed(): GameSpeed {
   try {
@@ -297,6 +294,7 @@ function emitFinished(leftCount: number) {
     cleared: game.cleared.value,
     points: game.points.value,
     maxCombo: game.maxCombo.value,
+    speed: selectedSpeed.value,
     misses: game.misses.value,
     seconds: game.elapsedSeconds.value,
     completed: game.isCompleted.value,

@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue';
 import type { GameResult } from './WordRainGame.vue';
+import type { HighScoreResult } from '../utils/highScore';
+import { SPEED_LABELS } from '../composables/useGameState';
 
 const props = defineProps<{
   result: GameResult;
   wordSetId: string;
+  record?: HighScoreResult | null;
 }>();
 
 const emit = defineEmits<{
@@ -61,6 +64,11 @@ onBeforeUnmount(() => {
     <p v-if="result.completed" class="sub">Xuất sắc! Bạn đã gõ đúng hết các từ.</p>
     <p v-else class="sub ended-early">Kết thúc sớm, còn {{ result.left }} từ chưa gõ được.</p>
 
+    <p v-if="record?.isNew" class="new-record font-arcade" role="status">
+      <span class="blink">NEW HIGH SCORE!</span>
+      <span class="sr-only">Kỷ lục mới</span>
+    </p>
+
     <dl class="tally">
       <div class="row">
         <dt class="font-arcade">SCORE</dt>
@@ -90,7 +98,17 @@ onBeforeUnmount(() => {
           <span aria-hidden="true">{{ time(result.seconds) }}</span>
         </dd>
       </div>
+      <div v-if="record" class="row">
+        <dt class="font-arcade">HI-SCORE</dt>
+        <dd class="font-arcade best">
+          <span class="sr-only">kỷ lục: {{ record.best }} điểm</span>
+          <span aria-hidden="true">{{ pad(record.best, 4) }}</span>
+        </dd>
+      </div>
     </dl>
+    <p v-if="record" class="record-note">
+      Kỷ lục ở tốc độ {{ SPEED_LABELS[result.speed] }}, chỉ lưu trên máy này.
+    </p>
 
     <PixelButton
       v-if="result.missedIds.length"
@@ -162,6 +180,20 @@ dd.score {
 }
 dd.miss {
   color: var(--color-danger);
+}
+dd.best {
+  color: var(--color-info);
+}
+.new-record {
+  font-size: var(--fs-arcade-md);
+  line-height: 1.4;
+  color: var(--color-accent);
+  text-shadow: 2px 2px 0 var(--color-shadow);
+}
+.record-note {
+  margin-top: calc(-1 * var(--sp-2));
+  font-size: var(--fs-sm);
+  color: var(--color-text-muted);
 }
 .actions {
   display: flex;

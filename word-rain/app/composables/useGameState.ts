@@ -88,6 +88,8 @@ export function comboMultiplier(combo: number): number {
   return COMBO_STEPS.find((s) => combo >= s.from)?.multiplier ?? 1;
 }
 
+export const SPEED_LABELS: Record<GameSpeed, string> = { slow: 'Chậm', medium: 'Vừa', fast: 'Nhanh' };
+
 export const SPEED_PRESETS: Record<GameSpeed, SpeedPreset> = {
   slow: { base: 1.6, step: 0.08, spawnIntervalMs: 4600 },
   medium: { base: 2.4, step: 0.12, spawnIntervalMs: 3800 },
