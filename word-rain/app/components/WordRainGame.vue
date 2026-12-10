@@ -4,9 +4,11 @@ import {
   blockMask,
   isPrefixMatch,
   LIVES,
+  pickChoices,
   SPEED_LABELS,
   type FallingWord,
   type GameRule,
+  type GameStyle,
   type GameSpeed,
   type GameWord,
 } from '../composables/useGameState';
@@ -24,6 +26,7 @@ export interface GameResult {
   maxCombo: number;
   speed: GameSpeed;
   rule: GameRule;
+  style: GameStyle;
   /** the round ended on the last life (lives rule) */
   outOfLives: boolean;
   misses: number;
@@ -46,6 +49,21 @@ const RULE_OPTIONS: { value: GameRule; label: string; hint: string }[] = [
   { value: 'practice', label: 'Luyện tập', hint: 'Trượt bao nhiêu cũng được, từ trượt sẽ rơi lại.' },
   { value: 'lives', label: `${LIVES} mạng`, hint: `Để ${LIVES} từ chạm đất là GAME OVER.` },
 ];
+
+const STYLE_KEY = 'wordrain:style';
+const STYLE_OPTIONS: { value: GameStyle; label: string; hint: string }[] = [
+  { value: 'type', label: 'Gõ từ', hint: 'Từ rơi hiện nghĩa tiếng Việt, gõ từ tiếng Anh.' },
+  { value: 'reverse', label: 'Chọn nghĩa', hint: 'Từ rơi hiện tiếng Anh, bấm đúng nghĩa (phím 1–4).' },
+];
+
+function loadSavedStyle(): GameStyle {
+  try {
+    if (localStorage.getItem(STYLE_KEY) === 'reverse') return 'reverse';
+  } catch {
+    // storage unavailable — default style
+  }
+  return 'type';
+}
 
 function loadSavedRule(): GameRule {
   try {
@@ -82,6 +100,19 @@ const started = ref(false);
 const selectedSpeed = ref<GameSpeed>(loadSavedSpeed());
 const selectedRule = ref<GameRule>(loadSavedRule());
 const ruleHint = computed(() => RULE_OPTIONS.find((r) => r.value === selectedRule.value)?.hint ?? '');
+const selectedStyle = ref<GameStyle>(loadSavedStyle());
+const styleHint = computed(() => STYLE_OPTIONS.find((s) => s.value === selectedStyle.value)?.hint ?? '');
+const reverse = computed(() => selectedStyle.value === 'reverse');
+
+function chooseStyle(style: GameStyle) {
+  selectedStyle.value = style;
+  sound.blip();
+  try {
+    localStorage.setItem(STYLE_KEY, style);
+  } catch {
+    // ignore — persistence is a convenience
+  }
+}
 
 function chooseRule(rule: GameRule) {
   selectedRule.value = rule;
@@ -119,11 +150,19 @@ const filledCells = computed(() =>
 
 const matchingIds = computed(() => {
   const ids = new Set<number>();
+  if (reverse.value) return ids;
   for (const w of game.falling.value) if (isPrefixMatch(w.term, typed.value)) ids.add(w.fallId);
   return ids;
 });
-/** The word a correct answer would hit: the lowest matching one. */
+/** The lowest falling word: the one the meaning buttons are about in reverse mode. */
+const lowest = computed(() => {
+  let best: FallingWord | null = null;
+  for (const w of game.falling.value) if (!best || w.y > best.y) best = w;
+  return best;
+});
+/** The word a correct answer would hit: the lowest matching one (reverse: the lowest). */
 const targetId = computed(() => {
+  if (reverse.value) return lowest.value?.fallId ?? null;
   let best: { id: number; y: number } | null = null;
   for (const w of game.falling.value) {
     if (matchingIds.value.has(w.fallId) && (!best || w.y > best.y)) best = { id: w.fallId, y: w.y };
@@ -131,9 +170,46 @@ const targetId = computed(() => {
   return best?.id ?? null;
 });
 
+// ---------- reverse mode: meaning buttons for the lowest word ----------
+
+const choices = ref<string[]>([]);
+const choiceRefs = ref<Array<{ focus: () => void } | null>>([]);
+const choiceShake = ref(false);
+// New buttons only when the lowest word changes, so they never reshuffle
+// while the student is reading them.
+watch(
+  () => lowest.value?.fallId,
+  () => {
+    const w = lowest.value;
+    if (reverse.value && w) choices.value = pickChoices(w, props.words);
+  },
+);
+
+function handleChoice(meaning: string | undefined) {
+  if (meaning === undefined || !lowest.value) return;
+  const before = game.multiplier.value;
+  const hit = game.submitMeaning(meaning);
+  if (hit) {
+    fireAt(hit, game.lastGain.value);
+    speech.speak(hit.term);
+    if (game.multiplier.value > before) sound.combo();
+  } else {
+    sound.wrong();
+    choiceShake.value = true;
+    setTimeout(() => (choiceShake.value = false), 250);
+  }
+}
+
+/** Where the keyboard goes while playing: the answer box, or the first meaning button. */
+function focusAnswer() {
+  if (reverse.value) choiceRefs.value[0]?.focus();
+  else inputRef.value?.focus();
+}
+
 /** fallId → what the block shows under its meaning (see blockMask). */
 const masks = computed(() => {
   const out = new Map<number, string>();
+  if (reverse.value) return out;
   for (const w of game.falling.value) {
     const m = blockMask(w.term, w.y, typed.value, targetId.value === w.fallId);
     if (m !== null) out.set(w.fallId, m);
@@ -255,7 +331,7 @@ function fireAt(hit: FallingWord, gain: number) {
     len: Math.hypot(cx - p.x, cy - p.y),
     angle: (Math.atan2(cy - p.y, cx - p.x) * 180) / Math.PI,
   });
-  ghosts.value.push({ id, ...box, text: hit.meaning });
+  ghosts.value.push({ id, ...box, text: reverse.value ? hit.term : hit.meaning });
   sound.shoot();
   finishHoldUntil = performance.now() + SHOT_TRAVEL_MS + 350;
 
@@ -345,6 +421,7 @@ function emitFinished() {
     maxCombo: game.maxCombo.value,
     speed: selectedSpeed.value,
     rule: selectedRule.value,
+    style: selectedStyle.value,
     outOfLives: game.outOfLives.value,
     misses: game.misses.value,
     seconds: game.elapsedSeconds.value,
@@ -365,7 +442,7 @@ function pauseGame(focusQuit = false) {
 function resumeGame() {
   game.resume();
   startLoop();
-  nextTick(() => inputRef.value?.focus());
+  nextTick(focusAnswer);
 }
 
 // Missed words go back into the queue forever, so a word the student cannot
@@ -394,12 +471,22 @@ function overlayOpen(): boolean {
 }
 
 function handleKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.repeat) return;
-  if (!started.value || !game.isRunning.value) return;
-  if (overlayOpen()) return;
-  e.preventDefault();
-  if (game.isPaused.value) resumeGame();
-  else pauseGame();
+  if (e.defaultPrevented || e.isComposing || e.repeat) return;
+  if (!started.value || !game.isRunning.value || overlayOpen()) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (game.isPaused.value) resumeGame();
+    else pauseGame();
+    return;
+  }
+  // reverse mode: 1–4 pick a meaning (not while typing in a field)
+  if (!reverse.value || game.isPaused.value || e.altKey || e.ctrlKey || e.metaKey) return;
+  if ((e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
+  const n = Number(e.key);
+  if (Number.isInteger(n) && n >= 1 && n <= choices.value.length) {
+    e.preventDefault();
+    handleChoice(choices.value[n - 1]);
+  }
 }
 
 function startGame(speed: GameSpeed) {
@@ -416,7 +503,7 @@ function startGame(speed: GameSpeed) {
   startLoop();
   nextTick(() => {
     observeField();
-    inputRef.value?.focus();
+    focusAnswer();
   });
 }
 
@@ -488,6 +575,19 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
         </PixelButton>
       </div>
       <p id="rule-hint" class="hint">{{ ruleHint }}</p>
+      <p id="style-label" class="speed-label">Cách chơi:</p>
+      <div class="rule-options" role="group" aria-labelledby="style-label" aria-describedby="style-hint">
+        <PixelButton
+          v-for="opt in STYLE_OPTIONS"
+          :key="opt.value"
+          :variant="opt.value === selectedStyle ? 'info' : 'secondary'"
+          :aria-pressed="opt.value === selectedStyle"
+          @click="chooseStyle(opt.value)"
+        >
+          {{ opt.label }}
+        </PixelButton>
+      </div>
+      <p id="style-hint" class="hint">{{ styleHint }}</p>
       <p id="speed-label" class="speed-label">Chọn tốc độ rơi:</p>
       <div class="speed-options" role="group" aria-labelledby="speed-label">
         <PixelButton
@@ -500,7 +600,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           {{ opt.label }}
         </PixelButton>
       </div>
-      <p class="hint">Luật chơi và tốc độ được nhớ cho lần sau.</p>
+      <p class="hint">Các lựa chọn được nhớ cho lần sau.</p>
       <!-- extra actions from the page, e.g. the share button -->
       <slot name="attract" />
     </PixelPanel>
@@ -586,7 +686,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           :data-fall-id="w.fallId"
           :style="{ left: w.x + '%', transform: `translate(-${w.x}%, ${yToPx(w.y)}px)` }"
         >
-          <span class="meaning">{{ w.meaning }}</span>
+          <span class="meaning" :class="{ term: reverse }">{{ reverse ? w.term : w.meaning }}</span>
           <!-- typed letters + one blank per letter left ("ap___"); first letter as a hint low down ("a____") -->
           <span v-if="masks.has(w.fallId)" class="mask font-arcade" :class="{ hint: targetId !== w.fallId }" aria-hidden="true">{{ masks.get(w.fallId) }}</span>
         </div>
@@ -631,7 +731,28 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
         </div>
       </div>
 
-      <form v-show="!game.isPaused.value" class="input-row" :class="{ shake }" @submit.prevent="handleSubmit">
+      <div
+        v-if="reverse"
+        v-show="!game.isPaused.value"
+        class="choices"
+        :class="{ shake: choiceShake }"
+        role="group"
+        aria-label="Chọn nghĩa của từ thấp nhất (phím 1–4)"
+      >
+        <PixelButton
+          v-for="(c, i) in choices"
+          :key="i"
+          :ref="(el) => (choiceRefs[i] = el as { focus: () => void } | null)"
+          class="choice"
+          variant="secondary"
+          :disabled="!lowest"
+          @click="handleChoice(c)"
+        >
+          <span class="choice-key font-arcade" aria-hidden="true">{{ i + 1 }}</span>
+          <span class="choice-text">{{ c }}</span>
+        </PixelButton>
+      </div>
+      <form v-else v-show="!game.isPaused.value" class="input-row" :class="{ shake }" @submit.prevent="handleSubmit">
         <PixelInput
           ref="inputRef"
           v-model="typed"
@@ -1154,6 +1275,54 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 @media (hover: none) {
   .pause-hint {
     display: none;
+  }
+}
+
+/* ---------- reverse mode: meaning buttons ---------- */
+.choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+/* two classes: beat PixelButton's own centring */
+.choices .choice {
+  justify-content: flex-start;
+  gap: var(--sp-3);
+  min-height: 56px;
+  padding: var(--sp-2) var(--sp-3);
+  text-align: left;
+}
+.choice-key {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  background: var(--color-shadow);
+  color: var(--color-accent);
+  font-size: var(--fs-arcade-sm);
+}
+/* long meanings wrap; VT323 never below 20px for Vietnamese */
+.choice-text {
+  min-width: 0;
+  font-size: var(--fs-md);
+  line-height: 1.1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .choices .choice {
+    gap: var(--sp-2);
+    padding: var(--sp-1) var(--sp-2);
+  }
+  .choice-key {
+    width: 24px;
+    height: 24px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .choices.shake {
+    animation: shake-x 0.25s steps(4);
   }
 }
 

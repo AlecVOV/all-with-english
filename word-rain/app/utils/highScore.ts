@@ -8,9 +8,9 @@ const PREFIX = 'wordrain:best:';
 
 type Records = Record<string, number>;
 
-/** Record slot for a way of playing: 'fast' (practice), 'lives-fast', … */
-export function scoreVariant(speed: string, rule: string = 'practice'): string {
-  return rule === 'practice' ? speed : `${rule}-${speed}`;
+/** Record slot for a way of playing: 'fast' (typing, practice), 'lives-fast', 'reverse-lives-fast', … */
+export function scoreVariant(speed: string, rule: string = 'practice', style: string = 'type'): string {
+  return [style !== 'type' && style, rule !== 'practice' && rule, speed].filter(Boolean).join('-');
 }
 
 export interface HighScoreResult {

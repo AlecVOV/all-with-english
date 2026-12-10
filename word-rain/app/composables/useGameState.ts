@@ -23,6 +23,36 @@ export interface StartOptions {
   rule?: GameRule;
 }
 
+/** type: blocks show the meaning, type the English word. reverse: blocks show the word, pick its meaning. */
+export type GameStyle = 'type' | 'reverse';
+
+/** Meanings compare equal if they differ only in spacing or Unicode form. */
+function sameMeaning(a: string, b: string): boolean {
+  const n = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ').trim();
+  return n(a) === n(b);
+}
+
+/**
+ * Answer buttons for reverse mode: the target's meaning plus up to n-1 other
+ * meanings from the same lesson, shuffled. Duplicate meanings count once, so
+ * a lesson with fewer than n distinct meanings gives fewer buttons.
+ */
+export function pickChoices(target: GameWord, pool: readonly GameWord[], n = 4, rand: () => number = Math.random): string[] {
+  const others: string[] = [];
+  for (const w of pool) {
+    if (sameMeaning(w.meaning, target.meaning) || others.some((m) => sameMeaning(m, w.meaning))) continue;
+    others.push(w.meaning);
+  }
+  // Fisher–Yates on the distractors, keep n-1, then shuffle the answer in
+  for (let i = others.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [others[i], others[j]] = [others[j]!, others[i]!];
+  }
+  const choices = others.slice(0, n - 1);
+  choices.splice(Math.floor(rand() * (choices.length + 1)), 0, target.meaning);
+  return choices;
+}
+
 interface SpeedPreset {
   base: number; // percent/sec before any word is cleared
   step: number; // speed increase per word cleared
@@ -332,10 +362,20 @@ export function useGameState() {
     if (!isRunning.value || isPaused.value) return null;
     const normalized = normalizeAnswer(typed);
     if (!normalized) return null;
+    return hitLowest((w) => normalizeAnswer(w.term) === normalized);
+  }
 
-    const candidates = falling.value
-      .filter((w) => normalizeAnswer(w.term) === normalized)
-      .sort((a, b) => b.y - a.y);
+  /**
+   * Reverse mode: a meaning button was pressed. Hits the lowest falling word
+   * with that meaning; a meaning no falling word has breaks the combo.
+   */
+  function submitMeaning(meaning: string): FallingWord | null {
+    if (!isRunning.value || isPaused.value) return null;
+    return hitLowest((w) => sameMeaning(w.meaning, meaning));
+  }
+
+  function hitLowest(matches: (w: FallingWord) => boolean): FallingWord | null {
+    const candidates = falling.value.filter(matches).sort((a, b) => b.y - a.y);
 
     const hit = candidates[0];
     if (!hit) {
@@ -411,6 +451,7 @@ export function useGameState() {
     resume,
     togglePause,
     submit,
+    submitMeaning,
     finish,
     reset,
   };

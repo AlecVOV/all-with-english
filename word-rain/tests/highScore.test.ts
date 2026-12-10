@@ -92,3 +92,12 @@ describe('scoreVariant', () => {
     expect(readBest('set-1', 'lives-fast', store)).toBe(4);
   });
 });
+
+describe('scoreVariant with the reverse style', () => {
+  it('keeps typing records where they were and gives reverse its own', () => {
+    expect(scoreVariant('fast', 'practice', 'type')).toBe('fast');
+    expect(scoreVariant('fast', 'lives', 'type')).toBe('lives-fast');
+    expect(scoreVariant('fast', 'practice', 'reverse')).toBe('reverse-fast');
+    expect(scoreVariant('slow', 'lives', 'reverse')).toBe('reverse-lives-slow');
+  });
+});

@@ -34,7 +34,7 @@ async function load() {
 }
 
 function handleFinished(r: GameResult) {
-  record.value = recordScore(wordSetId.value, scoreVariant(r.speed, r.rule), r.points);
+  record.value = recordScore(wordSetId.value, scoreVariant(r.speed, r.rule, r.style), r.points);
   result.value = r;
 }
 

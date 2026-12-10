@@ -7,6 +7,7 @@ import {
   SPEED_PRESETS,
   comboMultiplier,
   LIVES,
+  pickChoices,
   blockMask,
   HINT_FROM_Y,
   normalizeAnswer,
@@ -413,5 +414,51 @@ describe('lives rule (3 mạng)', () => {
     expect(game.leftAtEnd.value).toBe(2);
     game.finish(false); // a second finish changes nothing
     expect(game.leftAtEnd.value).toBe(2);
+  });
+});
+
+describe('reverse mode (chọn nghĩa)', () => {
+  const lesson = ['apple', 'pear', 'plum', 'fig', 'kiwi', 'lime'].map((t) => word(t));
+
+  it('offers the right meaning plus 3 others from the lesson', () => {
+    for (let k = 0; k < 20; k++) {
+      const choices = pickChoices(lesson[0]!, lesson);
+      expect(choices).toHaveLength(4);
+      expect(choices).toContain('nghĩa của apple');
+      expect(new Set(choices).size).toBe(4);
+      for (const c of choices) expect(lesson.map((w) => w.meaning)).toContain(c);
+    }
+  });
+
+  it('gives fewer buttons for a lesson with fewer than 4 distinct meanings', () => {
+    expect(pickChoices(lesson[0]!, lesson.slice(0, 2)).sort()).toEqual(['nghĩa của apple', 'nghĩa của pear']);
+    expect(pickChoices(lesson[0]!, lesson.slice(0, 1))).toEqual(['nghĩa của apple']);
+    const twins = [word('big'), { id: 'large', term: 'large', meaning: ' nghĩa của  big' }, word('small')];
+    expect(pickChoices(twins[0]!, twins)).toHaveLength(2); // "big" and "large" share a meaning
+  });
+
+  it('puts the answer in every position over time', () => {
+    const seen = new Set<number>();
+    for (let k = 0; k < 200; k++) seen.add(pickChoices(lesson[0]!, lesson).indexOf('nghĩa của apple'));
+    expect([...seen].sort()).toEqual([0, 1, 2, 3]);
+  });
+
+  it('a picked meaning hits the lowest falling word with it', () => {
+    const game = useGameState();
+    game.start([word('apple'), word('pear')], 'slow');
+    vi.advanceTimersByTime(SPEED_PRESETS.slow.spawnIntervalMs);
+    expect(game.submitMeaning('nghĩa của pear')).toMatchObject({ term: 'pear' });
+    expect(game.cleared.value).toBe(1);
+    expect(game.combo.value).toBe(1);
+    game.reset();
+  });
+
+  it('a meaning no falling word has is wrong and breaks the combo', () => {
+    const game = useGameState();
+    game.start([word('apple'), word('pear')], 'slow');
+    game.submitMeaning('nghĩa của apple');
+    expect(game.submitMeaning('nghĩa của pear')).toBeNull(); // pear has not spawned yet
+    expect(game.combo.value).toBe(0);
+    game.reset();
   });
 });
