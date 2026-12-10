@@ -80,8 +80,10 @@ function toggleSound() {
 </template>
 
 <style scoped>
+/* absolute, not fixed: scrolls away with the page header instead of
+   covering the game HUD ("Kết thúc") when the page is scrolled */
 .audio-controls {
-  position: fixed;
+  position: absolute;
   top: var(--sp-2);
   right: var(--sp-2);
   z-index: 50;
@@ -110,7 +112,7 @@ function toggleSound() {
 }
 .volume-popover {
   /* the popover sits in the top layer: place it under the corner buttons */
-  position: fixed;
+  position: absolute;
   inset: auto;
   top: calc(var(--sp-2) + 48px + var(--sp-2));
   right: var(--sp-2);

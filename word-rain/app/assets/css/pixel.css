@@ -159,7 +159,7 @@ select {
 .page {
   max-width: 800px;
   margin: 0 auto;
-  /* top padding clears the fixed sound toggle in the corner */
+  /* top padding clears the sound and volume buttons in the corner */
   padding: var(--sp-16) var(--sp-4) var(--sp-12);
 }
 
