@@ -16,6 +16,95 @@ Ghi lại toàn bộ lệnh đã chạy để deploy backend (Amplify Gen 2: Cog
 4. Chép dữ liệu: Scan 2 bảng cũ (`WordSet/Word-wy52jfqxtzhmbevan253h63d2i-NONE`) → BatchWrite nguyên item sang bảng mới (`…-igy63z6akfdvnp565snosapwue-NONE`).
 5. Gắn rewrite SPA: `aws amplify update-app --region ap-southeast-1 --app-id d2eu1mn2ux8xtn --custom-rules file://custom-rules.json`.
 
+## Khôi phục dữ liệu bị xoá / sửa nhầm (Point-in-time recovery)
+
+Từ round 2 (`amplify/backend.ts`), hai bảng `WordSet` và `Word` bật **point-in-time recovery (PITR)**: DynamoDB tự sao lưu liên tục, khôi phục được về **bất kỳ giây nào trong 35 ngày gần nhất**. Phí tính theo dung lượng bảng (vài KB) → gần 0. Chỉ có hiệu lực sau khi nhánh có thay đổi này được merge vào `main` và deploy xong.
+
+Kiểm tra đã bật chưa:
+
+```bash
+aws dynamodb describe-continuous-backups --region ap-southeast-1 \
+  --table-name Word-igy63z6akfdvnp565snosapwue-NONE \
+  --query 'ContinuousBackupsDescription.PointInTimeRecoveryDescription'
+# → "PointInTimeRecoveryStatus": "ENABLED", có EarliestRestorableDateTime
+```
+
+**Nguyên tắc:** PITR **không** ghi đè lên bảng đang chạy. Nó khôi phục ra một **bảng mới**; mình xem bảng mới đó rồi chép lại đúng những item bị mất. Làm tay, từng bước:
+
+1. **Xác định thời điểm** ngay *trước* khi bị xoá/sửa nhầm (giờ Việt Nam ghi kèm `+07:00`). Không chắc thì lùi thêm vài phút — bài tạo sau mốc đó sẽ không có trong bản khôi phục, nhưng bảng thật vẫn còn nguyên nên không mất gì.
+
+2. **Khôi phục ra bảng mới** (mỗi bảng cần thì chạy một lần; mất vài phút tới vài chục phút):
+
+   ```bash
+   aws dynamodb restore-table-to-point-in-time --region ap-southeast-1 \
+     --source-table-name WordSet-igy63z6akfdvnp565snosapwue-NONE \
+     --target-table-name restore-WordSet-20261210 \
+     --restore-date-time 2026-12-10T08:00:00+07:00 \
+     --billing-mode-override PAY_PER_REQUEST
+
+   aws dynamodb restore-table-to-point-in-time --region ap-southeast-1 \
+     --source-table-name Word-igy63z6akfdvnp565snosapwue-NONE \
+     --target-table-name restore-Word-20261210 \
+     --restore-date-time 2026-12-10T08:00:00+07:00 \
+     --billing-mode-override PAY_PER_REQUEST
+
+   # Chờ tới khi "ACTIVE"
+   aws dynamodb describe-table --region ap-southeast-1 --table-name restore-Word-20261210 --query 'Table.TableStatus'
+   ```
+
+3. **Tìm bài cần lấy lại** trong bảng khôi phục (đây là bảng phụ, scan thoải mái):
+
+   ```bash
+   aws dynamodb scan --region ap-southeast-1 --table-name restore-WordSet-20261210 \
+     --projection-expression 'id, title, wordCount' --output table
+   ```
+
+   Ghi lại `id` của bài (ví dụ `abc-123`).
+
+4. **Xuất các item của bài đó** ra file:
+
+   ```bash
+   aws dynamodb get-item --region ap-southeast-1 --table-name restore-WordSet-20261210 \
+     --key '{"id":{"S":"abc-123"}}' --output json > wordset.json
+
+   aws dynamodb scan --region ap-southeast-1 --table-name restore-Word-20261210 \
+     --filter-expression 'wordSetId = :w' \
+     --expression-attribute-values '{":w":{"S":"abc-123"}}' --output json > words.json
+   ```
+
+5. **Chép ngược vào bảng thật.** `batch-write-item` nhận tối đa 25 item một lần, nên chia lô bằng Node (đã có sẵn trên máy). Chạy trong **Git Bash**, cùng thư mục với 2 file ở bước 4:
+
+   ```bash
+   node -e '
+     const fs = require("fs");
+     const ws = JSON.parse(fs.readFileSync("wordset.json")).Item;
+     const words = JSON.parse(fs.readFileSync("words.json")).Items;
+     const reqs = [["WordSet-igy63z6akfdvnp565snosapwue-NONE", ws], ...words.map((w) => ["Word-igy63z6akfdvnp565snosapwue-NONE", w])];
+     for (let i = 0; i < reqs.length; i += 25) {
+       const batch = {};
+       for (const [t, Item] of reqs.slice(i, i + 25)) (batch[t] ||= []).push({ PutRequest: { Item } });
+       fs.writeFileSync(`batch-${i / 25}.json`, JSON.stringify(batch));
+     }
+     console.log(reqs.length, "item →", Math.ceil(reqs.length / 25), "file batch-*.json");
+   '
+   for f in batch-*.json; do
+     aws dynamodb batch-write-item --region ap-southeast-1 --request-items "file://$f"
+   done
+   # Kết quả có "UnprocessedItems": {} là xong. Nếu không rỗng thì chạy lại file đó.
+   ```
+
+   - Bài **bị xoá hẳn**: làm như trên là đủ — item giữ nguyên `id`, link `/play/<id>` cũ dùng lại được.
+   - Bài **bị sửa nhầm** (vẫn còn nhưng mất từ / sai từ): "Cập nhật bài học" xoá hết từ cũ rồi tạo từ mới với `id` mới, nên chép lại sẽ thành **hai bộ từ chồng lên nhau**. Cách gọn nhất: trên web, sửa bài đó, dán lại danh sách từ lấy từ `words.json` (cột `term` / `meaning`), lưu — thay vì chép item.
+
+6. **Mở web kiểm tra** bài đã về đủ từ, rồi **xoá 2 bảng phụ** (tránh tính phí lưu trữ):
+
+   ```bash
+   aws dynamodb delete-table --region ap-southeast-1 --table-name restore-WordSet-20261210
+   aws dynamodb delete-table --region ap-southeast-1 --table-name restore-Word-20261210
+   ```
+
+**PITR không cứu được:** xoá nhánh `main` / app `d2eu1mn2ux8xtn` / stack backend — bảng bị xoá cùng stack. Khi một bảng có PITR bị xoá, DynamoDB tự tạo một *system backup* giữ 35 ngày (`aws dynamodb list-backups --backup-type SYSTEM --region ap-southeast-1`), nhưng đừng trông vào đó: quy tắc "không xoá `main`" vẫn giữ nguyên.
+
 ## Lịch sử deploy
 
 | Job ID | Nội dung | Có redeploy backend? |
