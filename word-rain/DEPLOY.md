@@ -16,9 +16,66 @@ Ghi lại toàn bộ lệnh đã chạy để deploy backend (Amplify Gen 2: Cog
 4. Chép dữ liệu: Scan 2 bảng cũ (`WordSet/Word-wy52jfqxtzhmbevan253h63d2i-NONE`) → BatchWrite nguyên item sang bảng mới (`…-igy63z6akfdvnp565snosapwue-NONE`).
 5. Gắn rewrite SPA: `aws amplify update-app --region ap-southeast-1 --app-id d2eu1mn2ux8xtn --custom-rules file://custom-rules.json`.
 
+## Tài khoản giáo viên (Cognito User Pool)
+
+Học sinh không có tài khoản. Giáo viên đăng nhập ở `/teacher` bằng email + mật khẩu. App **tắt tự đăng ký**, nên chỉ admin tạo được tài khoản. Có 2 nhóm:
+
+| Nhóm | Được làm |
+|---|---|
+| `teachers` | tạo / xoá lớp của mình, xem tiến độ các lớp của mình, sửa và xoá mọi bài học |
+| `admins` | như trên, cộng thêm xem mọi lớp và mọi kết quả |
+
+Một tài khoản không thuộc nhóm nào thì đăng nhập được nhưng không làm được gì; trang `/teacher` sẽ báo cho họ biết. Các lệnh dưới đây chạy trong **Git Bash**, với credential AWS của bạn.
+
+**1. Lấy ID của User Pool** (ghi lại để dùng nhiều lần). Lệnh này cũng làm mới `amplify_outputs.json` ở máy cho đúng app thật, xem lưu ý ở mục C3 của `feature-plan.md`:
+
+```bash
+cd word-rain
+npx ampx generate outputs --app-id d2eu1mn2ux8xtn --branch main
+POOL=$(node -p "require('./amplify_outputs.json').auth.user_pool_id")
+echo $POOL   # dạng ap-southeast-1_XXXXXXXXX
+```
+
+**2. Tạo tài khoản và cho vào nhóm.** Cognito sẽ gửi mật khẩu tạm qua email; lần đăng nhập đầu, app bắt giáo viên đặt mật khẩu mới.
+
+```bash
+EMAIL=co.lan@truong.edu.vn
+aws cognito-idp admin-create-user --region ap-southeast-1 --user-pool-id $POOL \
+  --username $EMAIL \
+  --user-attributes Name=email,Value=$EMAIL Name=email_verified,Value=true \
+  --desired-delivery-mediums EMAIL
+aws cognito-idp admin-add-user-to-group --region ap-southeast-1 --user-pool-id $POOL \
+  --username $EMAIL --group-name teachers     # tài khoản của bạn: --group-name admins
+```
+
+Muốn tự đưa mật khẩu tạm cho giáo viên (không gửi email): thêm `--temporary-password 'Tam#2026abc' --message-action SUPPRESS` vào lệnh `admin-create-user`. Mật khẩu cần ít nhất 8 ký tự, có chữ hoa, chữ thường, số và ký tự đặc biệt.
+
+Email mặc định của Cognito giới hạn khoảng 50 email/ngày, quá đủ cho vài giáo viên. Đổi nhóm chỉ có hiệu lực **sau khi giáo viên đăng xuất rồi đăng nhập lại**, vì nhóm nằm trong token.
+
+**3. Việc hay gặp**
+
+```bash
+# Quên mật khẩu: đặt mật khẩu tạm mới, lần đăng nhập sau phải đổi
+aws cognito-idp admin-set-user-password --region ap-southeast-1 --user-pool-id $POOL \
+  --username $EMAIL --password 'Tam#2026xyz' --no-permanent
+
+# Giáo viên nghỉ: khoá tài khoản (giữ lại lớp và kết quả)
+aws cognito-idp admin-disable-user --region ap-southeast-1 --user-pool-id $POOL --username $EMAIL
+
+# Xem ai đang ở nhóm nào
+aws cognito-idp list-users-in-group --region ap-southeast-1 --user-pool-id $POOL --group-name teachers \
+  --query 'Users[].Attributes[?Name==`email`].Value' --output text
+```
+
+**Lớp và kết quả:**
+- Mã lớp gồm 6 ký tự, không dùng 0/O/1/I/L.
+- Xoá lớp thì học sinh không vào lớp bằng mã đó được nữa, nhưng kết quả cũ vẫn nằm ở trang tiến độ, ghi "(lớp đã xoá)".
+- Mỗi lượt chơi ghi 1 dòng vào bảng `GameResult`, tốn 1 lần ghi DynamoDB on-demand.
+- Lượt chơi không có mã lớp vẫn được lưu, nhưng chỉ `admins` thấy.
+
 ## Khôi phục dữ liệu bị xoá / sửa nhầm (Point-in-time recovery)
 
-Từ round 2 (`amplify/backend.ts`), hai bảng `WordSet` và `Word` bật **point-in-time recovery (PITR)**: DynamoDB tự sao lưu liên tục, khôi phục được về **bất kỳ giây nào trong 35 ngày gần nhất**. Phí tính theo dung lượng bảng (vài KB) → gần 0. Chỉ có hiệu lực sau khi nhánh có thay đổi này được merge vào `main` và deploy xong.
+Từ round 2 (`amplify/backend.ts`), các bảng `WordSet`, `Word`, `Classroom`, `GameResult` bật **point-in-time recovery (PITR)**: DynamoDB tự sao lưu liên tục, khôi phục được về **bất kỳ giây nào trong 35 ngày gần nhất**. Phí tính theo dung lượng bảng (vài KB) → gần 0. Chỉ có hiệu lực sau khi nhánh có thay đổi này được merge vào `main` và deploy xong.
 
 Kiểm tra đã bật chưa:
 
