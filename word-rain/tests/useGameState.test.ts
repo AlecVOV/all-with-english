@@ -5,6 +5,11 @@ import {
   isPrefixMatch,
   maskTerm,
   SPEED_PRESETS,
+  comboMultiplier,
+  LIVES,
+  pickChoices,
+  blockMask,
+  HINT_FROM_Y,
   normalizeAnswer,
   useGameState,
   type GameWord,
@@ -78,6 +83,31 @@ describe('maskTerm', () => {
   });
 });
 
+describe('blockMask (first-letter hint)', () => {
+  const low = HINT_FROM_Y + 1;
+  const high = HINT_FROM_Y - 1;
+
+  it('shows nothing high up when the word is not being typed', () => {
+    expect(blockMask('apple', high, '', false)).toBeNull();
+    expect(blockMask('apple', HINT_FROM_Y, '', false)).toBeNull();
+  });
+
+  it('shows the first letter and blanks once the word is low', () => {
+    expect(blockMask('apple', low, '', false)).toBe('a____');
+    expect(blockMask('Look after', low, '', false)).toBe('l___ _____');
+  });
+
+  it('shows the typed letters while the word is the target, high or low', () => {
+    expect(blockMask('apple', high, 'ap', true)).toBe('ap___');
+    expect(blockMask('apple', low, 'app', true)).toBe('app__');
+  });
+
+  it('falls back to the hint when the typed text does not fit this word', () => {
+    expect(blockMask('apple', low, 'x', true)).toBe('a____');
+    expect(blockMask('apple', low, 'pe', false)).toBe('a____');
+  });
+});
+
 describe('SPEED_PRESETS', () => {
   it('orders slow < medium < fast, with fast at the old "slow" pace', () => {
     const { slow, medium, fast } = SPEED_PRESETS;
@@ -94,7 +124,7 @@ describe('useGameState', () => {
     const game = useGameState();
     game.start([word("don't")], 'medium');
     expect(game.submit('  Don’t ')).toBeTruthy();
-    expect(game.score.value).toBe(1);
+    expect(game.cleared.value).toBe(1);
     game.reset();
   });
 
@@ -151,6 +181,32 @@ describe('useGameState', () => {
     game.reset();
   });
 
+  it('remembers each missed word once, even when it is missed again', () => {
+    const game = useGameState();
+    game.start([word('apple', 'id-a')], 'fast');
+    const fall = () => {
+      const seconds = Math.ceil(100 / SPEED_PRESETS.fast.base) + 1;
+      for (let i = 0; i < seconds / MAX_TICK_SECONDS; i++) game.tick(MAX_TICK_SECONDS);
+    };
+    fall();
+    vi.advanceTimersByTime(SPEED_PRESETS.fast.spawnIntervalMs); // missed word comes back
+    fall();
+    expect(game.misses.value).toBe(2);
+    expect(game.missedIds.value).toEqual(['id-a']);
+
+    game.start([word('apple', 'id-a')], 'fast');
+    expect(game.missedIds.value).toEqual([]);
+    game.reset();
+  });
+
+  it('has no missed words when every word is typed in time', () => {
+    const game = useGameState();
+    game.start([word('apple', 'id-a')], 'medium');
+    game.submit('apple');
+    expect(game.isCompleted.value).toBe(true);
+    expect(game.missedIds.value).toEqual([]);
+  });
+
   it('can be ended early, which is not a completed round', () => {
     const game = useGameState();
     game.start([word('apple'), word('pear')], 'medium');
@@ -182,6 +238,24 @@ describe('useGameState', () => {
     expect(game.elapsedSeconds.value).toBe(Math.round(SPEED_PRESETS.medium.spawnIntervalMs / 1000));
   });
 
+  it('togglePause flips between paused and running (Esc / ⏸)', () => {
+    const game = useGameState();
+    game.start([word('apple'), word('pear')], 'medium');
+    expect(game.togglePause()).toBe(true);
+    expect(game.isPaused.value).toBe(true);
+    expect(game.togglePause()).toBe(false);
+    expect(game.isPaused.value).toBe(false);
+    expect(game.submit('apple')).toMatchObject({ term: 'apple' });
+  });
+
+  it('togglePause does nothing before a round starts or after it ends', () => {
+    const game = useGameState();
+    expect(game.togglePause()).toBe(false);
+    game.start([word('apple')], 'medium');
+    game.finish(false);
+    expect(game.togglePause()).toBe(false);
+  });
+
   it('spreads consecutive words apart horizontally so they do not overlap', () => {
     const game = useGameState();
     for (let round = 0; round < 20; round++) {
@@ -203,5 +277,188 @@ describe('useGameState', () => {
     game.start([], 'medium');
     game.tick(0.016);
     expect(game.isFinished.value).toBe(true);
+  });
+});
+
+describe('combo scoring', () => {
+  const words = (n: number) => Array.from({ length: n }, (_, i) => word(`w${i}`));
+
+  /** Spawn every word at once so each can be typed straight away. */
+  function startAll(game: ReturnType<typeof useGameState>, n: number) {
+    game.start(words(n), 'slow');
+    vi.advanceTimersByTime(SPEED_PRESETS.slow.spawnIntervalMs * n);
+  }
+
+  it('multiplies by 2 from the 5th in a row and by 3 from the 10th', () => {
+    expect([1, 4, 5, 9, 10, 25].map(comboMultiplier)).toEqual([1, 1, 2, 2, 3, 3]);
+  });
+
+  it('adds 1 x multiplier per word and keeps cleared as the plain word count', () => {
+    const game = useGameState();
+    startAll(game, 11);
+    for (let i = 0; i < 11; i++) expect(game.submit(`w${i}`)).toBeTruthy();
+    // 4 words x1, 5 words x2, 2 words x3
+    expect(game.points.value).toBe(4 + 10 + 6);
+    expect(game.cleared.value).toBe(11);
+    expect(game.combo.value).toBe(11);
+    expect(game.maxCombo.value).toBe(11);
+    expect(game.lastGain.value).toBe(3);
+  });
+
+  it('resets the combo on a wrong answer but not on an empty one', () => {
+    const game = useGameState();
+    startAll(game, 6);
+    game.submit('w0');
+    game.submit('w1');
+    expect(game.submit('   ')).toBeNull();
+    expect(game.combo.value).toBe(2);
+    expect(game.submit('nope')).toBeNull();
+    expect(game.combo.value).toBe(0);
+    expect(game.maxCombo.value).toBe(2);
+    game.submit('w2');
+    expect(game.combo.value).toBe(1);
+    expect(game.multiplier.value).toBe(1);
+    game.reset();
+  });
+
+  it('resets the combo when a word reaches the ground', () => {
+    const game = useGameState();
+    game.start([word('apple'), word('pear')], 'fast');
+    vi.advanceTimersByTime(SPEED_PRESETS.fast.spawnIntervalMs);
+    game.submit('apple');
+    expect(game.combo.value).toBe(1);
+    const seconds = Math.ceil(100 / SPEED_PRESETS.fast.base) + 1;
+    for (let i = 0; i < seconds / MAX_TICK_SECONDS; i++) game.tick(MAX_TICK_SECONDS);
+    expect(game.misses.value).toBeGreaterThanOrEqual(1);
+    expect(game.combo.value).toBe(0);
+    expect(game.maxCombo.value).toBe(1);
+    game.reset();
+  });
+
+  it('starts every round from zero', () => {
+    const game = useGameState();
+    startAll(game, 2);
+    game.submit('w0');
+    game.start(words(2), 'slow');
+    expect([game.points.value, game.combo.value, game.maxCombo.value, game.lastGain.value]).toEqual([0, 0, 0, 0]);
+    game.reset();
+  });
+});
+
+describe('lives rule (3 mạng)', () => {
+  const fallSeconds = Math.ceil(100 / SPEED_PRESETS.fast.base) + 1;
+  /** Let whatever is falling reach the ground, then bring the next word in. */
+  function dropOne(game: ReturnType<typeof useGameState>) {
+    for (let i = 0; i < fallSeconds / MAX_TICK_SECONDS && game.isRunning.value; i++) game.tick(MAX_TICK_SECONDS);
+    vi.advanceTimersByTime(SPEED_PRESETS.fast.spawnIntervalMs);
+  }
+
+  it('starts with LIVES lives and loses one per word that lands', () => {
+    const game = useGameState();
+    game.start([word('apple')], 'fast', { rule: 'lives' });
+    expect(game.lives.value).toBe(LIVES);
+    dropOne(game);
+    expect(game.lives.value).toBe(LIVES - 1);
+    expect(game.isRunning.value).toBe(true);
+    game.reset();
+  });
+
+  it('ends the round, not completed, on the last life', () => {
+    const game = useGameState();
+    game.start([word('apple'), word('pear')], 'fast', { rule: 'lives' });
+    game.submit('apple');
+    vi.advanceTimersByTime(SPEED_PRESETS.fast.spawnIntervalMs); // pear comes in
+    for (let i = 0; i < LIVES; i++) dropOne(game);
+    expect(game.lives.value).toBe(0);
+    expect(game.outOfLives.value).toBe(true);
+    expect(game.isFinished.value).toBe(true);
+    expect(game.isCompleted.value).toBe(false);
+    expect(game.misses.value).toBe(LIVES);
+    expect(game.leftAtEnd.value).toBe(1); // pear was never cleared
+    expect(game.cleared.value).toBe(1);
+  });
+
+  it('a wrong answer costs no life', () => {
+    const game = useGameState();
+    game.start([word('apple')], 'fast', { rule: 'lives' });
+    game.submit('nope');
+    expect(game.lives.value).toBe(LIVES);
+    game.reset();
+  });
+
+  it('can still be cleared with lives left', () => {
+    const game = useGameState();
+    game.start([word('apple')], 'fast', { rule: 'lives' });
+    dropOne(game);
+    game.submit('apple');
+    expect(game.isCompleted.value).toBe(true);
+    expect(game.outOfLives.value).toBe(false);
+    expect(game.lives.value).toBe(LIVES - 1);
+  });
+
+  it('practice mode has no lives and never ends on misses', () => {
+    const game = useGameState();
+    game.start([word('apple')], 'fast');
+    expect(game.lives.value).toBeNull();
+    for (let i = 0; i < LIVES + 2; i++) dropOne(game);
+    expect(game.isRunning.value).toBe(true);
+    expect(game.misses.value).toBe(LIVES + 2);
+    game.reset();
+  });
+
+  it('records how many words were left when the player quits', () => {
+    const game = useGameState();
+    game.start([word('apple'), word('pear'), word('plum')], 'fast');
+    game.submit('apple');
+    game.finish(false);
+    expect(game.leftAtEnd.value).toBe(2);
+    game.finish(false); // a second finish changes nothing
+    expect(game.leftAtEnd.value).toBe(2);
+  });
+});
+
+describe('reverse mode (chọn nghĩa)', () => {
+  const lesson = ['apple', 'pear', 'plum', 'fig', 'kiwi', 'lime'].map((t) => word(t));
+
+  it('offers the right meaning plus 3 others from the lesson', () => {
+    for (let k = 0; k < 20; k++) {
+      const choices = pickChoices(lesson[0]!, lesson);
+      expect(choices).toHaveLength(4);
+      expect(choices).toContain('nghĩa của apple');
+      expect(new Set(choices).size).toBe(4);
+      for (const c of choices) expect(lesson.map((w) => w.meaning)).toContain(c);
+    }
+  });
+
+  it('gives fewer buttons for a lesson with fewer than 4 distinct meanings', () => {
+    expect(pickChoices(lesson[0]!, lesson.slice(0, 2)).sort()).toEqual(['nghĩa của apple', 'nghĩa của pear']);
+    expect(pickChoices(lesson[0]!, lesson.slice(0, 1))).toEqual(['nghĩa của apple']);
+    const twins = [word('big'), { id: 'large', term: 'large', meaning: ' nghĩa của  big' }, word('small')];
+    expect(pickChoices(twins[0]!, twins)).toHaveLength(2); // "big" and "large" share a meaning
+  });
+
+  it('puts the answer in every position over time', () => {
+    const seen = new Set<number>();
+    for (let k = 0; k < 200; k++) seen.add(pickChoices(lesson[0]!, lesson).indexOf('nghĩa của apple'));
+    expect([...seen].sort()).toEqual([0, 1, 2, 3]);
+  });
+
+  it('a picked meaning hits the lowest falling word with it', () => {
+    const game = useGameState();
+    game.start([word('apple'), word('pear')], 'slow');
+    vi.advanceTimersByTime(SPEED_PRESETS.slow.spawnIntervalMs);
+    expect(game.submitMeaning('nghĩa của pear')).toMatchObject({ term: 'pear' });
+    expect(game.cleared.value).toBe(1);
+    expect(game.combo.value).toBe(1);
+    game.reset();
+  });
+
+  it('a meaning no falling word has is wrong and breaks the combo', () => {
+    const game = useGameState();
+    game.start([word('apple'), word('pear')], 'slow');
+    game.submitMeaning('nghĩa của apple');
+    expect(game.submitMeaning('nghĩa của pear')).toBeNull(); // pear has not spawned yet
+    expect(game.combo.value).toBe(0);
+    game.reset();
   });
 });

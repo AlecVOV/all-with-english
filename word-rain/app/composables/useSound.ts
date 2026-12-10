@@ -1,3 +1,4 @@
+import { watch } from 'vue';
 import { useSettings } from './useSettings';
 
 /**
@@ -9,7 +10,7 @@ import { useSettings } from './useSettings';
  * pointerdown/keydown. Until then every effect is a silent no-op.
  */
 
-// Classroom-friendly: quiet master volume.
+// Classroom-friendly: quiet master volume, scaled by the player's volume slider.
 const MASTER_VOLUME = 0.12;
 
 let ctx: AudioContext | null = null;
@@ -22,7 +23,7 @@ function unlock() {
   if (!ctx) {
     ctx = new Ctor();
     master = ctx.createGain();
-    master.gain.value = MASTER_VOLUME;
+    master.gain.value = MASTER_VOLUME * useSettings().volume.value;
     master.connect(ctx.destination);
   }
   if (ctx.state === 'suspended') void ctx.resume();
@@ -62,6 +63,10 @@ function play(notes: Note[]) {
   }
 }
 
+watch(useSettings().volume, (v) => {
+  if (master) master.gain.value = MASTER_VOLUME * v;
+});
+
 const sounds = {
   /** a key typed in the answer box */
   key: () => play([{ freq: 1200, at: 0, dur: 0.018, vol: 0.18 }]),
@@ -100,6 +105,13 @@ const sounds = {
       { freq: 784, at: 0.44, dur: 0.08, vol: 0.4 },
       { freq: 1047, at: 0.54, dur: 0.35, vol: 0.45 },
       { freq: 262, at: 0.54, dur: 0.35, type: 'triangle', vol: 0.8 },
+    ]),
+  /** combo multiplier went up (x2, x3) */
+  combo: () =>
+    play([
+      { freq: 784, at: 0, dur: 0.06, vol: 0.4 },
+      { freq: 1047, at: 0.06, dur: 0.06, vol: 0.4 },
+      { freq: 1568, at: 0.12, dur: 0.1, vol: 0.35 },
     ]),
   /** small UI blip (toggles, flips) */
   blip: () => play([{ freq: 990, at: 0, dur: 0.04, vol: 0.3 }]),

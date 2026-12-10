@@ -2,15 +2,18 @@
 import { ref, onMounted, computed } from 'vue';
 import type { GameWord } from '../../composables/useGameState';
 import type { GameResult } from '../../components/WordRainGame.vue';
+import { recordScore, scoreVariant, type HighScoreResult } from '../../utils/highScore';
 
 const route = useRoute();
 const { getWordSetWithWords } = useWordSets();
+const handoff = useLessonHandoff();
 
 const title = ref('');
 const words = ref<GameWord[]>([]);
 const loading = ref(true);
 const error = ref('');
 const result = ref<GameResult | null>(null);
+const record = ref<HighScoreResult | null>(null);
 const gameKey = ref(0); // bump to force-remount the game component on replay
 
 const wordSetId = computed(() => String(route.params.id));
@@ -22,6 +25,7 @@ async function load() {
     const { wordSet, words: fetched } = await getWordSetWithWords(wordSetId.value);
     title.value = wordSet.title;
     words.value = fetched.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning }));
+    handoff.remember({ id: wordSetId.value, title: title.value, words: words.value });
   } catch (e: any) {
     error.value = e.message ?? 'Không tải được bài học';
   } finally {
@@ -30,6 +34,7 @@ async function load() {
 }
 
 function handleFinished(r: GameResult) {
+  record.value = recordScore(wordSetId.value, scoreVariant(r.speed, r.rule, r.style), r.points);
   result.value = r;
 }
 
@@ -56,9 +61,13 @@ onMounted(load);
         <PixelButton variant="primary" :to="`/edit/${wordSetId}`">Thêm từ cho bài này</PixelButton>
       </PixelPanel>
 
-      <StageResult v-else-if="result" :result="result" @replay="playAgain" />
+      <StageResult v-else-if="result" :result="result" :record="record" :word-set-id="wordSetId" @replay="playAgain" />
 
-      <WordRainGame v-else :key="gameKey" :words="words" @finished="handleFinished" />
+      <WordRainGame v-else :key="gameKey" :words="words" @finished="handleFinished">
+        <template #attract>
+          <ShareLesson :word-set-id="wordSetId" :title="title" size="sm" />
+        </template>
+      </WordRainGame>
     </template>
   </main>
 </template>

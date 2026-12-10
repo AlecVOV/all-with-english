@@ -31,6 +31,7 @@ const slot = (i: number) => `SLOT ${String(i + 1).padStart(2, '0')}`;
           <PixelButton :to="`/play/${ws.id}`" variant="primary">▶ Chơi</PixelButton>
           <PixelButton :to="`/review/${ws.id}`" variant="info">Ôn flashcard</PixelButton>
           <PixelButton :to="`/edit/${ws.id}`" variant="secondary">Sửa</PixelButton>
+          <ShareLesson :word-set-id="ws.id" :title="ws.title" />
           <PixelButton
             variant="danger"
             :disabled="deletingId === ws.id"

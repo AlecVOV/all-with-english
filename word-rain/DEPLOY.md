@@ -16,6 +16,131 @@ Ghi lại toàn bộ lệnh đã chạy để deploy backend (Amplify Gen 2: Cog
 4. Chép dữ liệu: Scan 2 bảng cũ (`WordSet/Word-wy52jfqxtzhmbevan253h63d2i-NONE`) → BatchWrite nguyên item sang bảng mới (`…-igy63z6akfdvnp565snosapwue-NONE`).
 5. Gắn rewrite SPA: `aws amplify update-app --region ap-southeast-1 --app-id d2eu1mn2ux8xtn --custom-rules file://custom-rules.json`.
 
+## Khôi phục dữ liệu bị xoá / sửa nhầm (Point-in-time recovery)
+
+Từ round 2 (`amplify/backend.ts`), hai bảng `WordSet` và `Word` bật **point-in-time recovery (PITR)**: DynamoDB tự sao lưu liên tục, khôi phục được về **bất kỳ giây nào trong 35 ngày gần nhất**. Phí tính theo dung lượng bảng (vài KB) → gần 0. Chỉ có hiệu lực sau khi nhánh có thay đổi này được merge vào `main` và deploy xong.
+
+Kiểm tra đã bật chưa:
+
+```bash
+aws dynamodb describe-continuous-backups --region ap-southeast-1 \
+  --table-name Word-igy63z6akfdvnp565snosapwue-NONE \
+  --query 'ContinuousBackupsDescription.PointInTimeRecoveryDescription'
+# → "PointInTimeRecoveryStatus": "ENABLED", có EarliestRestorableDateTime
+```
+
+**Nguyên tắc:** PITR **không** ghi đè lên bảng đang chạy. Nó khôi phục ra một **bảng mới**; mình xem bảng mới đó rồi chép lại đúng những item bị mất. Làm tay, từng bước:
+
+1. **Xác định thời điểm** ngay *trước* khi bị xoá/sửa nhầm (giờ Việt Nam ghi kèm `+07:00`). Không chắc thì lùi thêm vài phút — bài tạo sau mốc đó sẽ không có trong bản khôi phục, nhưng bảng thật vẫn còn nguyên nên không mất gì.
+
+2. **Khôi phục ra bảng mới** (mỗi bảng cần thì chạy một lần; mất vài phút tới vài chục phút):
+
+   ```bash
+   aws dynamodb restore-table-to-point-in-time --region ap-southeast-1 \
+     --source-table-name WordSet-igy63z6akfdvnp565snosapwue-NONE \
+     --target-table-name restore-WordSet-20261210 \
+     --restore-date-time 2026-12-10T08:00:00+07:00 \
+     --billing-mode-override PAY_PER_REQUEST
+
+   aws dynamodb restore-table-to-point-in-time --region ap-southeast-1 \
+     --source-table-name Word-igy63z6akfdvnp565snosapwue-NONE \
+     --target-table-name restore-Word-20261210 \
+     --restore-date-time 2026-12-10T08:00:00+07:00 \
+     --billing-mode-override PAY_PER_REQUEST
+
+   # Chờ tới khi "ACTIVE"
+   aws dynamodb describe-table --region ap-southeast-1 --table-name restore-Word-20261210 --query 'Table.TableStatus'
+   ```
+
+3. **Tìm bài cần lấy lại** trong bảng khôi phục (đây là bảng phụ, scan thoải mái):
+
+   ```bash
+   aws dynamodb scan --region ap-southeast-1 --table-name restore-WordSet-20261210 \
+     --projection-expression 'id, title, wordCount' --output table
+   ```
+
+   Ghi lại `id` của bài (ví dụ `abc-123`).
+
+4. **Xuất các item của bài đó** ra file:
+
+   ```bash
+   aws dynamodb get-item --region ap-southeast-1 --table-name restore-WordSet-20261210 \
+     --key '{"id":{"S":"abc-123"}}' --output json > wordset.json
+
+   aws dynamodb scan --region ap-southeast-1 --table-name restore-Word-20261210 \
+     --filter-expression 'wordSetId = :w' \
+     --expression-attribute-values '{":w":{"S":"abc-123"}}' --output json > words.json
+   ```
+
+5. **Chép ngược vào bảng thật.** `batch-write-item` nhận tối đa 25 item một lần, nên chia lô bằng Node (đã có sẵn trên máy). Chạy trong **Git Bash**, cùng thư mục với 2 file ở bước 4:
+
+   ```bash
+   node -e '
+     const fs = require("fs");
+     const ws = JSON.parse(fs.readFileSync("wordset.json")).Item;
+     const words = JSON.parse(fs.readFileSync("words.json")).Items;
+     const reqs = [["WordSet-igy63z6akfdvnp565snosapwue-NONE", ws], ...words.map((w) => ["Word-igy63z6akfdvnp565snosapwue-NONE", w])];
+     for (let i = 0; i < reqs.length; i += 25) {
+       const batch = {};
+       for (const [t, Item] of reqs.slice(i, i + 25)) (batch[t] ||= []).push({ PutRequest: { Item } });
+       fs.writeFileSync(`batch-${i / 25}.json`, JSON.stringify(batch));
+     }
+     console.log(reqs.length, "item →", Math.ceil(reqs.length / 25), "file batch-*.json");
+   '
+   for f in batch-*.json; do
+     aws dynamodb batch-write-item --region ap-southeast-1 --request-items "file://$f"
+   done
+   # Kết quả có "UnprocessedItems": {} là xong. Nếu không rỗng thì chạy lại file đó.
+   ```
+
+   - Bài **bị xoá hẳn**: làm như trên là đủ — item giữ nguyên `id`, link `/play/<id>` cũ dùng lại được.
+   - Bài **bị sửa nhầm** (vẫn còn nhưng mất từ / sai từ): "Cập nhật bài học" xoá hết từ cũ rồi tạo từ mới với `id` mới, nên chép lại sẽ thành **hai bộ từ chồng lên nhau**. Cách gọn nhất: trên web, sửa bài đó, dán lại danh sách từ lấy từ `words.json` (cột `term` / `meaning`), lưu — thay vì chép item.
+
+6. **Mở web kiểm tra** bài đã về đủ từ, rồi **xoá 2 bảng phụ** (tránh tính phí lưu trữ):
+
+   ```bash
+   aws dynamodb delete-table --region ap-southeast-1 --table-name restore-WordSet-20261210
+   aws dynamodb delete-table --region ap-southeast-1 --table-name restore-Word-20261210
+   ```
+
+**PITR không cứu được:** xoá nhánh `main` / app `d2eu1mn2ux8xtn` / stack backend — bảng bị xoá cùng stack. Khi một bảng có PITR bị xoá, DynamoDB tự tạo một *system backup* giữ 35 ngày (`aws dynamodb list-backups --backup-type SYSTEM --region ap-southeast-1`), nhưng đừng trông vào đó: quy tắc "không xoá `main`" vẫn giữ nguyên.
+
+## Lock file hỏng (`npm ci` lỗi)
+
+GitHub Action `.github/workflows/ci.yml` (gốc repo) chạy `npm ci` + test + build cho cả 2 app trên mỗi PR và mỗi lần push `main`. Nếu bước `npm ci` của word-rain đỏ, gần như chắc là một trong hai bẫy dưới đây. Sửa trên một nhánh, chờ CI xanh rồi mới merge — Amplify cũng chạy `npm ci`, lock hỏng là deploy hỏng.
+
+Trên máy này mặc định là Node 23, nên mọi lệnh chạy qua `fnm exec --using=22 -- npm.cmd …`.
+
+**Bẫy 1 — semver ra bản mới.** `@aws-cdk/toolkit-lib` (nằm bundled trong `@aws-amplify/data-construct` và `graphql-api-construct`) cần `semver ^7.7.4` nhưng bundle kèm 7.7.1, nên npm lấy semver **mới nhất** trên registry. Khi semver phát hành bản mới, `npm ci` báo kiểu:
+
+```
+npm error `npm ci` can only install packages when your package.json and package-lock.json are in sync
+npm error Invalid: lock file's semver@7.8.6 does not satisfy semver@7.8.7
+```
+
+Sửa: đổi entry `"node_modules/semver"` trong `package-lock.json` sang bản mà lỗi đòi (ở ví dụ là 7.8.7), lấy 3 giá trị từ registry:
+
+```bash
+curl -s https://registry.npmjs.org/semver/7.8.7 | node -e '
+  let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+    const p = JSON.parse(s);
+    console.log(JSON.stringify({ version: p.version, resolved: p.dist.tarball, integrity: p.dist.integrity }, null, 2));
+  });'
+```
+
+Chép `version` / `resolved` / `integrity` vào entry `"node_modules/semver"` (chỉ entry đó, không đụng các `…/node_modules/semver` lồng bên trong package khác), rồi chạy `fnm exec --using=22 -- npm.cmd ci` để kiểm.
+
+**Bẫy 2 — `npm install` xoá entry bundled.** Bất kỳ `npm install` nào trong word-rain (kể cả thêm 1 dev dependency) đều xoá 4 entry:
+
+```
+node_modules/@aws-amplify/data-construct/node_modules/@opentelemetry/resources/node_modules/@opentelemetry/core
+node_modules/@aws-amplify/data-construct/node_modules/@opentelemetry/sdk-trace-base/node_modules/@opentelemetry/core
+node_modules/@aws-amplify/graphql-api-construct/node_modules/@opentelemetry/resources/node_modules/@opentelemetry/core
+node_modules/@aws-amplify/graphql-api-construct/node_modules/@opentelemetry/sdk-trace-base/node_modules/@opentelemetry/core
+```
+
+rồi `npm ci` báo thiếu chúng. Sửa: lấy lock cũ (`git show HEAD:word-rain/package-lock.json > old-lock.json`), chép nguyên 4 entry đó vào lock mới **đúng vị trí cũ** (ngay sau entry `…/@opentelemetry/resources` và `…/@opentelemetry/sdk-trace-base` tương ứng), xoá `old-lock.json`, chạy `npm ci` dưới Node 22 (~5 phút) trước khi commit.
+
 ## Lịch sử deploy
 
 | Job ID | Nội dung | Có redeploy backend? |

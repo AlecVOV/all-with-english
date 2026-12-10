@@ -1,19 +1,42 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { isPrefixMatch, maskTerm, type FallingWord, type GameWord, type GameSpeed } from '../composables/useGameState';
+import {
+  blockMask,
+  isPrefixMatch,
+  LIVES,
+  pickChoices,
+  SPEED_LABELS,
+  type FallingWord,
+  type GameRule,
+  type GameStyle,
+  type GameSpeed,
+  type GameWord,
+} from '../composables/useGameState';
 
 const props = defineProps<{
   words: GameWord[];
 }>();
 
 export interface GameResult {
-  score: number;
+  /** words typed correctly */
+  cleared: number;
+  /** points, with combo multipliers */
+  points: number;
+  /** longest run of correct answers */
+  maxCombo: number;
+  speed: GameSpeed;
+  rule: GameRule;
+  style: GameStyle;
+  /** the round ended on the last life (lives rule) */
+  outOfLives: boolean;
   misses: number;
   seconds: number;
   /** false when the player ended the round early */
   completed: boolean;
   /** words not yet typed correctly when the round ended */
   left: number;
+  /** ids of the words that reached the ground at least once */
+  missedIds: string[];
 }
 
 const emit = defineEmits<{
@@ -21,11 +44,36 @@ const emit = defineEmits<{
 }>();
 
 const SPEED_KEY = 'wordrain:speed';
-const SPEED_OPTIONS: { value: GameSpeed; label: string }[] = [
-  { value: 'slow', label: 'Chậm' },
-  { value: 'medium', label: 'Vừa' },
-  { value: 'fast', label: 'Nhanh' },
+const RULE_KEY = 'wordrain:rule';
+const RULE_OPTIONS: { value: GameRule; label: string; hint: string }[] = [
+  { value: 'practice', label: 'Luyện tập', hint: 'Trượt bao nhiêu cũng được, từ trượt sẽ rơi lại.' },
+  { value: 'lives', label: `${LIVES} mạng`, hint: `Để ${LIVES} từ chạm đất là GAME OVER.` },
 ];
+
+const STYLE_KEY = 'wordrain:style';
+const STYLE_OPTIONS: { value: GameStyle; label: string; hint: string }[] = [
+  { value: 'type', label: 'Gõ từ', hint: 'Từ rơi hiện nghĩa tiếng Việt, gõ từ tiếng Anh.' },
+  { value: 'reverse', label: 'Chọn nghĩa', hint: 'Từ rơi hiện tiếng Anh, bấm đúng nghĩa (phím 1–4).' },
+];
+
+function loadSavedStyle(): GameStyle {
+  try {
+    if (localStorage.getItem(STYLE_KEY) === 'reverse') return 'reverse';
+  } catch {
+    // storage unavailable — default style
+  }
+  return 'type';
+}
+
+function loadSavedRule(): GameRule {
+  try {
+    if (localStorage.getItem(RULE_KEY) === 'lives') return 'lives';
+  } catch {
+    // storage unavailable — default rule
+  }
+  return 'practice';
+}
+const SPEED_OPTIONS = (['slow', 'medium', 'fast'] as const).map((value) => ({ value, label: SPEED_LABELS[value] }));
 
 function loadSavedSpeed(): GameSpeed {
   try {
@@ -39,15 +87,42 @@ function loadSavedSpeed(): GameSpeed {
 
 const game = useGameState();
 const sound = useSound();
-const { fxOn } = useSettings();
+const speech = useSpeech();
+const { fxOn, speakOn } = useSettings();
 
 const typed = ref('');
 const inputRef = ref<{ focus: () => void } | null>(null);
 const resumeRef = ref<{ focus: () => void } | null>(null);
+const quitRef = ref<{ focus: () => void } | null>(null);
 const fieldRef = ref<HTMLElement | null>(null);
 const shake = ref(false);
 const started = ref(false);
 const selectedSpeed = ref<GameSpeed>(loadSavedSpeed());
+const selectedRule = ref<GameRule>(loadSavedRule());
+const ruleHint = computed(() => RULE_OPTIONS.find((r) => r.value === selectedRule.value)?.hint ?? '');
+const selectedStyle = ref<GameStyle>(loadSavedStyle());
+const styleHint = computed(() => STYLE_OPTIONS.find((s) => s.value === selectedStyle.value)?.hint ?? '');
+const reverse = computed(() => selectedStyle.value === 'reverse');
+
+function chooseStyle(style: GameStyle) {
+  selectedStyle.value = style;
+  sound.blip();
+  try {
+    localStorage.setItem(STYLE_KEY, style);
+  } catch {
+    // ignore — persistence is a convenience
+  }
+}
+
+function chooseRule(rule: GameRule) {
+  selectedRule.value = rule;
+  sound.blip();
+  try {
+    localStorage.setItem(RULE_KEY, rule);
+  } catch {
+    // ignore — persistence is a convenience
+  }
+}
 
 // ---------- field size (falling words move with transform, in px) ----------
 
@@ -68,23 +143,78 @@ const left = computed(() => game.remaining.value.length + game.falling.value.len
 const pad = (n: number, width: number) => String(Math.min(n, 10 ** width - 1)).padStart(width, '0');
 const PROGRESS_CELLS = 20;
 const filledCells = computed(() =>
-  total.value ? Math.round((game.score.value / total.value) * PROGRESS_CELLS) : 0,
+  total.value ? Math.round((game.cleared.value / total.value) * PROGRESS_CELLS) : 0,
 );
 
 // ---------- prefix highlight: which falling words could the typed text become ----------
 
 const matchingIds = computed(() => {
   const ids = new Set<number>();
+  if (reverse.value) return ids;
   for (const w of game.falling.value) if (isPrefixMatch(w.term, typed.value)) ids.add(w.fallId);
   return ids;
 });
-/** The word a correct answer would hit: the lowest matching one. */
+/** The lowest falling word: the one the meaning buttons are about in reverse mode. */
+const lowest = computed(() => {
+  let best: FallingWord | null = null;
+  for (const w of game.falling.value) if (!best || w.y > best.y) best = w;
+  return best;
+});
+/** The word a correct answer would hit: the lowest matching one (reverse: the lowest). */
 const targetId = computed(() => {
+  if (reverse.value) return lowest.value?.fallId ?? null;
   let best: { id: number; y: number } | null = null;
   for (const w of game.falling.value) {
     if (matchingIds.value.has(w.fallId) && (!best || w.y > best.y)) best = { id: w.fallId, y: w.y };
   }
   return best?.id ?? null;
+});
+
+// ---------- reverse mode: meaning buttons for the lowest word ----------
+
+const choices = ref<string[]>([]);
+const choiceRefs = ref<Array<{ focus: () => void } | null>>([]);
+const choiceShake = ref(false);
+// New buttons only when the lowest word changes, so they never reshuffle
+// while the student is reading them.
+watch(
+  () => lowest.value?.fallId,
+  () => {
+    const w = lowest.value;
+    if (reverse.value && w) choices.value = pickChoices(w, props.words);
+  },
+);
+
+function handleChoice(meaning: string | undefined) {
+  if (meaning === undefined || !lowest.value) return;
+  const before = game.multiplier.value;
+  const hit = game.submitMeaning(meaning);
+  if (hit) {
+    fireAt(hit, game.lastGain.value);
+    speech.speak(hit.term);
+    if (game.multiplier.value > before) sound.combo();
+  } else {
+    sound.wrong();
+    choiceShake.value = true;
+    setTimeout(() => (choiceShake.value = false), 250);
+  }
+}
+
+/** Where the keyboard goes while playing: the answer box, or the first meaning button. */
+function focusAnswer() {
+  if (reverse.value) choiceRefs.value[0]?.focus();
+  else inputRef.value?.focus();
+}
+
+/** fallId → what the block shows under its meaning (see blockMask). */
+const masks = computed(() => {
+  const out = new Map<number, string>();
+  if (reverse.value) return out;
+  for (const w of game.falling.value) {
+    const m = blockMask(w.term, w.y, typed.value, targetId.value === w.fallId);
+    if (m !== null) out.set(w.fallId, m);
+  }
+  return out;
 });
 
 // ---------- cannon: aims at the word being typed, fires on a correct answer ----------
@@ -142,6 +272,8 @@ interface Burst {
   id: number;
   cx: number;
   cy: number;
+  /** points this hit earned */
+  gain: number;
 }
 interface Shot {
   id: number;
@@ -165,9 +297,9 @@ const PARTICLES = Array.from({ length: 8 }, (_, i) => {
   return { dx: `${Math.round(Math.cos(angle) * 40)}px`, dy: `${Math.round(Math.sin(angle) * 40)}px` };
 });
 
-function addBurst(cx: number, cy: number) {
+function addBurst(cx: number, cy: number, gain: number) {
   const id = ++effectCounter;
-  bursts.value.push({ id, cx, cy });
+  bursts.value.push({ id, cx, cy, gain });
   setTimeout(() => {
     bursts.value = bursts.value.filter((b) => b.id !== id);
   }, 700);
@@ -179,7 +311,7 @@ function addBurst(cx: number, cy: number) {
  * "ghost" copy in its place, fire a beam from the cannon, then blow it up.
  */
 const SHOT_TRAVEL_MS = 150;
-function fireAt(hit: FallingWord) {
+function fireAt(hit: FallingWord, gain: number) {
   const box =
     blockBox(hit.fallId) ??
     // fallback (should not happen): estimate from the word's position
@@ -199,13 +331,13 @@ function fireAt(hit: FallingWord) {
     len: Math.hypot(cx - p.x, cy - p.y),
     angle: (Math.atan2(cy - p.y, cx - p.x) * 180) / Math.PI,
   });
-  ghosts.value.push({ id, ...box, text: hit.meaning });
+  ghosts.value.push({ id, ...box, text: reverse.value ? hit.term : hit.meaning });
   sound.shoot();
   finishHoldUntil = performance.now() + SHOT_TRAVEL_MS + 350;
 
   setTimeout(() => {
     ghosts.value = ghosts.value.filter((g) => g.id !== id);
-    addBurst(cx, cy);
+    addBurst(cx, cy, gain);
     sound.hit();
   }, SHOT_TRAVEL_MS);
   setTimeout(() => {
@@ -268,7 +400,7 @@ function loop(ts: number) {
       rafId = requestAnimationFrame(loop);
       return;
     }
-    emitFinished(0);
+    emitFinished();
     return;
   }
 
@@ -282,41 +414,79 @@ function loop(ts: number) {
   rafId = requestAnimationFrame(loop);
 }
 
-function emitFinished(leftCount: number) {
+function emitFinished() {
   emit('finished', {
-    score: game.score.value,
+    cleared: game.cleared.value,
+    points: game.points.value,
+    maxCombo: game.maxCombo.value,
+    speed: selectedSpeed.value,
+    rule: selectedRule.value,
+    style: selectedStyle.value,
+    outOfLives: game.outOfLives.value,
     misses: game.misses.value,
     seconds: game.elapsedSeconds.value,
     completed: game.isCompleted.value,
-    left: leftCount,
+    left: game.leftAtEnd.value,
+    missedIds: [...game.missedIds.value],
   });
 }
 
-function pauseGame() {
+/** Pause; focus "Chơi tiếp", or "Kết thúc, xem kết quả" when the player asked to quit. */
+function pauseGame(focusQuit = false) {
   game.pause();
+  speech.stop();
   stopLoop();
-  nextTick(() => resumeRef.value?.focus());
+  nextTick(() => (focusQuit ? quitRef.value : resumeRef.value)?.focus());
 }
 
 function resumeGame() {
   game.resume();
   startLoop();
-  nextTick(() => inputRef.value?.focus());
+  nextTick(focusAnswer);
 }
 
 // Missed words go back into the queue forever, so a word the student cannot
 // type would otherwise keep the round going with no way to see the results.
 function quitGame() {
-  const leftCount = left.value;
   stopLoop();
   game.finish(false);
-  emitFinished(leftCount);
+  emitFinished();
 }
 
 // rAF stops in a hidden tab but the spawn timer would not, so freeze the whole
 // round when the student switches tab or locks the phone, and let them resume.
 function handleVisibilityChange() {
   if (document.hidden && game.isRunning.value) pauseGame();
+}
+
+// Esc pauses a running round and resumes a paused one. Left alone while a
+// native <dialog> or popover (volume) is open: Esc belongs to it (closes it).
+function overlayOpen(): boolean {
+  if (document.querySelector('dialog[open]')) return true;
+  try {
+    return document.querySelector(':popover-open') !== null;
+  } catch {
+    return false; // browser without popover support
+  }
+}
+
+function handleKeydown(e: KeyboardEvent) {
+  if (e.defaultPrevented || e.isComposing || e.repeat) return;
+  if (!started.value || !game.isRunning.value || overlayOpen()) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (game.isPaused.value) resumeGame();
+    else pauseGame();
+    return;
+  }
+  // reverse mode: 1–4 pick a meaning (not while typing in a field)
+  if (!reverse.value || game.isPaused.value || e.altKey || e.ctrlKey || e.metaKey) return;
+  if ((e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
+  const n = Number(e.key);
+  if (Number.isInteger(n) && n >= 1 && n <= choices.value.length) {
+    e.preventDefault();
+    handleChoice(choices.value[n - 1]);
+  }
 }
 
 function startGame(speed: GameSpeed) {
@@ -329,18 +499,21 @@ function startGame(speed: GameSpeed) {
   started.value = true;
   sound.unlock();
   sound.start();
-  game.start(props.words, speed);
+  game.start(props.words, speed, { rule: selectedRule.value });
   startLoop();
   nextTick(() => {
     observeField();
-    inputRef.value?.focus();
+    focusAnswer();
   });
 }
 
 function handleSubmit() {
+  const before = game.multiplier.value;
   const hit = game.submit(typed.value);
   if (hit) {
-    fireAt(hit);
+    fireAt(hit, game.lastGain.value);
+    speech.speak(hit.term);
+    if (game.multiplier.value > before) sound.combo();
   } else if (typed.value.trim()) {
     sound.wrong();
     shake.value = true;
@@ -361,10 +534,19 @@ function toggleFx() {
   fxOn.value = !fxOn.value;
 }
 
-onMounted(() => document.addEventListener('visibilitychange', handleVisibilityChange));
+function toggleSpeak() {
+  speakOn.value = !speakOn.value;
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  window.addEventListener('keydown', handleKeydown);
+});
 
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', handleVisibilityChange);
+  window.removeEventListener('keydown', handleKeydown);
+  speech.stop();
   resizeObserver?.disconnect();
   stopLoop();
   game.reset();
@@ -380,6 +562,32 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
       <p class="insert-coin font-arcade blink" aria-hidden="true">INSERT COIN</p>
       <h2 class="press-start font-arcade">PRESS START</h2>
       <p class="stage-info"><span class="font-arcade num">{{ pad(total, 2) }}</span> từ đang chờ rơi</p>
+      <p id="rule-label" class="speed-label">Luật chơi:</p>
+      <div class="rule-options" role="group" aria-labelledby="rule-label" aria-describedby="rule-hint">
+        <PixelButton
+          v-for="opt in RULE_OPTIONS"
+          :key="opt.value"
+          :variant="opt.value === selectedRule ? 'info' : 'secondary'"
+          :aria-pressed="opt.value === selectedRule"
+          @click="chooseRule(opt.value)"
+        >
+          {{ opt.label }}
+        </PixelButton>
+      </div>
+      <p id="rule-hint" class="hint">{{ ruleHint }}</p>
+      <p id="style-label" class="speed-label">Cách chơi:</p>
+      <div class="rule-options" role="group" aria-labelledby="style-label" aria-describedby="style-hint">
+        <PixelButton
+          v-for="opt in STYLE_OPTIONS"
+          :key="opt.value"
+          :variant="opt.value === selectedStyle ? 'info' : 'secondary'"
+          :aria-pressed="opt.value === selectedStyle"
+          @click="chooseStyle(opt.value)"
+        >
+          {{ opt.label }}
+        </PixelButton>
+      </div>
+      <p id="style-hint" class="hint">{{ styleHint }}</p>
       <p id="speed-label" class="speed-label">Chọn tốc độ rơi:</p>
       <div class="speed-options" role="group" aria-labelledby="speed-label">
         <PixelButton
@@ -392,23 +600,47 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           {{ opt.label }}
         </PixelButton>
       </div>
-      <p class="hint">Tốc độ đã chọn được nhớ cho lần sau.</p>
+      <p class="hint">Các lựa chọn được nhớ cho lần sau.</p>
+      <!-- extra actions from the page, e.g. the share button -->
+      <slot name="attract" />
     </PixelPanel>
 
     <!-- ===== playing ===== -->
     <template v-else>
       <div class="hud font-arcade">
         <div class="hud-stats">
-          <p class="stat"><span class="k">SCORE</span> <span class="v">{{ pad(game.score.value, 4) }}</span></p>
+          <p class="stat"><span class="k">SCORE</span> <span class="v">{{ pad(game.points.value, 4) }}</span></p>
+          <p class="stat" :class="{ hot: game.multiplier.value > 1 }">
+            <span class="k">COMBO</span> <span class="v">{{ pad(game.combo.value, 2) }}</span>
+            <span v-if="game.multiplier.value > 1" class="mult">x{{ game.multiplier.value }}</span>
+          </p>
           <p class="stat"><span class="k">MISS</span> <span class="v miss">{{ pad(game.misses.value, 2) }}</span></p>
           <p class="stat"><span class="k">LEFT</span> <span class="v">{{ pad(left, 2) }}</span></p>
+          <p v-if="game.lives.value !== null" class="stat lives">
+            <span class="k">LIFE</span>
+            <span class="hearts" aria-hidden="true">
+              <svg
+                v-for="n in LIVES"
+                :key="n"
+                class="heart"
+                :class="{ lost: n > (game.lives.value ?? 0) }"
+                viewBox="0 0 7 6"
+                width="14"
+                height="12"
+                shape-rendering="crispEdges"
+              >
+                <path fill="currentColor" d="M1 0h2v1h1V0h2v1h1v2H6v1H5v1H4v1H3V5H2V4H1V3H0V1h1z" />
+              </svg>
+            </span>
+            <span class="sr-only">còn {{ game.lives.value }} mạng</span>
+          </p>
         </div>
         <div class="hud-row">
           <div
             class="progress"
             role="progressbar"
             aria-label="Tiến độ"
-            :aria-valuenow="game.score.value"
+            :aria-valuenow="game.cleared.value"
             aria-valuemin="0"
             :aria-valuemax="total"
           >
@@ -417,13 +649,29 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           <button type="button" class="hud-btn" :aria-pressed="fxOn" title="Hiệu ứng CRT và nền chuyển động" @click="toggleFx">
             CRT
           </button>
-          <button type="button" class="hud-btn quit" @click="pauseGame">
+          <button
+            v-if="speech.supported()"
+            type="button"
+            class="hud-btn"
+            :aria-pressed="speakOn"
+            title="Đọc to từ vừa gõ đúng (cần bật âm thanh)"
+            @click="toggleSpeak"
+          >
+            VOICE
+          </button>
+          <button type="button" class="hud-btn pause" title="Tạm dừng (Esc)" @click="pauseGame()">
+            <svg viewBox="0 0 8 8" width="16" height="16" aria-hidden="true" shape-rendering="crispEdges">
+              <path fill="currentColor" d="M1 1h2v6H1zM5 1h2v6H5z" />
+            </svg>
+            <span class="sr-only">Tạm dừng</span>
+          </button>
+          <button type="button" class="hud-btn quit" @click="pauseGame(true)">
             <span class="font-pixel-text">Kết thúc</span>
           </button>
         </div>
       </div>
 
-      <div ref="fieldRef" class="field" :class="{ shaking: fieldShake, crt: fxOn }">
+      <div ref="fieldRef" class="field" :class="{ shaking: fieldShake, crt: fxOn, reverse }">
         <div class="rain" aria-hidden="true" />
 
         <div
@@ -438,9 +686,9 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           :data-fall-id="w.fallId"
           :style="{ left: w.x + '%', transform: `translate(-${w.x}%, ${yToPx(w.y)}px)` }"
         >
-          <span class="meaning">{{ w.meaning }}</span>
-          <!-- typed letters + one blank per letter left: "ap___" -->
-          <span v-if="targetId === w.fallId" class="mask font-arcade" aria-hidden="true">{{ maskTerm(w.term, typed) }}</span>
+          <span class="meaning" :class="{ term: reverse }">{{ reverse ? w.term : w.meaning }}</span>
+          <!-- typed letters + one blank per letter left ("ap___"); first letter as a hint low down ("a____") -->
+          <span v-if="masks.has(w.fallId)" class="mask font-arcade" :class="{ hint: targetId !== w.fallId }" aria-hidden="true">{{ masks.get(w.fallId) }}</span>
         </div>
 
         <!-- a word just hit stays in place for the beam's travel time, then explodes -->
@@ -464,7 +712,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 
         <div v-for="b in bursts" :key="b.id" class="burst" :style="{ left: b.cx + 'px', top: b.cy + 'px' }" aria-hidden="true">
           <span v-for="(p, i) in PARTICLES" :key="i" class="particle" :style="{ '--dx': p.dx, '--dy': p.dy }" />
-          <span class="plus font-arcade">+1</span>
+          <span class="plus font-arcade" :class="{ combo: b.gain > 1 }">+{{ b.gain }}</span>
         </div>
 
         <div class="gun" :class="{ firing }" aria-hidden="true">
@@ -478,11 +726,33 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           <p class="paused font-arcade blink" aria-hidden="true">PAUSED</p>
           <p id="pause-title" class="pause-title">Tạm dừng</p>
           <PixelButton ref="resumeRef" variant="primary" size="lg" @click="resumeGame">▶ Chơi tiếp</PixelButton>
-          <PixelButton variant="danger" @click="quitGame">Kết thúc, xem kết quả</PixelButton>
+          <PixelButton ref="quitRef" variant="danger" @click="quitGame">Kết thúc, xem kết quả</PixelButton>
+          <p class="pause-hint">Bấm <kbd class="font-arcade">ESC</kbd> để chơi tiếp</p>
         </div>
       </div>
 
-      <form v-show="!game.isPaused.value" class="input-row" :class="{ shake }" @submit.prevent="handleSubmit">
+      <div
+        v-if="reverse"
+        v-show="!game.isPaused.value"
+        class="choices"
+        :class="{ shake: choiceShake }"
+        role="group"
+        aria-label="Chọn nghĩa của từ thấp nhất (phím 1–4)"
+      >
+        <PixelButton
+          v-for="(c, i) in choices"
+          :key="i"
+          :ref="(el) => (choiceRefs[i] = el as { focus: () => void } | null)"
+          class="choice"
+          variant="secondary"
+          :disabled="!lowest"
+          @click="handleChoice(c)"
+        >
+          <span class="choice-key font-arcade" aria-hidden="true">{{ i + 1 }}</span>
+          <span class="choice-text">{{ c }}</span>
+        </PixelButton>
+      </div>
+      <form v-else v-show="!game.isPaused.value" class="input-row" :class="{ shake }" @submit.prevent="handleSubmit">
         <PixelInput
           ref="inputRef"
           v-model="typed"
@@ -539,6 +809,12 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   color: var(--color-info);
   font-size: var(--fs-arcade-md);
 }
+.rule-options {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-3);
+}
 .speed-options {
   display: flex;
   flex-wrap: wrap;
@@ -575,10 +851,38 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 .stat .v.miss {
   color: var(--color-danger);
 }
+.hearts {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: var(--sp-1);
+  vertical-align: middle;
+}
+.heart {
+  color: var(--color-danger);
+}
+.heart.lost {
+  color: var(--color-border-dim);
+}
+.stat .mult {
+  margin-left: var(--sp-1);
+  padding: 2px var(--sp-1);
+  background: var(--color-accent);
+  color: var(--color-text-on-light);
+}
 .hud-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
+}
+/* phones: the progress bar takes a row of its own, the buttons share the next */
+@media (max-width: 480px) {
+  .hud-row .progress {
+    flex-basis: 100%;
+  }
+  .hud-btn.quit {
+    margin-left: auto;
+  }
 }
 .progress {
   flex: 1;
@@ -612,6 +916,13 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 }
 .hud-btn.quit {
   color: var(--color-danger);
+  white-space: nowrap;
+}
+.hud-btn.pause {
+  display: grid;
+  place-items: center;
+  min-width: 40px;
+  color: var(--color-accent);
 }
 .font-pixel-text {
   font-family: var(--font-pixel);
@@ -636,6 +947,13 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   border: var(--border) solid var(--color-border);
   box-shadow: var(--shadow-lg);
 }
+/* phones, reverse mode: two rows of meaning buttons sit under the field */
+@media (max-width: 480px) {
+  .field.reverse {
+    height: 45vh;
+    height: 45dvh;
+  }
+}
 .rain {
   position: absolute;
   inset: -96px 0 0 0;
@@ -658,6 +976,9 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   position: absolute;
   top: 0;
   z-index: 1;
+  /* max-content: an absolute box at left: 90% would otherwise only get the
+     last 10% of the field and break its word one letter per line */
+  width: max-content;
   max-width: 70%;
   min-height: 44px;
   padding: var(--sp-1) var(--sp-3);
@@ -704,6 +1025,10 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   letter-spacing: 2px;
   white-space: pre;
   font-size-adjust: none;
+}
+/* hint shown without typing: cyan, so it reads as "given", not "typed" */
+.mask.hint {
+  color: var(--color-info);
 }
 
 /* the block of a word just hit, frozen where it was for the beam to reach it */
@@ -821,6 +1146,10 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 }
 .particle:nth-child(even) {
   background: var(--color-info);
+}
+.plus.combo {
+  color: var(--color-accent);
+  font-size: var(--fs-arcade-lg);
 }
 .plus {
   position: absolute;
@@ -941,6 +1270,76 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 }
 .pause-title {
   font-size: var(--fs-lg);
+}
+.pause-hint {
+  font-size: var(--fs-sm);
+  color: var(--color-text-muted);
+}
+.pause-hint kbd {
+  padding: 2px var(--sp-1);
+  border: 2px solid var(--color-border-dim);
+  color: var(--color-text);
+  font-size: var(--fs-arcade-sm);
+}
+/* touch devices have no Esc key */
+@media (hover: none) {
+  .pause-hint {
+    display: none;
+  }
+}
+
+/* ---------- reverse mode: meaning buttons ---------- */
+.choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+/* wide screens: one row, as tall as the answer box it replaces */
+@media (min-width: 640px) {
+  .choices {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+/* two classes: beat PixelButton's own centring */
+.choices .choice {
+  justify-content: flex-start;
+  gap: var(--sp-3);
+  min-height: 56px;
+  padding: var(--sp-2) var(--sp-3);
+  text-align: left;
+}
+.choice-key {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  background: var(--color-shadow);
+  color: var(--color-accent);
+  font-size: var(--fs-arcade-sm);
+}
+/* long meanings wrap; VT323 never below 20px for Vietnamese */
+.choice-text {
+  min-width: 0;
+  font-size: var(--fs-md);
+  line-height: 1.1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .choices .choice {
+    gap: var(--sp-2);
+    padding: var(--sp-1) var(--sp-2);
+  }
+  .choice-key {
+    width: 24px;
+    height: 24px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .choices.shake {
+    animation: shake-x 0.25s steps(4);
+  }
 }
 
 /* ---------- input ---------- */

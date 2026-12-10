@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue';
 import type { GameResult } from './WordRainGame.vue';
+import type { HighScoreResult } from '../utils/highScore';
+import { LIVES, SPEED_LABELS } from '../composables/useGameState';
 
 const props = defineProps<{
   result: GameResult;
+  wordSetId: string;
+  record?: HighScoreResult | null;
 }>();
 
 const emit = defineEmits<{
@@ -21,7 +25,7 @@ const time = (s: number) => `${pad(Math.floor(s / 60), 2)}:${pad(s % 60, 2)}`;
 // Count the score up like an arcade tally; jump straight to it if the player
 // prefers reduced motion.
 function countUp() {
-  const target = props.result.score;
+  const target = props.result.points;
   if (target === 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     shownScore.value = target;
     return;
@@ -57,15 +61,30 @@ onBeforeUnmount(() => {
     <h2 id="result-title" class="headline font-arcade" :class="{ over: !result.completed }">
       {{ result.completed ? 'STAGE CLEAR!' : 'GAME OVER' }}
     </h2>
-    <p v-if="result.completed" class="sub">Xuất sắc! Bạn đã gõ đúng hết các từ.</p>
-    <p v-else class="sub ended-early">Kết thúc sớm, còn {{ result.left }} từ chưa gõ được.</p>
+    <p v-if="result.completed" class="sub">
+      Xuất sắc! Bạn đã {{ result.style === 'reverse' ? 'chọn đúng nghĩa' : 'gõ đúng' }} hết các từ.
+    </p>
+    <p v-else-if="result.outOfLives" class="sub ended-early">Hết mạng! Còn {{ result.left }} từ chưa hạ được.</p>
+    <p v-else class="sub ended-early">Kết thúc sớm, còn {{ result.left }} từ chưa hạ được.</p>
+
+    <p v-if="record?.isNew" class="new-record font-arcade" role="status">
+      <span class="blink">NEW HIGH SCORE!</span>
+      <span class="sr-only">Kỷ lục mới</span>
+    </p>
 
     <dl class="tally">
       <div class="row">
         <dt class="font-arcade">SCORE</dt>
         <dd class="font-arcade score" aria-live="off">
-          <span class="sr-only">{{ result.score }} từ đúng</span>
+          <span class="sr-only">{{ result.points }} điểm, {{ result.cleared }} từ đúng</span>
           <span aria-hidden="true">{{ pad(shownScore, 4) }}</span>
+        </dd>
+      </div>
+      <div class="row">
+        <dt class="font-arcade">BEST COMBO</dt>
+        <dd class="font-arcade">
+          <span class="sr-only">chuỗi đúng liên tiếp dài nhất: {{ result.maxCombo }}</span>
+          <span aria-hidden="true">{{ pad(result.maxCombo, 2) }}</span>
         </dd>
       </div>
       <div class="row">
@@ -82,7 +101,27 @@ onBeforeUnmount(() => {
           <span aria-hidden="true">{{ time(result.seconds) }}</span>
         </dd>
       </div>
+      <div v-if="record?.best" class="row">
+        <dt class="font-arcade">HI-SCORE</dt>
+        <dd class="font-arcade best">
+          <span class="sr-only">kỷ lục: {{ record.best }} điểm</span>
+          <span aria-hidden="true">{{ pad(record.best, 4) }}</span>
+        </dd>
+      </div>
     </dl>
+    <p v-if="record?.best" class="record-note">
+      Kỷ lục ở tốc độ {{ SPEED_LABELS[result.speed] }}<template v-if="result.style === 'reverse'">, chọn nghĩa</template
+      ><template v-if="result.rule === 'lives'">, {{ LIVES }} mạng</template>,
+      chỉ lưu trên máy này.
+    </p>
+
+    <PixelButton
+      v-if="result.missedIds.length"
+      variant="info"
+      :to="`/review/${wordSetId}?only=${result.missedIds.join(',')}`"
+    >
+      Ôn {{ result.missedIds.length }} từ vừa trượt
+    </PixelButton>
 
     <div class="actions">
       <PixelButton ref="replayRef" variant="primary" size="lg" @click="emit('replay')">▶ Chơi lại</PixelButton>
@@ -146,6 +185,20 @@ dd.score {
 }
 dd.miss {
   color: var(--color-danger);
+}
+dd.best {
+  color: var(--color-info);
+}
+.new-record {
+  font-size: var(--fs-arcade-md);
+  line-height: 1.4;
+  color: var(--color-accent);
+  text-shadow: 2px 2px 0 var(--color-shadow);
+}
+.record-note {
+  margin-top: calc(-1 * var(--sp-2));
+  font-size: var(--fs-sm);
+  color: var(--color-text-muted);
 }
 .actions {
   display: flex;

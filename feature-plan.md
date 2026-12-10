@@ -12,10 +12,38 @@
 
 ---
 
+## Cập nhật sau khi viết plan (PR #2, merge 2026-12-09)
+
+Đã làm thêm, theo yêu cầu người dùng, **sau** khi viết kế hoạch này — đọc trước khi bắt đầu:
+
+- **Tốc độ chậm lại** (`SPEED_PRESETS` trong `useGameState.ts`): Nhanh = 3.5 %/s (Chậm cũ),
+  Vừa = 2.4, Chậm = 1.6; spawn 3200 / 3800 / 4600 ms. Test kiểm thứ tự slow < medium < fast.
+- **Ô trống trên từ đang nhắm:** `maskTerm(term, typed)` → khối target hiện `ap___` dưới nghĩa
+  (class `.mask`). Đã thay nhãn chữ-đang-gõ cũ.
+- **Súng:** khẩu pháo pixel giữa mặt đất (`.gun` / `.barrel` / `.turret`), nòng xoay theo target
+  mỗi frame (`aimGun()`); gõ đúng → `fireAt(hit)`: đo khối trước khi Vue xoá, để "ghost" tại chỗ,
+  bắn tia `.beam` (góc dùng thuộc tính `rotate`, KHÔNG dùng `transform`, vì có `scale` animation),
+  150 ms sau nổ + "+1"; tiếng `sound.shoot()`. Màn kết quả chờ ~0.5 s (`finishHoldUntil`).
+
+Hệ quả cho các mục bên dưới:
+- **A2 (combo):** cộng điểm vẫn đi qua `fireAt` — hiệu ứng combo đặt cạnh "+1", đừng tách đường bắn.
+- **A5 (gợi ý chữ cái đầu):** dùng lại `.mask` — khi từ quá 70% thì khối đó hiện sẵn `a____`
+  (chữ cái đầu + ô trống) kể cả khi chưa gõ, thay vì làm nhãn mới.
+- **A7 (chế độ đảo):** chọn đúng nghĩa → vẫn gọi `fireAt` cho khối tương ứng, giữ cảm giác bắn.
+- **A3 (3 mạng):** trượt vẫn nháy đất/rung như cũ; súng không đổi.
+- Kỷ lục (A4) tách theo tốc độ: tốc độ đã đổi giá trị, nên **không** so với số liệu trước PR #2.
+
+---
+
 ## 0. Luật an toàn (đọc trước tiên)
 
-1. Tạo branch `feat/round-2` từ `main` mới nhất. **Không commit thẳng vào `main`** — push `main`
-   = Amplify tự deploy word-rain tới học sinh.
+1. `git switch main && git pull --ff-only`, rồi tạo branch `feat/round-2` từ `main` mới nhất.
+   Commit đầu tiên của branch gồm luôn bản cập nhật `feature-plan.md` này nếu nó còn đang sửa dở
+   ở máy (chưa commit). **Không commit thẳng vào `main`** — push `main` = Amplify tự deploy
+   word-rain tới học sinh.
+   PR / merge dùng `gh` (đã cài ở `C:\Program Files\GitHub CLI`; trong Git Bash:
+   `export PATH="$PATH:/c/Program Files/GitHub CLI"`). Gọi GitHub API bằng token lấy từ git
+   bị chặn quyền — đừng thử.
 2. **Mỗi việc một commit.** Xong mỗi đợt (mục 2–5) thì dừng lại, báo kết quả, chờ duyệt.
    Không push / mở PR / merge khi người dùng chưa đồng ý ở phiên đó.
 3. Người dùng đã đồng ý **về nguyên tắc** cho việc đổi backend (đợt 4: `amplify/`). Dù vậy:

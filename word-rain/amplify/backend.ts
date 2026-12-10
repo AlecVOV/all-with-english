@@ -11,3 +11,13 @@ const backend = defineBackend({
 // need to sign in — identityId is used as the anonymous owner of their data.
 const { cfnIdentityPool } = backend.auth.resources.cfnResources;
 cfnIdentityPool.allowUnauthenticatedIdentities = true;
+
+// Point-in-time recovery: continuous backups for the last 35 days, so a bad
+// edit or delete by any guest can be undone (restore steps: DEPLOY.md). Billed
+// per GB of table size — these tables hold a few KB, so it costs ~nothing.
+// The tables are Amplify's custom AmplifyDynamoDBTable resource, not plain
+// CfnTables, hence amplifyDynamoDbTables (keyed by model name).
+const { amplifyDynamoDbTables } = backend.data.resources.cfnResources;
+for (const model of ['WordSet', 'Word']) {
+  amplifyDynamoDbTables[model].pointInTimeRecoveryEnabled = true;
+}

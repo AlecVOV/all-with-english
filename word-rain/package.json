@@ -17,6 +17,7 @@
     "@fontsource/vt323": "^5.3.1",
     "aws-amplify": "^6.22.0",
     "nuxt": "^4.5.2",
+    "qrcode-generator": "^2.0.4",
     "vue": "^3.5.43",
     "vue-router": "^5.3.1"
   },

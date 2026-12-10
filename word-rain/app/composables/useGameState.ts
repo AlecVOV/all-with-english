@@ -15,9 +15,47 @@ export interface FallingWord extends GameWord {
 
 export type GameSpeed = 'slow' | 'medium' | 'fast';
 
+/** practice: misses only go back to the queue; lives: the LIVES-th miss ends the round. */
+export type GameRule = 'practice' | 'lives';
+export const LIVES = 3;
+
+export interface StartOptions {
+  rule?: GameRule;
+}
+
+/** type: blocks show the meaning, type the English word. reverse: blocks show the word, pick its meaning. */
+export type GameStyle = 'type' | 'reverse';
+
+/** Meanings compare equal if they differ only in spacing or Unicode form. */
+function sameMeaning(a: string, b: string): boolean {
+  const n = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ').trim();
+  return n(a) === n(b);
+}
+
+/**
+ * Answer buttons for reverse mode: the target's meaning plus up to n-1 other
+ * meanings from the same lesson, shuffled. Duplicate meanings count once, so
+ * a lesson with fewer than n distinct meanings gives fewer buttons.
+ */
+export function pickChoices(target: GameWord, pool: readonly GameWord[], n = 4, rand: () => number = Math.random): string[] {
+  const others: string[] = [];
+  for (const w of pool) {
+    if (sameMeaning(w.meaning, target.meaning) || others.some((m) => sameMeaning(m, w.meaning))) continue;
+    others.push(w.meaning);
+  }
+  // Fisher–Yates on the distractors, keep n-1, then shuffle the answer in
+  for (let i = others.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [others[i], others[j]] = [others[j]!, others[i]!];
+  }
+  const choices = others.slice(0, n - 1);
+  choices.splice(Math.floor(rand() * (choices.length + 1)), 0, target.meaning);
+  return choices;
+}
+
 interface SpeedPreset {
-  base: number; // percent/sec at score 0
-  step: number; // speed increase per word correctly typed
+  base: number; // percent/sec before any word is cleared
+  step: number; // speed increase per word cleared
   spawnIntervalMs: number;
 }
 
@@ -74,6 +112,38 @@ export function maskTerm(term: string, typed: string): string | null {
   return t.slice(0, done) + t.slice(done).replace(/[^\s'\-]/g, '_');
 }
 
+/**
+ * Points multiplier for a combo (correct answers in a row): x1, then x2 from
+ * the 5th in a row, x3 from the 10th. A word reaching the ground or a wrong
+ * answer resets the combo.
+ */
+export const COMBO_STEPS = [
+  { from: 10, multiplier: 3 },
+  { from: 5, multiplier: 2 },
+] as const;
+
+export function comboMultiplier(combo: number): number {
+  return COMBO_STEPS.find((s) => combo >= s.from)?.multiplier ?? 1;
+}
+
+/** Below this height (y, 0–100) a falling word shows its first letter as a hint. */
+export const HINT_FROM_Y = 70;
+
+/**
+ * What a block shows under its meaning: while it is the target, the typed
+ * letters and blanks (maskTerm); once it has fallen past HINT_FROM_Y, at least
+ * the first letter ("a____"). Null when it shows nothing. Hints do not change
+ * scoring.
+ */
+export function blockMask(term: string, y: number, typed: string, isTarget: boolean): string | null {
+  // a typed prefix always has at least one letter, so it never shows less than the hint
+  const typedMask = isTarget ? maskTerm(term, typed) : null;
+  if (typedMask !== null) return typedMask;
+  return y > HINT_FROM_Y ? maskTerm(term, normalizeAnswer(term).slice(0, 1)) : null;
+}
+
+export const SPEED_LABELS: Record<GameSpeed, string> = { slow: 'Chậm', medium: 'Vừa', fast: 'Nhanh' };
+
 export const SPEED_PRESETS: Record<GameSpeed, SpeedPreset> = {
   slow: { base: 1.6, step: 0.08, spawnIntervalMs: 4600 },
   medium: { base: 2.4, step: 0.12, spawnIntervalMs: 3800 },
@@ -88,14 +158,31 @@ export function useGameState() {
   const queue = ref<GameWord[]>([]);
   const remaining = ref<GameWord[]>([]);
   const falling = ref<FallingWord[]>([]);
-  const score = ref(0);
+  /** Words typed correctly this round: drives progress, speed and the end of the round. */
+  const cleared = ref(0);
+  /** Points: each cleared word is worth comboMultiplier(combo) at the moment it is typed. */
+  const points = ref(0);
+  /** Correct answers in a row; reset by a miss or a wrong answer. */
+  const combo = ref(0);
+  const maxCombo = ref(0);
+  /** Points the last correct answer earned (shown next to the explosion). */
+  const lastGain = ref(0);
+  const multiplier = computed(() => comboMultiplier(combo.value));
   const misses = ref(0);
+  /** Ids of every word that reached the ground at least once this round, in first-miss order. */
+  const missedIds = ref<string[]>([]);
   const startedAt = ref<number | null>(null);
   const finishedAt = ref<number | null>(null);
   const isRunning = ref(false);
   const isPaused = ref(false);
   /** True when the round ended because every word was typed, false if the player quit. */
   const isCompleted = ref(false);
+  /** Lives left in 'lives' mode; null in practice mode (unlimited). */
+  const lives = ref<number | null>(null);
+  /** The round ended because the last life was lost. */
+  const outOfLives = ref(false);
+  /** Words not yet cleared when the round ended (finish() empties the field). */
+  const leftAtEnd = ref(0);
 
   let fallCounter = 0;
   let spawnTimer: ReturnType<typeof setInterval> | null = null;
@@ -156,18 +243,26 @@ export function useGameState() {
       fallId: fallCounter,
       x: pickX(),
       y: 0,
-      speed: preset.base + score.value * preset.step,
+      speed: preset.base + cleared.value * preset.step,
     });
   }
 
-  function start(words: GameWord[], speed: GameSpeed = 'medium') {
+  function start(words: GameWord[], speed: GameSpeed = 'medium', options: StartOptions = {}) {
     stopSpawning();
+    lives.value = options.rule === 'lives' ? LIVES : null;
+    outOfLives.value = false;
+    leftAtEnd.value = 0;
     preset = SPEED_PRESETS[speed];
     queue.value = words;
     remaining.value = [...words];
     falling.value = [];
-    score.value = 0;
+    cleared.value = 0;
     misses.value = 0;
+    missedIds.value = [];
+    points.value = 0;
+    combo.value = 0;
+    maxCombo.value = 0;
+    lastGain.value = 0;
     startedAt.value = Date.now();
     finishedAt.value = null;
     isRunning.value = true;
@@ -198,7 +293,16 @@ export function useGameState() {
     startSpawning();
   }
 
+  /** Pause a running round, or resume a paused one. Returns whether it is now paused. */
+  function togglePause(): boolean {
+    if (isPaused.value) resume();
+    else pause();
+    return isPaused.value;
+  }
+
   function finish(completed = false) {
+    if (!isRunning.value) return;
+    leftAtEnd.value = remaining.value.length + falling.value.length;
     isCompleted.value = completed;
     if (pausedAt !== null) pausedTotalMs += Date.now() - pausedAt;
     pausedAt = null;
@@ -226,8 +330,18 @@ export function useGameState() {
 
     if (missedNow.length > 0) {
       misses.value += missedNow.length;
+      combo.value = 0;
+      for (const w of missedNow) if (!missedIds.value.includes(w.id)) missedIds.value.push(w.id);
       // Missed words go back to the end of the queue to be retried.
       remaining.value.push(...missedNow.map(({ fallId, x, y, speed, ...w }) => w));
+      if (lives.value !== null) {
+        lives.value = Math.max(0, lives.value - missedNow.length);
+        if (lives.value === 0) {
+          outOfLives.value = true;
+          finish(false);
+          return;
+        }
+      }
     }
 
     if (
@@ -241,22 +355,40 @@ export function useGameState() {
 
   /**
    * Try to match typed text against currently falling words (closest to
-   * bottom wins). Returns the word that was hit, or null.
+   * bottom wins). Returns the word that was hit, or null. A non-empty answer
+   * that hits nothing breaks the combo; an empty one is ignored.
    */
   function submit(typed: string): FallingWord | null {
     if (!isRunning.value || isPaused.value) return null;
     const normalized = normalizeAnswer(typed);
     if (!normalized) return null;
+    return hitLowest((w) => normalizeAnswer(w.term) === normalized);
+  }
 
-    const candidates = falling.value
-      .filter((w) => normalizeAnswer(w.term) === normalized)
-      .sort((a, b) => b.y - a.y);
+  /**
+   * Reverse mode: a meaning button was pressed. Hits the lowest falling word
+   * with that meaning; a meaning no falling word has breaks the combo.
+   */
+  function submitMeaning(meaning: string): FallingWord | null {
+    if (!isRunning.value || isPaused.value) return null;
+    return hitLowest((w) => sameMeaning(w.meaning, meaning));
+  }
+
+  function hitLowest(matches: (w: FallingWord) => boolean): FallingWord | null {
+    const candidates = falling.value.filter(matches).sort((a, b) => b.y - a.y);
 
     const hit = candidates[0];
-    if (!hit) return null;
+    if (!hit) {
+      combo.value = 0;
+      return null;
+    }
 
     falling.value = falling.value.filter((w) => w.fallId !== hit.fallId);
-    score.value += 1;
+    cleared.value += 1;
+    combo.value += 1;
+    maxCombo.value = Math.max(maxCombo.value, combo.value);
+    lastGain.value = comboMultiplier(combo.value);
+    points.value += lastGain.value;
 
     if (
       remaining.value.length === 0 &&
@@ -274,13 +406,21 @@ export function useGameState() {
     queue.value = [];
     remaining.value = [];
     falling.value = [];
-    score.value = 0;
+    cleared.value = 0;
     misses.value = 0;
+    missedIds.value = [];
+    points.value = 0;
+    combo.value = 0;
+    maxCombo.value = 0;
+    lastGain.value = 0;
     startedAt.value = null;
     finishedAt.value = null;
     isRunning.value = false;
     isPaused.value = false;
     isCompleted.value = false;
+    lives.value = null;
+    outOfLives.value = false;
+    leftAtEnd.value = 0;
     pausedAt = null;
     pausedTotalMs = 0;
   }
@@ -289,18 +429,29 @@ export function useGameState() {
     queue,
     remaining,
     falling,
-    score,
+    cleared,
+    points,
+    combo,
+    maxCombo,
+    multiplier,
+    lastGain,
     misses,
+    missedIds,
     isRunning,
     isPaused,
     isCompleted,
+    lives,
+    outOfLives,
+    leftAtEnd,
     isFinished,
     elapsedSeconds,
     start,
     tick,
     pause,
     resume,
+    togglePause,
     submit,
+    submitMeaning,
     finish,
     reset,
   };
