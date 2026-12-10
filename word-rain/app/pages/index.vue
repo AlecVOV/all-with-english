@@ -7,6 +7,8 @@ const loading = ref(true);
 const error = ref('');
 const deleteError = ref('');
 const deletingId = ref<string | null>(null);
+// The lesson waiting for the user to type its name in ConfirmDeleteDialog.
+const pendingDelete = ref<{ id: string; title: string } | null>(null);
 
 async function load() {
   loading.value = true;
@@ -20,9 +22,16 @@ async function load() {
   }
 }
 
-async function handleDelete(id: string) {
+function askDelete(id: string) {
   if (deletingId.value) return;
-  if (!confirm('Xoá bài học này? Không thể hoàn tác.')) return;
+  const ws = wordSets.value.find((w) => w.id === id);
+  if (ws) pendingDelete.value = { id, title: ws.title };
+}
+
+async function handleDelete() {
+  const id = pendingDelete.value?.id;
+  pendingDelete.value = null;
+  if (!id || deletingId.value) return;
   deleteError.value = '';
   deletingId.value = id;
   try {
@@ -58,8 +67,13 @@ onMounted(load);
       <PixelPanel v-if="wordSets.length === 0" tone="sunken">
         <p class="empty">Chưa có bài học nào. Bấm “Bài học mới” để bắt đầu nhập từ vựng.</p>
       </PixelPanel>
-      <WordSetList v-else :word-sets="wordSets" :deleting-id="deletingId" @delete="handleDelete" />
+      <WordSetList v-else :word-sets="wordSets" :deleting-id="deletingId" @delete="askDelete" />
     </template>
+    <ConfirmDeleteDialog
+      :title="pendingDelete?.title ?? null"
+      @confirm="handleDelete"
+      @cancel="pendingDelete = null"
+    />
   </main>
 </template>
 
