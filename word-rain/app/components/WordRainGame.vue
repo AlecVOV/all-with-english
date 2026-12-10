@@ -43,7 +43,8 @@ function loadSavedSpeed(): GameSpeed {
 
 const game = useGameState();
 const sound = useSound();
-const { fxOn } = useSettings();
+const speech = useSpeech();
+const { fxOn, speakOn } = useSettings();
 
 const typed = ref('');
 const inputRef = ref<{ focus: () => void } | null>(null);
@@ -316,6 +317,7 @@ function emitFinished(leftCount: number) {
 /** Pause; focus "Chơi tiếp", or "Kết thúc, xem kết quả" when the player asked to quit. */
 function pauseGame(focusQuit = false) {
   game.pause();
+  speech.stop();
   stopLoop();
   nextTick(() => (focusQuit ? quitRef.value : resumeRef.value)?.focus());
 }
@@ -375,6 +377,7 @@ function handleSubmit() {
   const hit = game.submit(typed.value);
   if (hit) {
     fireAt(hit, game.lastGain.value);
+    speech.speak(hit.term);
     if (game.multiplier.value > before) sound.combo();
   } else if (typed.value.trim()) {
     sound.wrong();
@@ -396,6 +399,10 @@ function toggleFx() {
   fxOn.value = !fxOn.value;
 }
 
+function toggleSpeak() {
+  speakOn.value = !speakOn.value;
+}
+
 onMounted(() => {
   document.addEventListener('visibilitychange', handleVisibilityChange);
   window.addEventListener('keydown', handleKeydown);
@@ -404,6 +411,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   window.removeEventListener('keydown', handleKeydown);
+  speech.stop();
   resizeObserver?.disconnect();
   stopLoop();
   game.reset();
@@ -459,6 +467,16 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           </div>
           <button type="button" class="hud-btn" :aria-pressed="fxOn" title="Hiệu ứng CRT và nền chuyển động" @click="toggleFx">
             CRT
+          </button>
+          <button
+            v-if="speech.supported()"
+            type="button"
+            class="hud-btn"
+            :aria-pressed="speakOn"
+            title="Đọc to từ vừa gõ đúng (cần bật âm thanh)"
+            @click="toggleSpeak"
+          >
+            VOICE
           </button>
           <button type="button" class="hud-btn pause" title="Tạm dừng (Esc)" @click="pauseGame()">
             <svg viewBox="0 0 8 8" width="16" height="16" aria-hidden="true" shape-rendering="crispEdges">

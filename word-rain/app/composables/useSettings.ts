@@ -6,6 +6,7 @@ import { ref, watch } from 'vue';
  */
 const SOUND_KEY = 'wordrain:sound';
 const FX_KEY = 'wordrain:fx';
+const SPEAK_KEY = 'wordrain:speak';
 
 function load(key: string, fallback: boolean): boolean {
   try {
@@ -32,6 +33,8 @@ const hasWindow = typeof window !== 'undefined';
 const soundOn = ref(hasWindow ? load(SOUND_KEY, true) : true);
 /** CRT scanlines, moving pixel-rain background and blinking text. */
 const fxOn = ref(hasWindow ? load(FX_KEY, true) : true);
+/** Say each correctly typed word aloud (only while sound is on too). */
+const speakOn = ref(hasWindow ? load(SPEAK_KEY, true) : true);
 
 function applyFxClass(on: boolean) {
   if (typeof document !== 'undefined') document.documentElement.classList.toggle('fx-off', !on);
@@ -40,6 +43,7 @@ function applyFxClass(on: boolean) {
 if (hasWindow) {
   applyFxClass(fxOn.value);
   watch(soundOn, (v) => save(SOUND_KEY, v));
+  watch(speakOn, (v) => save(SPEAK_KEY, v));
   watch(fxOn, (v) => {
     save(FX_KEY, v);
     applyFxClass(v);
@@ -47,5 +51,5 @@ if (hasWindow) {
 }
 
 export function useSettings() {
-  return { soundOn, fxOn };
+  return { soundOn, fxOn, speakOn };
 }
