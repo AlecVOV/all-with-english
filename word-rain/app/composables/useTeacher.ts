@@ -28,9 +28,9 @@ export function sessionFromClaims(claims: Record<string, unknown> | undefined | 
 const session = ref<TeacherSession | null>(null);
 let loading: Promise<void> | null = null;
 
-async function load(forceRefresh = false) {
+async function load() {
   try {
-    const { tokens } = await fetchAuthSession({ forceRefresh });
+    const { tokens } = await fetchAuthSession();
     session.value = sessionFromClaims(tokens?.idToken?.payload as Record<string, unknown> | undefined);
   } catch {
     session.value = null; // no user pool session, or it could not be refreshed
@@ -55,8 +55,9 @@ export function useTeacher() {
   const isTeacher = computed(() => !!session.value?.groups.some((g) => (TEACHER_GROUPS as readonly string[]).includes(g)));
   const isAdmin = computed(() => !!session.value?.groups.includes('admins'));
 
+  /** Re-read the session (after signing in; the tokens just received are fresh). */
   async function refresh() {
-    loading = load(true);
+    loading = load();
     await loading;
   }
 
@@ -65,7 +66,17 @@ export function useTeacher() {
    * first sign-in asks for a new one ('new-password' → completeNewPassword).
    */
   async function login(email: string, password: string): Promise<SignInStep> {
-    const { nextStep } = await signIn({ username: email.trim(), password });
+    let nextStep: Awaited<ReturnType<typeof signIn>>['nextStep'];
+    try {
+      ({ nextStep } = await signIn({ username: email.trim(), password }));
+    } catch (e) {
+      // tokens from an earlier sign-in are still stored: use that session
+      if ((e as { name?: string })?.name !== 'UserAlreadyAuthenticatedException') throw e;
+      await refresh();
+      if (session.value) return 'done';
+      await signOut();
+      ({ nextStep } = await signIn({ username: email.trim(), password }));
+    }
     if (nextStep.signInStep === 'DONE') {
       await refresh();
       return 'done';

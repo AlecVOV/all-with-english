@@ -1,0 +1,133 @@
+import { generateClient } from 'aws-amplify/data';
+import type { Schema } from '../../amplify/data/resource';
+import { newRecordId, runOne, type MutationResult } from '../utils/mutationBatch';
+import { dataAuth, useTeacher } from './useTeacher';
+
+/**
+ * Classes a teacher runs. Students join one by typing its code at PRESS START
+ * (no account), and the class's owner (the teacher's Cognito sub) is copied
+ * into each saved round so the teacher sees only their own students.
+ *
+ * Written as plain GraphQL (not client.models.Classroom) so it does not depend
+ * on model introspection in amplify_outputs.json being up to date.
+ */
+const client = generateClient<Schema>();
+
+export interface Classroom {
+  id: string;
+  name: string;
+  code: string;
+  owner?: string | null;
+  createdAt?: string | null;
+}
+
+const FIELDS = 'id name code owner createdAt';
+
+const LIST = /* GraphQL */ `
+  query ListClassrooms($filter: ModelClassroomFilterInput, $limit: Int, $nextToken: String) {
+    listClassrooms(filter: $filter, limit: $limit, nextToken: $nextToken) {
+      items { ${FIELDS} }
+      nextToken
+    }
+  }
+`;
+const CREATE = /* GraphQL */ `
+  mutation CreateClassroom($input: CreateClassroomInput!) {
+    createClassroom(input: $input) { ${FIELDS} }
+  }
+`;
+const DELETE = /* GraphQL */ `
+  mutation DeleteClassroom($input: DeleteClassroomInput!) {
+    deleteClassroom(input: $input) { id }
+  }
+`;
+
+/** No 0/O, 1/I/L: a code read off the board should not be ambiguous. */
+export const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export const CODE_LENGTH = 6;
+
+export function generateClassCode(rand: () => number = Math.random): string {
+  let code = '';
+  for (let i = 0; i < CODE_LENGTH; i++) code += CODE_ALPHABET[Math.floor(rand() * CODE_ALPHABET.length)];
+  return code;
+}
+
+/** What a student typed → the stored form (upper case, no spaces/dashes). Null if it cannot be a code. */
+export function normalizeClassCode(typed: string): string | null {
+  const code = typed.toUpperCase().replace(/[\s-]+/g, '');
+  return code.length === CODE_LENGTH && [...code].every((c) => CODE_ALPHABET.includes(c)) ? code : null;
+}
+
+function messageOf(e: unknown): string {
+  const errs = (e as { errors?: { message: string }[] })?.errors;
+  if (Array.isArray(errs) && errs.length) return errs.map((x) => x.message).join(', ');
+  return (e as Error)?.message ?? String(e);
+}
+
+interface ListResult {
+  listClassrooms: { items: Classroom[]; nextToken: string | null };
+}
+
+/** Every page of a list call (a filter is applied page by page, so keep going). */
+async function listAll(filter?: object, stopAtFirst = false): Promise<Classroom[]> {
+  const auth = await dataAuth();
+  const all: Classroom[] = [];
+  let nextToken: string | null = null;
+  do {
+    let res: { data: ListResult };
+    try {
+      res = (await client.graphql({ query: LIST, variables: { filter, limit: 1000, nextToken }, ...auth })) as {
+        data: ListResult;
+      };
+    } catch (e) {
+      throw new Error(messageOf(e));
+    }
+    all.push(...res.data.listClassrooms.items);
+    nextToken = res.data.listClassrooms.nextToken;
+  } while (nextToken && !(stopAtFirst && all.length));
+  return all;
+}
+
+export function useClassrooms() {
+  /** A teacher gets their own classes, an admin every class; newest first. */
+  async function listClassrooms(): Promise<Classroom[]> {
+    const all = await listAll();
+    return all.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+  }
+
+  /** Look a typed code up (works for guests). Null when the code is malformed or unknown. */
+  async function findClassByCode(typed: string): Promise<Classroom | null> {
+    const code = normalizeClassCode(typed);
+    if (!code) return null;
+    const [found] = await listAll({ code: { eq: code } }, true);
+    return found ?? null;
+  }
+
+  /**
+   * New class with a random code. 31^6 ≈ 900 million codes, so a clash is
+   * not worth a lookup (which a teacher could not do anyway: they only see
+   * their own classes).
+   */
+  async function createClassroom(name: string): Promise<Classroom> {
+    const auth = await dataAuth();
+    // id made here, so a retry after a lost response cannot create a second class
+    const input = { id: newRecordId(), name: name.trim(), code: generateClassCode() };
+    try {
+      await runOne(() => client.graphql({ query: CREATE, variables: { input }, ...auth }) as Promise<MutationResult>);
+    } catch (e) {
+      throw new Error(`Không tạo được lớp (${messageOf(e)})`);
+    }
+    return { ...input, owner: useTeacher().session.value?.sub ?? null, createdAt: new Date().toISOString() };
+  }
+
+  async function deleteClassroom(id: string): Promise<void> {
+    const auth = await dataAuth();
+    try {
+      await runOne(() => client.graphql({ query: DELETE, variables: { input: { id } }, ...auth }) as Promise<MutationResult>);
+    } catch (e) {
+      throw new Error(`Không xoá được lớp (${messageOf(e)})`);
+    }
+  }
+
+  return { listClassrooms, findClassByCode, createClassroom, deleteClassroom };
+}

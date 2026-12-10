@@ -8,7 +8,17 @@
 import { computed, nextTick, ref, useId, watch } from 'vue';
 import { titleMatches } from '../utils/titleMatch';
 
-const props = defineProps<{ title: string | null }>();
+const props = withDefaults(
+  defineProps<{
+    title: string | null;
+    /** what is deleted, lower case: "bài học", "lớp" */
+    noun?: string;
+    /** what else goes with it / what stays */
+    detail?: string;
+  }>(),
+  { noun: 'bài học', detail: 'và toàn bộ từ của nó sẽ bị xoá vĩnh viễn, không khôi phục được.' },
+);
+const nounCap = computed(() => props.noun.charAt(0).toUpperCase() + props.noun.slice(1));
 const emit = defineEmits<{ confirm: []; cancel: [] }>();
 
 const dialog = ref<HTMLDialogElement | null>(null);
@@ -61,15 +71,14 @@ function submit() {
     @close="onClose"
   >
     <form class="body" @submit.prevent="submit">
-      <h2 :id="`${id}-title`" class="heading">Xoá bài học?</h2>
+      <h2 :id="`${id}-title`" class="heading">Xoá {{ noun }}?</h2>
       <p :id="`${id}-desc`" class="desc">
-        Bài <strong class="name">“{{ title }}”</strong> và toàn bộ từ của nó sẽ bị xoá vĩnh viễn, không
-        khôi phục được. Gõ lại đúng tên bài để xác nhận.
+        {{ nounCap }} <strong class="name">“{{ title }}”</strong> {{ detail }} Gõ lại đúng tên {{ noun }} để xác nhận.
       </p>
       <PixelInput
         ref="input"
         v-model="typed"
-        label="Tên bài"
+        :label="`Tên ${noun}`"
         autocomplete="off"
         autocapitalize="off"
         spellcheck="false"
