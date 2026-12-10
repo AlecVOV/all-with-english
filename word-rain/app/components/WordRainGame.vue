@@ -44,6 +44,7 @@ const { fxOn } = useSettings();
 const typed = ref('');
 const inputRef = ref<{ focus: () => void } | null>(null);
 const resumeRef = ref<{ focus: () => void } | null>(null);
+const quitRef = ref<{ focus: () => void } | null>(null);
 const fieldRef = ref<HTMLElement | null>(null);
 const shake = ref(false);
 const started = ref(false);
@@ -292,10 +293,11 @@ function emitFinished(leftCount: number) {
   });
 }
 
-function pauseGame() {
+/** Pause; focus "Chơi tiếp", or "Kết thúc, xem kết quả" when the player asked to quit. */
+function pauseGame(focusQuit = false) {
   game.pause();
   stopLoop();
-  nextTick(() => resumeRef.value?.focus());
+  nextTick(() => (focusQuit ? quitRef.value : resumeRef.value)?.focus());
 }
 
 function resumeGame() {
@@ -317,6 +319,17 @@ function quitGame() {
 // round when the student switches tab or locks the phone, and let them resume.
 function handleVisibilityChange() {
   if (document.hidden && game.isRunning.value) pauseGame();
+}
+
+// Esc pauses a running round and resumes a paused one. Left alone while a
+// native <dialog> is open: Esc belongs to that dialog (it closes it).
+function handleKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.repeat) return;
+  if (!started.value || !game.isRunning.value) return;
+  if (document.querySelector('dialog[open]')) return;
+  e.preventDefault();
+  if (game.isPaused.value) resumeGame();
+  else pauseGame();
 }
 
 function startGame(speed: GameSpeed) {
@@ -361,10 +374,14 @@ function toggleFx() {
   fxOn.value = !fxOn.value;
 }
 
-onMounted(() => document.addEventListener('visibilitychange', handleVisibilityChange));
+onMounted(() => {
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  window.addEventListener('keydown', handleKeydown);
+});
 
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', handleVisibilityChange);
+  window.removeEventListener('keydown', handleKeydown);
   resizeObserver?.disconnect();
   stopLoop();
   game.reset();
@@ -417,7 +434,13 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           <button type="button" class="hud-btn" :aria-pressed="fxOn" title="Hiệu ứng CRT và nền chuyển động" @click="toggleFx">
             CRT
           </button>
-          <button type="button" class="hud-btn quit" @click="pauseGame">
+          <button type="button" class="hud-btn pause" title="Tạm dừng (Esc)" @click="pauseGame()">
+            <svg viewBox="0 0 8 8" width="16" height="16" aria-hidden="true" shape-rendering="crispEdges">
+              <path fill="currentColor" d="M1 1h2v6H1zM5 1h2v6H5z" />
+            </svg>
+            <span class="sr-only">Tạm dừng</span>
+          </button>
+          <button type="button" class="hud-btn quit" @click="pauseGame(true)">
             <span class="font-pixel-text">Kết thúc</span>
           </button>
         </div>
@@ -478,7 +501,8 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           <p class="paused font-arcade blink" aria-hidden="true">PAUSED</p>
           <p id="pause-title" class="pause-title">Tạm dừng</p>
           <PixelButton ref="resumeRef" variant="primary" size="lg" @click="resumeGame">▶ Chơi tiếp</PixelButton>
-          <PixelButton variant="danger" @click="quitGame">Kết thúc, xem kết quả</PixelButton>
+          <PixelButton ref="quitRef" variant="danger" @click="quitGame">Kết thúc, xem kết quả</PixelButton>
+          <p class="pause-hint">Bấm <kbd class="font-arcade">ESC</kbd> để chơi tiếp</p>
         </div>
       </div>
 
@@ -612,6 +636,12 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 }
 .hud-btn.quit {
   color: var(--color-danger);
+}
+.hud-btn.pause {
+  display: grid;
+  place-items: center;
+  min-width: 40px;
+  color: var(--color-accent);
 }
 .font-pixel-text {
   font-family: var(--font-pixel);
@@ -941,6 +971,22 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 }
 .pause-title {
   font-size: var(--fs-lg);
+}
+.pause-hint {
+  font-size: var(--fs-sm);
+  color: var(--color-text-muted);
+}
+.pause-hint kbd {
+  padding: 2px var(--sp-1);
+  border: 2px solid var(--color-border-dim);
+  color: var(--color-text);
+  font-size: var(--fs-arcade-sm);
+}
+/* touch devices have no Esc key */
+@media (hover: none) {
+  .pause-hint {
+    display: none;
+  }
 }
 
 /* ---------- input ---------- */

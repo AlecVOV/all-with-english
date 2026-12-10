@@ -182,6 +182,24 @@ describe('useGameState', () => {
     expect(game.elapsedSeconds.value).toBe(Math.round(SPEED_PRESETS.medium.spawnIntervalMs / 1000));
   });
 
+  it('togglePause flips between paused and running (Esc / ⏸)', () => {
+    const game = useGameState();
+    game.start([word('apple'), word('pear')], 'medium');
+    expect(game.togglePause()).toBe(true);
+    expect(game.isPaused.value).toBe(true);
+    expect(game.togglePause()).toBe(false);
+    expect(game.isPaused.value).toBe(false);
+    expect(game.submit('apple')).toMatchObject({ term: 'apple' });
+  });
+
+  it('togglePause does nothing before a round starts or after it ends', () => {
+    const game = useGameState();
+    expect(game.togglePause()).toBe(false);
+    game.start([word('apple')], 'medium');
+    game.finish(false);
+    expect(game.togglePause()).toBe(false);
+  });
+
   it('spreads consecutive words apart horizontally so they do not overlap', () => {
     const game = useGameState();
     for (let round = 0; round < 20; round++) {

@@ -198,6 +198,13 @@ export function useGameState() {
     startSpawning();
   }
 
+  /** Pause a running round, or resume a paused one. Returns whether it is now paused. */
+  function togglePause(): boolean {
+    if (isPaused.value) resume();
+    else pause();
+    return isPaused.value;
+  }
+
   function finish(completed = false) {
     isCompleted.value = completed;
     if (pausedAt !== null) pausedTotalMs += Date.now() - pausedAt;
@@ -300,6 +307,7 @@ export function useGameState() {
     tick,
     pause,
     resume,
+    togglePause,
     submit,
     finish,
     reset,
