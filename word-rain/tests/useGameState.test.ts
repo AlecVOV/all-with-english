@@ -94,7 +94,7 @@ describe('useGameState', () => {
     const game = useGameState();
     game.start([word("don't")], 'medium');
     expect(game.submit('  Don’t ')).toBeTruthy();
-    expect(game.score.value).toBe(1);
+    expect(game.cleared.value).toBe(1);
     game.reset();
   });
 

@@ -7,7 +7,8 @@ const props = defineProps<{
 }>();
 
 export interface GameResult {
-  score: number;
+  /** words typed correctly */
+  cleared: number;
   misses: number;
   seconds: number;
   /** false when the player ended the round early */
@@ -71,7 +72,7 @@ const left = computed(() => game.remaining.value.length + game.falling.value.len
 const pad = (n: number, width: number) => String(Math.min(n, 10 ** width - 1)).padStart(width, '0');
 const PROGRESS_CELLS = 20;
 const filledCells = computed(() =>
-  total.value ? Math.round((game.score.value / total.value) * PROGRESS_CELLS) : 0,
+  total.value ? Math.round((game.cleared.value / total.value) * PROGRESS_CELLS) : 0,
 );
 
 // ---------- prefix highlight: which falling words could the typed text become ----------
@@ -287,7 +288,7 @@ function loop(ts: number) {
 
 function emitFinished(leftCount: number) {
   emit('finished', {
-    score: game.score.value,
+    cleared: game.cleared.value,
     misses: game.misses.value,
     seconds: game.elapsedSeconds.value,
     completed: game.isCompleted.value,
@@ -419,7 +420,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
     <template v-else>
       <div class="hud font-arcade">
         <div class="hud-stats">
-          <p class="stat"><span class="k">SCORE</span> <span class="v">{{ pad(game.score.value, 4) }}</span></p>
+          <p class="stat"><span class="k">SCORE</span> <span class="v">{{ pad(game.cleared.value, 4) }}</span></p>
           <p class="stat"><span class="k">MISS</span> <span class="v miss">{{ pad(game.misses.value, 2) }}</span></p>
           <p class="stat"><span class="k">LEFT</span> <span class="v">{{ pad(left, 2) }}</span></p>
         </div>
@@ -428,7 +429,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
             class="progress"
             role="progressbar"
             aria-label="Tiến độ"
-            :aria-valuenow="game.score.value"
+            :aria-valuenow="game.cleared.value"
             aria-valuemin="0"
             :aria-valuemax="total"
           >

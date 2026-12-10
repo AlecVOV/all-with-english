@@ -16,8 +16,8 @@ export interface FallingWord extends GameWord {
 export type GameSpeed = 'slow' | 'medium' | 'fast';
 
 interface SpeedPreset {
-  base: number; // percent/sec at score 0
-  step: number; // speed increase per word correctly typed
+  base: number; // percent/sec before any word is cleared
+  step: number; // speed increase per word cleared
   spawnIntervalMs: number;
 }
 
@@ -88,7 +88,8 @@ export function useGameState() {
   const queue = ref<GameWord[]>([]);
   const remaining = ref<GameWord[]>([]);
   const falling = ref<FallingWord[]>([]);
-  const score = ref(0);
+  /** Words typed correctly this round: drives progress, speed and the end of the round. */
+  const cleared = ref(0);
   const misses = ref(0);
   /** Ids of every word that reached the ground at least once this round, in first-miss order. */
   const missedIds = ref<string[]>([]);
@@ -158,7 +159,7 @@ export function useGameState() {
       fallId: fallCounter,
       x: pickX(),
       y: 0,
-      speed: preset.base + score.value * preset.step,
+      speed: preset.base + cleared.value * preset.step,
     });
   }
 
@@ -168,7 +169,7 @@ export function useGameState() {
     queue.value = words;
     remaining.value = [...words];
     falling.value = [];
-    score.value = 0;
+    cleared.value = 0;
     misses.value = 0;
     missedIds.value = [];
     startedAt.value = Date.now();
@@ -267,7 +268,7 @@ export function useGameState() {
     if (!hit) return null;
 
     falling.value = falling.value.filter((w) => w.fallId !== hit.fallId);
-    score.value += 1;
+    cleared.value += 1;
 
     if (
       remaining.value.length === 0 &&
@@ -285,7 +286,7 @@ export function useGameState() {
     queue.value = [];
     remaining.value = [];
     falling.value = [];
-    score.value = 0;
+    cleared.value = 0;
     misses.value = 0;
     missedIds.value = [];
     startedAt.value = null;
@@ -301,7 +302,7 @@ export function useGameState() {
     queue,
     remaining,
     falling,
-    score,
+    cleared,
     misses,
     missedIds,
     isRunning,

@@ -22,7 +22,7 @@ const time = (s: number) => `${pad(Math.floor(s / 60), 2)}:${pad(s % 60, 2)}`;
 // Count the score up like an arcade tally; jump straight to it if the player
 // prefers reduced motion.
 function countUp() {
-  const target = props.result.score;
+  const target = props.result.cleared;
   if (target === 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     shownScore.value = target;
     return;
@@ -65,7 +65,7 @@ onBeforeUnmount(() => {
       <div class="row">
         <dt class="font-arcade">SCORE</dt>
         <dd class="font-arcade score" aria-live="off">
-          <span class="sr-only">{{ result.score }} từ đúng</span>
+          <span class="sr-only">{{ result.cleared }} từ đúng</span>
           <span aria-hidden="true">{{ pad(shownScore, 4) }}</span>
         </dd>
       </div>
