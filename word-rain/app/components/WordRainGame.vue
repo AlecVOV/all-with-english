@@ -9,6 +9,10 @@ const props = defineProps<{
 export interface GameResult {
   /** words typed correctly */
   cleared: number;
+  /** points, with combo multipliers */
+  points: number;
+  /** longest run of correct answers */
+  maxCombo: number;
   misses: number;
   seconds: number;
   /** false when the player ended the round early */
@@ -146,6 +150,8 @@ interface Burst {
   id: number;
   cx: number;
   cy: number;
+  /** points this hit earned */
+  gain: number;
 }
 interface Shot {
   id: number;
@@ -169,9 +175,9 @@ const PARTICLES = Array.from({ length: 8 }, (_, i) => {
   return { dx: `${Math.round(Math.cos(angle) * 40)}px`, dy: `${Math.round(Math.sin(angle) * 40)}px` };
 });
 
-function addBurst(cx: number, cy: number) {
+function addBurst(cx: number, cy: number, gain: number) {
   const id = ++effectCounter;
-  bursts.value.push({ id, cx, cy });
+  bursts.value.push({ id, cx, cy, gain });
   setTimeout(() => {
     bursts.value = bursts.value.filter((b) => b.id !== id);
   }, 700);
@@ -183,7 +189,7 @@ function addBurst(cx: number, cy: number) {
  * "ghost" copy in its place, fire a beam from the cannon, then blow it up.
  */
 const SHOT_TRAVEL_MS = 150;
-function fireAt(hit: FallingWord) {
+function fireAt(hit: FallingWord, gain: number) {
   const box =
     blockBox(hit.fallId) ??
     // fallback (should not happen): estimate from the word's position
@@ -209,7 +215,7 @@ function fireAt(hit: FallingWord) {
 
   setTimeout(() => {
     ghosts.value = ghosts.value.filter((g) => g.id !== id);
-    addBurst(cx, cy);
+    addBurst(cx, cy, gain);
     sound.hit();
   }, SHOT_TRAVEL_MS);
   setTimeout(() => {
@@ -289,6 +295,8 @@ function loop(ts: number) {
 function emitFinished(leftCount: number) {
   emit('finished', {
     cleared: game.cleared.value,
+    points: game.points.value,
+    maxCombo: game.maxCombo.value,
     misses: game.misses.value,
     seconds: game.elapsedSeconds.value,
     completed: game.isCompleted.value,
@@ -355,9 +363,11 @@ function startGame(speed: GameSpeed) {
 }
 
 function handleSubmit() {
+  const before = game.multiplier.value;
   const hit = game.submit(typed.value);
   if (hit) {
-    fireAt(hit);
+    fireAt(hit, game.lastGain.value);
+    if (game.multiplier.value > before) sound.combo();
   } else if (typed.value.trim()) {
     sound.wrong();
     shake.value = true;
@@ -420,7 +430,11 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
     <template v-else>
       <div class="hud font-arcade">
         <div class="hud-stats">
-          <p class="stat"><span class="k">SCORE</span> <span class="v">{{ pad(game.cleared.value, 4) }}</span></p>
+          <p class="stat"><span class="k">SCORE</span> <span class="v">{{ pad(game.points.value, 4) }}</span></p>
+          <p class="stat" :class="{ hot: game.multiplier.value > 1 }">
+            <span class="k">COMBO</span> <span class="v">{{ pad(game.combo.value, 2) }}</span>
+            <span v-if="game.multiplier.value > 1" class="mult">x{{ game.multiplier.value }}</span>
+          </p>
           <p class="stat"><span class="k">MISS</span> <span class="v miss">{{ pad(game.misses.value, 2) }}</span></p>
           <p class="stat"><span class="k">LEFT</span> <span class="v">{{ pad(left, 2) }}</span></p>
         </div>
@@ -491,7 +505,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 
         <div v-for="b in bursts" :key="b.id" class="burst" :style="{ left: b.cx + 'px', top: b.cy + 'px' }" aria-hidden="true">
           <span v-for="(p, i) in PARTICLES" :key="i" class="particle" :style="{ '--dx': p.dx, '--dy': p.dy }" />
-          <span class="plus font-arcade">+1</span>
+          <span class="plus font-arcade" :class="{ combo: b.gain > 1 }">+{{ b.gain }}</span>
         </div>
 
         <div class="gun" :class="{ firing }" aria-hidden="true">
@@ -602,6 +616,12 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 }
 .stat .v.miss {
   color: var(--color-danger);
+}
+.stat .mult {
+  margin-left: var(--sp-1);
+  padding: 2px var(--sp-1);
+  background: var(--color-accent);
+  color: var(--color-text-on-light);
 }
 .hud-row {
   display: flex;
@@ -855,6 +875,10 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 }
 .particle:nth-child(even) {
   background: var(--color-info);
+}
+.plus.combo {
+  color: var(--color-accent);
+  font-size: var(--fs-arcade-lg);
 }
 .plus {
   position: absolute;

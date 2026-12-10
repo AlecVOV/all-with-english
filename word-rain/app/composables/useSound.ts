@@ -101,6 +101,13 @@ const sounds = {
       { freq: 1047, at: 0.54, dur: 0.35, vol: 0.45 },
       { freq: 262, at: 0.54, dur: 0.35, type: 'triangle', vol: 0.8 },
     ]),
+  /** combo multiplier went up (x2, x3) */
+  combo: () =>
+    play([
+      { freq: 784, at: 0, dur: 0.06, vol: 0.4 },
+      { freq: 1047, at: 0.06, dur: 0.06, vol: 0.4 },
+      { freq: 1568, at: 0.12, dur: 0.1, vol: 0.35 },
+    ]),
   /** small UI blip (toggles, flips) */
   blip: () => play([{ freq: 990, at: 0, dur: 0.04, vol: 0.3 }]),
 };

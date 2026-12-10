@@ -74,6 +74,20 @@ export function maskTerm(term: string, typed: string): string | null {
   return t.slice(0, done) + t.slice(done).replace(/[^\s'\-]/g, '_');
 }
 
+/**
+ * Points multiplier for a combo (correct answers in a row): x1, then x2 from
+ * the 5th in a row, x3 from the 10th. A word reaching the ground or a wrong
+ * answer resets the combo.
+ */
+export const COMBO_STEPS = [
+  { from: 10, multiplier: 3 },
+  { from: 5, multiplier: 2 },
+] as const;
+
+export function comboMultiplier(combo: number): number {
+  return COMBO_STEPS.find((s) => combo >= s.from)?.multiplier ?? 1;
+}
+
 export const SPEED_PRESETS: Record<GameSpeed, SpeedPreset> = {
   slow: { base: 1.6, step: 0.08, spawnIntervalMs: 4600 },
   medium: { base: 2.4, step: 0.12, spawnIntervalMs: 3800 },
@@ -90,6 +104,14 @@ export function useGameState() {
   const falling = ref<FallingWord[]>([]);
   /** Words typed correctly this round: drives progress, speed and the end of the round. */
   const cleared = ref(0);
+  /** Points: each cleared word is worth comboMultiplier(combo) at the moment it is typed. */
+  const points = ref(0);
+  /** Correct answers in a row; reset by a miss or a wrong answer. */
+  const combo = ref(0);
+  const maxCombo = ref(0);
+  /** Points the last correct answer earned (shown next to the explosion). */
+  const lastGain = ref(0);
+  const multiplier = computed(() => comboMultiplier(combo.value));
   const misses = ref(0);
   /** Ids of every word that reached the ground at least once this round, in first-miss order. */
   const missedIds = ref<string[]>([]);
@@ -172,6 +194,10 @@ export function useGameState() {
     cleared.value = 0;
     misses.value = 0;
     missedIds.value = [];
+    points.value = 0;
+    combo.value = 0;
+    maxCombo.value = 0;
+    lastGain.value = 0;
     startedAt.value = Date.now();
     finishedAt.value = null;
     isRunning.value = true;
@@ -237,6 +263,7 @@ export function useGameState() {
 
     if (missedNow.length > 0) {
       misses.value += missedNow.length;
+      combo.value = 0;
       for (const w of missedNow) if (!missedIds.value.includes(w.id)) missedIds.value.push(w.id);
       // Missed words go back to the end of the queue to be retried.
       remaining.value.push(...missedNow.map(({ fallId, x, y, speed, ...w }) => w));
@@ -253,7 +280,8 @@ export function useGameState() {
 
   /**
    * Try to match typed text against currently falling words (closest to
-   * bottom wins). Returns the word that was hit, or null.
+   * bottom wins). Returns the word that was hit, or null. A non-empty answer
+   * that hits nothing breaks the combo; an empty one is ignored.
    */
   function submit(typed: string): FallingWord | null {
     if (!isRunning.value || isPaused.value) return null;
@@ -265,10 +293,17 @@ export function useGameState() {
       .sort((a, b) => b.y - a.y);
 
     const hit = candidates[0];
-    if (!hit) return null;
+    if (!hit) {
+      combo.value = 0;
+      return null;
+    }
 
     falling.value = falling.value.filter((w) => w.fallId !== hit.fallId);
     cleared.value += 1;
+    combo.value += 1;
+    maxCombo.value = Math.max(maxCombo.value, combo.value);
+    lastGain.value = comboMultiplier(combo.value);
+    points.value += lastGain.value;
 
     if (
       remaining.value.length === 0 &&
@@ -289,6 +324,10 @@ export function useGameState() {
     cleared.value = 0;
     misses.value = 0;
     missedIds.value = [];
+    points.value = 0;
+    combo.value = 0;
+    maxCombo.value = 0;
+    lastGain.value = 0;
     startedAt.value = null;
     finishedAt.value = null;
     isRunning.value = false;
@@ -303,6 +342,11 @@ export function useGameState() {
     remaining,
     falling,
     cleared,
+    points,
+    combo,
+    maxCombo,
+    multiplier,
+    lastGain,
     misses,
     missedIds,
     isRunning,

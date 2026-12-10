@@ -5,6 +5,7 @@ import {
   isPrefixMatch,
   maskTerm,
   SPEED_PRESETS,
+  comboMultiplier,
   normalizeAnswer,
   useGameState,
   type GameWord,
@@ -247,5 +248,70 @@ describe('useGameState', () => {
     game.start([], 'medium');
     game.tick(0.016);
     expect(game.isFinished.value).toBe(true);
+  });
+});
+
+describe('combo scoring', () => {
+  const words = (n: number) => Array.from({ length: n }, (_, i) => word(`w${i}`));
+
+  /** Spawn every word at once so each can be typed straight away. */
+  function startAll(game: ReturnType<typeof useGameState>, n: number) {
+    game.start(words(n), 'slow');
+    vi.advanceTimersByTime(SPEED_PRESETS.slow.spawnIntervalMs * n);
+  }
+
+  it('multiplies by 2 from the 5th in a row and by 3 from the 10th', () => {
+    expect([1, 4, 5, 9, 10, 25].map(comboMultiplier)).toEqual([1, 1, 2, 2, 3, 3]);
+  });
+
+  it('adds 1 x multiplier per word and keeps cleared as the plain word count', () => {
+    const game = useGameState();
+    startAll(game, 11);
+    for (let i = 0; i < 11; i++) expect(game.submit(`w${i}`)).toBeTruthy();
+    // 4 words x1, 5 words x2, 2 words x3
+    expect(game.points.value).toBe(4 + 10 + 6);
+    expect(game.cleared.value).toBe(11);
+    expect(game.combo.value).toBe(11);
+    expect(game.maxCombo.value).toBe(11);
+    expect(game.lastGain.value).toBe(3);
+  });
+
+  it('resets the combo on a wrong answer but not on an empty one', () => {
+    const game = useGameState();
+    startAll(game, 6);
+    game.submit('w0');
+    game.submit('w1');
+    expect(game.submit('   ')).toBeNull();
+    expect(game.combo.value).toBe(2);
+    expect(game.submit('nope')).toBeNull();
+    expect(game.combo.value).toBe(0);
+    expect(game.maxCombo.value).toBe(2);
+    game.submit('w2');
+    expect(game.combo.value).toBe(1);
+    expect(game.multiplier.value).toBe(1);
+    game.reset();
+  });
+
+  it('resets the combo when a word reaches the ground', () => {
+    const game = useGameState();
+    game.start([word('apple'), word('pear')], 'fast');
+    vi.advanceTimersByTime(SPEED_PRESETS.fast.spawnIntervalMs);
+    game.submit('apple');
+    expect(game.combo.value).toBe(1);
+    const seconds = Math.ceil(100 / SPEED_PRESETS.fast.base) + 1;
+    for (let i = 0; i < seconds / MAX_TICK_SECONDS; i++) game.tick(MAX_TICK_SECONDS);
+    expect(game.misses.value).toBeGreaterThanOrEqual(1);
+    expect(game.combo.value).toBe(0);
+    expect(game.maxCombo.value).toBe(1);
+    game.reset();
+  });
+
+  it('starts every round from zero', () => {
+    const game = useGameState();
+    startAll(game, 2);
+    game.submit('w0');
+    game.start(words(2), 'slow');
+    expect([game.points.value, game.combo.value, game.maxCombo.value, game.lastGain.value]).toEqual([0, 0, 0, 0]);
+    game.reset();
   });
 });
