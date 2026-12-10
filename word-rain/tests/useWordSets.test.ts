@@ -82,6 +82,13 @@ const { client, store } = vi.hoisted(() => {
 });
 
 vi.mock('aws-amplify/data', () => ({ generateClient: () => client }));
+// No teacher signed in: every call goes out as a guest (identity pool).
+vi.mock('aws-amplify/auth', () => ({
+  fetchAuthSession: vi.fn(async () => ({ tokens: undefined })),
+  signIn: vi.fn(),
+  confirmSignIn: vi.fn(),
+  signOut: vi.fn(),
+}));
 
 import { useWordSets } from '../app/composables/useWordSets';
 

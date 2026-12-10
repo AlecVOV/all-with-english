@@ -2,6 +2,8 @@
 import { ref, onMounted } from 'vue';
 
 const { listWordSets, deleteWordSet } = useWordSets();
+// Deleting a whole lesson is for signed-in teachers only (the backend refuses guests).
+const { isTeacher } = useTeacher();
 const wordSets = ref<Awaited<ReturnType<typeof listWordSets>>>([]);
 const loading = ref(true);
 const error = ref('');
@@ -67,7 +69,13 @@ onMounted(load);
       <PixelPanel v-if="wordSets.length === 0" tone="sunken">
         <p class="empty">Chưa có bài học nào. Bấm “Bài học mới” để bắt đầu nhập từ vựng.</p>
       </PixelPanel>
-      <WordSetList v-else :word-sets="wordSets" :deleting-id="deletingId" @delete="askDelete" />
+      <WordSetList
+        v-else
+        :word-sets="wordSets"
+        :deleting-id="deletingId"
+        :can-delete="isTeacher"
+        @delete="askDelete"
+      />
     </template>
     <ConfirmDeleteDialog
       :title="pendingDelete?.title ?? null"
