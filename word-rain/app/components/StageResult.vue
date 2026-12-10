@@ -64,8 +64,8 @@ onBeforeUnmount(() => {
     <p v-if="result.completed" class="sub">
       Xuất sắc! Bạn đã {{ result.style === 'reverse' ? 'chọn đúng nghĩa' : 'gõ đúng' }} hết các từ.
     </p>
-    <p v-else-if="result.outOfLives" class="sub ended-early">Hết mạng! Còn {{ result.left }} từ chưa gõ được.</p>
-    <p v-else class="sub ended-early">Kết thúc sớm, còn {{ result.left }} từ chưa gõ được.</p>
+    <p v-else-if="result.outOfLives" class="sub ended-early">Hết mạng! Còn {{ result.left }} từ chưa hạ được.</p>
+    <p v-else class="sub ended-early">Kết thúc sớm, còn {{ result.left }} từ chưa hạ được.</p>
 
     <p v-if="record?.isNew" class="new-record font-arcade" role="status">
       <span class="blink">NEW HIGH SCORE!</span>

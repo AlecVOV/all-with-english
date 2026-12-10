@@ -671,7 +671,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
         </div>
       </div>
 
-      <div ref="fieldRef" class="field" :class="{ shaking: fieldShake, crt: fxOn }">
+      <div ref="fieldRef" class="field" :class="{ shaking: fieldShake, crt: fxOn, reverse }">
         <div class="rain" aria-hidden="true" />
 
         <div
@@ -946,6 +946,13 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   background-size: 128px 128px, 16px 16px, 16px 16px;
   border: var(--border) solid var(--color-border);
   box-shadow: var(--shadow-lg);
+}
+/* phones, reverse mode: two rows of meaning buttons sit under the field */
+@media (max-width: 480px) {
+  .field.reverse {
+    height: 45vh;
+    height: 45dvh;
+  }
 }
 .rain {
   position: absolute;
@@ -1286,6 +1293,12 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-2);
+}
+/* wide screens: one row, as tall as the answer box it replaces */
+@media (min-width: 640px) {
+  .choices {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 /* two classes: beat PixelButton's own centring */
 .choices .choice {
