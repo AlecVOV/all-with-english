@@ -3,6 +3,7 @@ import { ref, onMounted, computed } from 'vue';
 import type { GameWord } from '../../composables/useGameState';
 import type { GameResult } from '../../components/WordRainGame.vue';
 import { recordScore, scoreVariant, type HighScoreResult } from '../../utils/highScore';
+import { loadProfile, type SaveOutcome } from '../../composables/useGameResults';
 
 const route = useRoute();
 const { getWordSetWithWords } = useWordSets();
@@ -14,6 +15,12 @@ const loading = ref(true);
 const error = ref('');
 const result = ref<GameResult | null>(null);
 const record = ref<HighScoreResult | null>(null);
+/** saving this round for the teacher: null while there is nothing to say */
+const saveStatus = ref<SaveOutcome | 'saving' | null>(null);
+const savedClass = ref<string | null>(null);
+/** bumps every round, so a slow save never reports on a newer round */
+let roundNo = 0;
+const { saveRound } = useGameResults();
 const gameKey = ref(0); // bump to force-remount the game component on replay
 
 const wordSetId = computed(() => String(route.params.id));
@@ -36,10 +43,38 @@ async function load() {
 function handleFinished(r: GameResult) {
   record.value = recordScore(wordSetId.value, scoreVariant(r.speed, r.rule, r.style), r.points);
   result.value = r;
+  void saveForTeacher(r);
+}
+
+/** One row per round for the progress page; never blocks the result screen. */
+async function saveForTeacher(r: GameResult) {
+  const mine = ++roundNo;
+  saveStatus.value = 'saving';
+  const profile = loadProfile();
+  savedClass.value = profile.classId ? profile.className : null;
+  const outcome = await saveRound(
+    {
+      wordSetId: wordSetId.value,
+      rule: r.rule,
+      style: r.style,
+      speed: r.speed,
+      points: r.points,
+      cleared: r.cleared,
+      misses: r.misses,
+      seconds: r.seconds,
+      completed: r.completed,
+      missedIds: r.missedIds,
+    },
+    profile,
+  );
+  // a replay may have started meanwhile: only report on the round still shown
+  if (mine === roundNo && result.value) saveStatus.value = outcome === 'skipped' ? null : outcome;
 }
 
 function playAgain() {
+  roundNo++;
   result.value = null;
+  saveStatus.value = null;
   gameKey.value += 1;
 }
 
@@ -61,9 +96,12 @@ onMounted(load);
         <PixelButton variant="primary" :to="`/edit/${wordSetId}`">Thêm từ cho bài này</PixelButton>
       </PixelPanel>
 
-      <StageResult v-else-if="result" :result="result" :record="record" :word-set-id="wordSetId" @replay="playAgain" />
+      <StageResult v-else-if="result" :result="result" :record="record" :save-status="saveStatus" :saved-class="savedClass" :word-set-id="wordSetId" @replay="playAgain" />
 
       <WordRainGame v-else :key="gameKey" :words="words" @finished="handleFinished">
+        <template #before>
+          <StudentCard />
+        </template>
         <template #attract>
           <ShareLesson :word-set-id="wordSetId" :title="title" size="sm" />
         </template>

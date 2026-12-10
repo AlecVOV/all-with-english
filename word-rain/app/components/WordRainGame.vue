@@ -562,6 +562,8 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
       <p class="insert-coin font-arcade blink" aria-hidden="true">INSERT COIN</p>
       <h2 class="press-start font-arcade">PRESS START</h2>
       <p class="stage-info"><span class="font-arcade num">{{ pad(total, 2) }}</span> từ đang chờ rơi</p>
+      <!-- page content shown before the choices, e.g. the student's name and class -->
+      <slot name="before" />
       <p id="rule-label" class="speed-label">Luật chơi:</p>
       <div class="rule-options" role="group" aria-labelledby="rule-label" aria-describedby="rule-hint">
         <PixelButton
