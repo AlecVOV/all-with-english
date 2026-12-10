@@ -449,6 +449,8 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
         </PixelButton>
       </div>
       <p class="hint">Tốc độ đã chọn được nhớ cho lần sau.</p>
+      <!-- extra actions from the page, e.g. the share button -->
+      <slot name="attract" />
     </PixelPanel>
 
     <!-- ===== playing ===== -->

@@ -63,7 +63,11 @@ onMounted(load);
 
       <StageResult v-else-if="result" :result="result" :record="record" :word-set-id="wordSetId" @replay="playAgain" />
 
-      <WordRainGame v-else :key="gameKey" :words="words" @finished="handleFinished" />
+      <WordRainGame v-else :key="gameKey" :words="words" @finished="handleFinished">
+        <template #attract>
+          <ShareLesson :word-set-id="wordSetId" :title="title" size="sm" />
+        </template>
+      </WordRainGame>
     </template>
   </main>
 </template>
