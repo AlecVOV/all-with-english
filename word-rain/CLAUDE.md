@@ -100,6 +100,15 @@ Cognito Identity Pool cho unauthenticated access **miễn phí** (không tính t
 
 ## 5. Data model (DynamoDB qua Amplify Data)
 
+> **Cập nhật round 2 (giáo viên):** nguồn sự thật là bảng quyền ở đầu `amplify/data/resource.ts`. Tóm tắt:
+> - Có thêm model `Classroom` (mã lớp, chủ lớp = `sub` của giáo viên) và `GameResult` (1 dòng/lượt chơi).
+> - Nhóm Cognito `teachers` / `admins`, tắt tự đăng ký. Khách (học sinh) **không xoá được bài**, chỉ tạo `GameResult`, không đọc được nó.
+> - Giáo viên đã đăng nhập phải gọi dữ liệu với `authMode: 'userPool'` qua `dataAuth()` trong `useTeacher.ts`.
+> - Hai model mới gọi bằng GraphQL thô (không qua `client.models`).
+> - Hướng dẫn tạo tài khoản: `DEPLOY.md`.
+>
+> Mô tả bên dưới là thiết kế ban đầu, giữ lại để tham khảo.
+
 Định nghĩa trong `amplify/data/resource.ts`, dùng schema builder của Amplify Gen 2:
 
 ```

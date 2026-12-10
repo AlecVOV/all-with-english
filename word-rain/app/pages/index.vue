@@ -2,6 +2,8 @@
 import { ref, onMounted } from 'vue';
 
 const { listWordSets, deleteWordSet } = useWordSets();
+// Deleting a whole lesson is for signed-in teachers only (the backend refuses guests).
+const { isTeacher } = useTeacher();
 const wordSets = ref<Awaited<ReturnType<typeof listWordSets>>>([]);
 const loading = ref(true);
 const error = ref('');
@@ -67,8 +69,17 @@ onMounted(load);
       <PixelPanel v-if="wordSets.length === 0" tone="sunken">
         <p class="empty">Chưa có bài học nào. Bấm “Bài học mới” để bắt đầu nhập từ vựng.</p>
       </PixelPanel>
-      <WordSetList v-else :word-sets="wordSets" :deleting-id="deletingId" @delete="askDelete" />
+      <WordSetList
+        v-else
+        :word-sets="wordSets"
+        :deleting-id="deletingId"
+        :can-delete="isTeacher"
+        @delete="askDelete"
+      />
     </template>
+    <p class="teacher-link">
+      <NuxtLink to="/teacher">Dành cho giáo viên ►</NuxtLink>
+    </p>
     <ConfirmDeleteDialog
       :title="pendingDelete?.title ?? null"
       @confirm="handleDelete"
@@ -111,6 +122,15 @@ onMounted(load);
 }
 .empty {
   font-size: var(--fs-md);
+}
+.teacher-link {
+  margin-top: var(--sp-10);
+  text-align: right;
+  font-size: var(--fs-sm);
+}
+.teacher-link a {
+  color: var(--color-text-muted);
+  text-underline-offset: 4px;
 }
 @media (max-width: 480px) {
   .logo {

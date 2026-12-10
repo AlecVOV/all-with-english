@@ -1,0 +1,322 @@
+<script setup lang="ts">
+/**
+ * Teacher area: sign in (accounts are made by an admin, so the first sign-in
+ * asks for a new password), then manage classes. Each class has a join code
+ * students type at PRESS START; their rounds then show up in Tiến độ.
+ */
+import { computed, onMounted, ref } from 'vue';
+import type { Classroom } from '../../composables/useClassrooms';
+
+const teacher = useTeacher();
+const { session, isTeacher, isAdmin } = teacher;
+const { listClassrooms, createClassroom, deleteClassroom } = useClassrooms();
+
+const ready = ref(false);
+const email = ref('');
+const password = ref('');
+const newPassword = ref('');
+const step = ref<'login' | 'new-password'>('login');
+const busy = ref(false);
+const authError = ref('');
+
+const classes = ref<Classroom[]>([]);
+const classesLoading = ref(false);
+const classError = ref('');
+const newClassName = ref('');
+const pendingDelete = ref<Classroom | null>(null);
+
+const roleLabel = computed(() => (isAdmin.value ? 'ADMIN' : 'TEACHER'));
+
+function authMessage(e: unknown): string {
+  const name = (e as { name?: string })?.name ?? '';
+  if (name === 'NotAuthorizedException') return 'Sai email hoặc mật khẩu.';
+  if (name === 'UserNotFoundException') return 'Không có tài khoản với email này.';
+  if (name === 'InvalidPasswordException')
+    return 'Mật khẩu mới chưa đủ mạnh: ít nhất 8 ký tự, có chữ hoa, chữ thường, số và ký tự đặc biệt.';
+  if (name === 'LimitExceededException' || name === 'TooManyRequestsException') return 'Thử quá nhiều lần, đợi một lúc rồi thử lại.';
+  return (e as Error)?.message ?? 'Không đăng nhập được.';
+}
+
+async function submitLogin() {
+  if (busy.value) return;
+  busy.value = true;
+  authError.value = '';
+  try {
+    const next = await teacher.login(email.value, password.value);
+    if (next === 'new-password') step.value = 'new-password';
+    else if (next === 'unsupported') authError.value = 'Tài khoản cần thêm một bước đăng nhập chưa hỗ trợ. Liên hệ admin.';
+    else await afterLogin();
+  } catch (e) {
+    authError.value = authMessage(e);
+  } finally {
+    busy.value = false;
+    password.value = '';
+  }
+}
+
+async function submitNewPassword() {
+  if (busy.value) return;
+  busy.value = true;
+  authError.value = '';
+  try {
+    const next = await teacher.completeNewPassword(newPassword.value);
+    if (next === 'done') {
+      step.value = 'login';
+      await afterLogin();
+    } else authError.value = 'Tài khoản cần thêm một bước đăng nhập chưa hỗ trợ. Liên hệ admin.';
+  } catch (e) {
+    authError.value = authMessage(e);
+  } finally {
+    busy.value = false;
+    newPassword.value = '';
+  }
+}
+
+async function afterLogin() {
+  if (isTeacher.value) await loadClasses();
+}
+
+async function logout() {
+  await teacher.logout();
+  classes.value = [];
+}
+
+async function loadClasses() {
+  classesLoading.value = true;
+  classError.value = '';
+  try {
+    classes.value = await listClassrooms();
+  } catch (e) {
+    classError.value = (e as Error).message;
+  } finally {
+    classesLoading.value = false;
+  }
+}
+
+async function addClass() {
+  const name = newClassName.value.trim();
+  if (!name || busy.value) return;
+  busy.value = true;
+  classError.value = '';
+  try {
+    classes.value = [await createClassroom(name), ...classes.value];
+    newClassName.value = '';
+  } catch (e) {
+    classError.value = (e as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function confirmDelete() {
+  const c = pendingDelete.value;
+  pendingDelete.value = null;
+  if (!c) return;
+  classError.value = '';
+  try {
+    await deleteClassroom(c.id);
+    classes.value = classes.value.filter((x) => x.id !== c.id);
+  } catch (e) {
+    classError.value = (e as Error).message;
+  }
+}
+
+onMounted(async () => {
+  await teacher.ensureSession();
+  ready.value = true;
+  await afterLogin();
+});
+</script>
+
+<template>
+  <main class="page">
+    <NuxtLink to="/" class="back-link">◄ Danh sách bài học</NuxtLink>
+    <h1 class="page-title">Giáo viên</h1>
+
+    <p v-if="!ready" class="status" role="status">Đang tải<span class="blink">_</span></p>
+
+    <!-- ===== sign in ===== -->
+    <PixelPanel v-else-if="!session" class="auth">
+      <form v-if="step === 'login'" class="form" @submit.prevent="submitLogin">
+        <PixelInput v-model="email" label="Email" type="email" autocomplete="username" required />
+        <PixelInput v-model="password" label="Mật khẩu" type="password" autocomplete="current-password" required />
+        <PixelButton type="submit" variant="primary" :disabled="busy">{{ busy ? 'Đang đăng nhập…' : 'Đăng nhập' }}</PixelButton>
+        <p class="note">Tài khoản giáo viên do admin tạo. Học sinh không cần đăng nhập.</p>
+      </form>
+      <form v-else class="form" @submit.prevent="submitNewPassword">
+        <p>Lần đầu đăng nhập: đặt mật khẩu mới thay cho mật khẩu tạm.</p>
+        <PixelInput
+          v-model="newPassword"
+          label="Mật khẩu mới"
+          type="password"
+          autocomplete="new-password"
+          hint="Ít nhất 8 ký tự, có chữ hoa, chữ thường, số và ký tự đặc biệt."
+          required
+        />
+        <PixelButton type="submit" variant="primary" :disabled="busy">Lưu mật khẩu</PixelButton>
+      </form>
+      <p v-if="authError" class="alert" role="alert">{{ authError }}</p>
+    </PixelPanel>
+
+    <!-- ===== signed in, but not a teacher ===== -->
+    <PixelPanel v-else-if="!isTeacher" class="auth">
+      <p>Đã đăng nhập bằng {{ session.email }}, nhưng tài khoản này chưa được thêm vào nhóm giáo viên. Nhờ admin thêm vào nhóm <strong>teachers</strong>.</p>
+      <PixelButton @click="logout">Đăng xuất</PixelButton>
+    </PixelPanel>
+
+    <!-- ===== teacher ===== -->
+    <template v-else>
+      <PixelPanel class="who">
+        <p>
+          <span class="role font-arcade">{{ roleLabel }}</span>
+          {{ session.email }}
+        </p>
+        <div class="who-actions">
+          <PixelButton to="/teacher/progress" variant="info">Xem tiến độ học sinh</PixelButton>
+          <PixelButton @click="logout">Đăng xuất</PixelButton>
+        </div>
+      </PixelPanel>
+
+      <h2 class="section-title font-arcade">CLASSES</h2>
+      <p class="note">
+        Học sinh nhập <strong>mã lớp</strong> và tên ở màn PRESS START; kết quả các lượt chơi sẽ hiện ở trang tiến độ.
+        <template v-if="isAdmin"> Admin thấy lớp của mọi giáo viên.</template>
+      </p>
+
+      <form class="new-class" @submit.prevent="addClass">
+        <PixelInput v-model="newClassName" label="Tên lớp mới" placeholder="Ví dụ: 7A – sáng thứ Hai" maxlength="60" />
+        <PixelButton type="submit" variant="success" :disabled="busy || !newClassName.trim()">+ Tạo lớp</PixelButton>
+      </form>
+      <p v-if="classError" class="alert" role="alert">{{ classError }}</p>
+
+      <p v-if="classesLoading" class="status" role="status">Đang tải lớp<span class="blink">_</span></p>
+      <PixelPanel v-else-if="classes.length === 0" tone="sunken">
+        <p>Chưa có lớp nào. Tạo một lớp để lấy mã cho học sinh.</p>
+      </PixelPanel>
+      <ul v-else class="classes">
+        <li v-for="c in classes" :key="c.id">
+          <PixelPanel class="class">
+            <div class="class-info">
+              <h3 class="class-name">{{ c.name }}</h3>
+              <p class="meta">
+                <template v-if="c.createdAt">Tạo ngày {{ new Date(c.createdAt).toLocaleDateString('vi-VN') }}</template>
+                <template v-if="isAdmin && c.owner !== session.sub"> · lớp của giáo viên khác</template>
+              </p>
+            </div>
+            <p class="code">
+              <span class="code-label">Mã lớp</span>
+              <span class="code-value font-arcade">{{ c.code }}</span>
+            </p>
+            <PixelButton variant="danger" size="sm" :aria-label="`Xoá lớp ${c.name}`" @click="pendingDelete = c">Xoá</PixelButton>
+          </PixelPanel>
+        </li>
+      </ul>
+
+      <ConfirmDeleteDialog
+        :title="pendingDelete?.name ?? null"
+        noun="lớp"
+        detail="sẽ bị xoá; học sinh không vào được bằng mã này nữa. Kết quả đã lưu của lớp vẫn còn ở trang tiến độ."
+        @confirm="confirmDelete"
+        @cancel="pendingDelete = null"
+      />
+    </template>
+  </main>
+</template>
+
+<style scoped>
+.auth,
+.form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-4);
+}
+.auth {
+  max-width: 480px;
+}
+.note {
+  font-size: var(--fs-sm);
+  color: var(--color-text-muted);
+}
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+.who-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+.role {
+  margin-right: var(--sp-2);
+  padding: 2px var(--sp-1);
+  background: var(--color-accent);
+  color: var(--color-text-on-light);
+  font-size: var(--fs-arcade-sm);
+}
+.section-title {
+  margin: var(--sp-8) 0 var(--sp-2);
+  font-size: var(--fs-arcade-md);
+  color: var(--color-accent);
+}
+.new-class {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-3);
+  margin: var(--sp-4) 0;
+}
+.new-class > :first-child {
+  flex: 1 1 240px;
+}
+.alert {
+  margin-bottom: var(--sp-4);
+}
+.classes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.class {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
+}
+.class-info {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.class-name {
+  font-size: var(--fs-lg);
+  overflow-wrap: anywhere;
+}
+.meta {
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+.code {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+}
+.code-label {
+  font-size: var(--fs-sm);
+  color: var(--color-text-muted);
+}
+.code-value {
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--color-surface-sunken);
+  border: 2px solid var(--color-border-dim);
+  color: var(--color-accent);
+  font-size: var(--fs-arcade-md);
+  letter-spacing: 4px;
+}
+</style>

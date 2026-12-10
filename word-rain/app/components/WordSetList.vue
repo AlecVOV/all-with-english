@@ -7,6 +7,8 @@ defineProps<{
     createdAt?: string | null;
   }>;
   deletingId?: string | null;
+  /** show the Xoá button (signed-in teachers only) */
+  canDelete?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -33,6 +35,7 @@ const slot = (i: number) => `SLOT ${String(i + 1).padStart(2, '0')}`;
           <PixelButton :to="`/edit/${ws.id}`" variant="secondary">Sửa</PixelButton>
           <ShareLesson :word-set-id="ws.id" :title="ws.title" />
           <PixelButton
+            v-if="canDelete"
             variant="danger"
             :disabled="deletingId === ws.id"
             :aria-label="`Xoá bài ${ws.title}`"

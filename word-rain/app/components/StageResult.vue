@@ -8,6 +8,10 @@ const props = defineProps<{
   result: GameResult;
   wordSetId: string;
   record?: HighScoreResult | null;
+  /** saving the round for the teacher's progress page */
+  saveStatus?: 'saving' | 'saved' | 'failed' | null;
+  /** class the round was saved for; null when no class code was given */
+  savedClass?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -123,6 +127,13 @@ onBeforeUnmount(() => {
       Ôn {{ result.missedIds.length }} từ vừa trượt
     </PixelButton>
 
+    <p v-if="saveStatus" class="save-line" :class="saveStatus" role="status">
+      <template v-if="saveStatus === 'saving'">Đang lưu kết quả…</template>
+      <template v-else-if="saveStatus === 'saved' && savedClass">Đã lưu kết quả vào lớp {{ savedClass }}.</template>
+      <template v-else-if="saveStatus === 'saved'">Đã lưu kết quả. Nhập mã lớp ở màn PRESS START để giáo viên thấy.</template>
+      <template v-else>Chưa lưu được kết quả (mạng?). Không sao, cứ chơi tiếp.</template>
+    </p>
+
     <div class="actions">
       <PixelButton ref="replayRef" variant="primary" size="lg" @click="emit('replay')">▶ Chơi lại</PixelButton>
       <PixelButton to="/" size="lg">Về danh sách</PixelButton>
@@ -194,6 +205,16 @@ dd.best {
   line-height: 1.4;
   color: var(--color-accent);
   text-shadow: 2px 2px 0 var(--color-shadow);
+}
+.save-line {
+  font-size: var(--fs-sm);
+  color: var(--color-text-muted);
+}
+.save-line.saved {
+  color: var(--color-success);
+}
+.save-line.failed {
+  color: var(--px-orange);
 }
 .record-note {
   margin-top: calc(-1 * var(--sp-2));

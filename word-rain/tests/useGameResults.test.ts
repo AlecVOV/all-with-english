@@ -1,0 +1,133 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const api = vi.hoisted(() => ({
+  rows: [] as any[],
+  calls: [] as Array<{ query: string; variables: any; authMode?: string }>,
+  failCreates: 0,
+  signedIn: false,
+}));
+
+vi.mock('aws-amplify/data', () => ({
+  generateClient: () => ({
+    graphql: vi.fn(async (req: { query: string; variables: any; authMode?: string }) => {
+      api.calls.push(req);
+      if (req.query.includes('createGameResult')) {
+        if (api.failCreates > 0) {
+          api.failCreates--;
+          throw { errors: [{ message: 'Network error' }] };
+        }
+        api.rows.push(req.variables.input);
+        return { data: { createGameResult: { id: req.variables.input.id } } };
+      }
+      if (req.query.includes('listGameResults')) {
+        const start = req.variables.nextToken ? Number(req.variables.nextToken) : 0;
+        const items = api.rows.slice(start, start + 2);
+        return { data: { listGameResults: { items, nextToken: start + 2 < api.rows.length ? String(start + 2) : null } } };
+      }
+      throw new Error('unexpected');
+    }),
+  }),
+}));
+vi.mock('aws-amplify/auth', () => ({
+  fetchAuthSession: vi.fn(async () => ({
+    tokens: api.signedIn ? { idToken: { payload: { sub: 't-1', 'cognito:groups': ['teachers'] } } } : undefined,
+  })),
+  signIn: vi.fn(),
+  confirmSignIn: vi.fn(),
+  signOut: vi.fn(),
+}));
+
+const round = (over: Partial<Record<string, unknown>> = {}) => ({
+  wordSetId: 'set-1',
+  rule: 'practice',
+  style: 'type',
+  speed: 'medium',
+  points: 8,
+  cleared: 6,
+  misses: 1,
+  seconds: 70,
+  completed: true,
+  missedIds: ['w2'],
+  ...over,
+});
+const profile = { name: '  Minh   Anh ', code: 'K7B2QX', classId: 'c-1', className: '7A', teacher: 'sub-teacher' };
+
+beforeEach(() => {
+  vi.resetModules(); // the teacher session is module state
+  api.rows = [];
+  api.calls = [];
+  api.failCreates = 0;
+  api.signedIn = false;
+});
+
+async function load() {
+  return import('../app/composables/useGameResults');
+}
+
+describe('saveRound', () => {
+  it('writes exactly one row, as a guest, with the class owner as teacher', async () => {
+    const { useGameResults } = await load();
+    expect(await useGameResults().saveRound(round(), profile)).toBe('saved');
+    expect(api.rows).toHaveLength(1);
+    expect(api.rows[0]).toMatchObject({ studentName: 'Minh Anh', classId: 'c-1', teacher: 'sub-teacher', points: 8, missedWordIds: ['w2'] });
+    expect(api.calls.filter((c) => c.query.includes('createGameResult')).every((c) => !c.authMode)).toBe(true);
+  });
+
+  it('retries a dropped request without saving twice', async () => {
+    api.failCreates = 1;
+    const { useGameResults } = await load();
+    expect(await useGameResults().saveRound(round(), profile)).toBe('saved');
+    expect(api.rows).toHaveLength(1);
+  });
+
+  it('reports a failure instead of throwing when it cannot save', async () => {
+    api.failCreates = 99;
+    const { useGameResults } = await load();
+    await expect(useGameResults().saveRound(round(), profile)).resolves.toBe('failed');
+    expect(api.rows).toHaveLength(0);
+  });
+
+  it('skips a round quit before anything happened', async () => {
+    const { useGameResults } = await load();
+    expect(await useGameResults().saveRound(round({ cleared: 0, misses: 0 }), profile)).toBe('skipped');
+    expect(api.calls).toHaveLength(0);
+  });
+
+  it('skips when a teacher is signed in (only guests may write results)', async () => {
+    api.signedIn = true;
+    const { useGameResults } = await load();
+    expect(await useGameResults().saveRound(round(), profile)).toBe('skipped');
+    expect(api.rows).toHaveLength(0);
+  });
+
+  it('saves without a class: no teacher, a placeholder name', async () => {
+    const { useGameResults, EMPTY_PROFILE } = await load();
+    await useGameResults().saveRound(round(), EMPTY_PROFILE);
+    expect(api.rows[0]).toMatchObject({ classId: null, teacher: null, studentName: '(không tên)' });
+  });
+});
+
+describe('listResults', () => {
+  it('reads every page as the signed-in teacher', async () => {
+    api.signedIn = true;
+    api.rows = [1, 2, 3, 4, 5].map((i) => ({ id: `r${i}` }));
+    const { useGameResults } = await load();
+    const rows = await useGameResults().listResults();
+    expect(rows.map((r) => r.id)).toEqual(['r1', 'r2', 'r3', 'r4', 'r5']);
+    expect(api.calls.every((c) => c.authMode === 'userPool')).toBe(true);
+  });
+});
+
+describe('student profile', () => {
+  it('round-trips and survives junk in storage', async () => {
+    const { loadProfile, saveProfile } = await load();
+    const store = new Map<string, string>();
+    const fake = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) } as Storage;
+    saveProfile(profile, fake);
+    expect(loadProfile(fake)).toEqual(profile);
+    store.set('wordrain:student', '{oops');
+    expect(loadProfile(fake).name).toBe('');
+    store.set('wordrain:student', '{"name": 5, "code": "K7B2QX"}');
+    expect(loadProfile(fake)).toMatchObject({ name: '', code: 'K7B2QX', classId: null });
+  });
+});

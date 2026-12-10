@@ -1,15 +1,28 @@
 import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
 
 /**
- * Auth: allow.guest() (public strategy over the IAM identity-pool provider).
- * Amplify Data's owner-based authorization only supports the userPools/oidc
- * providers (see @aws-amplify/data-schema Authorization.d.ts — identityPool
- * is not a valid OwnerProvider), so there is no supported way to scope rows
- * per anonymous device without requiring a real Cognito User Pool sign-in.
- * Given the "no login" requirement, every guest session shares one visible
- * pool of word sets — there is no per-student data isolation. If per-user
- * privacy is ever required, it needs real auth (Cognito User Pool) and a
- * switch to allow.owner() (default provider: userPools).
+ * Who may do what (guests = students, no account; teachers/admins = Cognito
+ * user pool groups, see auth/resource.ts):
+ *
+ * | Model      | guest                    | teachers                    | admins        |
+ * |------------|--------------------------|-----------------------------|---------------|
+ * | WordSet    | create, read, update     | everything                  | everything    |
+ * | Word       | everything (*)           | everything                  | everything    |
+ * | Classroom  | read (to look up a code) | everything on their own (†) | everything    |
+ * | GameResult | create only              | read, delete their own (‡)  | read, delete  |
+ *
+ * (*) Editing a lesson replaces its words (delete old, create new), so guests
+ *     keep delete on Word; only deleting a whole lesson needs a teacher.
+ * (†) Classroom.owner is the teacher's Cognito `sub` (identityClaim('sub')).
+ * (‡) GameResult.teacher is copied from the class's owner when a student
+ *     saves a round, so each teacher reads only their classes' results.
+ *     A guest can write any value there (guest rules do not check owner
+ *     fields): at worst someone adds fake results to a class; nobody can
+ *     read results without a teacher account.
+ *
+ * Guests use the identity pool (default mode); signed-in teachers call with
+ * authMode 'userPool'. Rows are not scoped per student device: there is no
+ * per-guest identity that Amplify owner rules can use.
  */
 const schema = a.schema({
   WordSet: a
@@ -18,7 +31,10 @@ const schema = a.schema({
       wordCount: a.integer().default(0),
       words: a.hasMany('Word', 'wordSetId'),
     })
-    .authorization((allow) => [allow.guest()]),
+    .authorization((allow) => [
+      allow.guest().to(['create', 'read', 'update']),
+      allow.groups(['teachers', 'admins']),
+    ]),
 
   Word: a
     .model({
@@ -28,7 +44,44 @@ const schema = a.schema({
       meaning: a.string().required(),
       order: a.integer().required(),
     })
-    .authorization((allow) => [allow.guest()]),
+    .authorization((allow) => [allow.guest(), allow.groups(['teachers', 'admins'])]),
+
+  Classroom: a
+    .model({
+      name: a.string().required(),
+      /** short join code students type, e.g. "K7B2QX" */
+      code: a.string().required(),
+      owner: a.string(),
+    })
+    .authorization((allow) => [
+      allow.guest().to(['read']),
+      allow.owner().identityClaim('sub'),
+      allow.group('admins'),
+    ]),
+
+  GameResult: a
+    .model({
+      wordSetId: a.id().required(),
+      classId: a.id(),
+      /** owner (Cognito sub) of the class, null when no class code was given */
+      teacher: a.string(),
+      /** typed by the student, not verified */
+      studentName: a.string().required(),
+      rule: a.string().required(),
+      style: a.string().required(),
+      speed: a.string().required(),
+      points: a.integer().required(),
+      cleared: a.integer().required(),
+      misses: a.integer().required(),
+      seconds: a.integer().required(),
+      completed: a.boolean().required(),
+      missedWordIds: a.string().array(),
+    })
+    .authorization((allow) => [
+      allow.guest().to(['create']),
+      allow.ownerDefinedIn('teacher').identityClaim('sub').to(['read', 'delete']),
+      allow.group('admins').to(['read', 'delete']),
+    ]),
 });
 
 export type Schema = ClientSchema<typeof schema>;

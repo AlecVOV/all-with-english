@@ -1,6 +1,7 @@
 import { generateClient } from 'aws-amplify/data';
 import type { Schema } from '../../amplify/data/resource';
 import { newRecordId, runInBatches, runOne, summarizeFailures } from '../utils/mutationBatch';
+import { dataAuth } from './useTeacher';
 
 const client = generateClient<Schema>();
 
@@ -44,6 +45,7 @@ function graphqlErrorMessage(e: any): string {
 /** List every Word of a set, following nextToken (a page is capped by `limit`). */
 async function listWordsOfSet(wordSetId: string): Promise<WordRecord[]> {
   const all: WordRecord[] = [];
+  const auth = await dataAuth();
   let nextToken: string | null = null;
   do {
     let result: { data: WordsOfSetResult };
@@ -51,6 +53,7 @@ async function listWordsOfSet(wordSetId: string): Promise<WordRecord[]> {
       result = (await client.graphql({
         query: WORDS_OF_SET_QUERY,
         variables: { id: wordSetId, limit: 1000, nextToken },
+        ...auth,
       })) as { data: WordsOfSetResult };
     } catch (e) {
       throw new Error(graphqlErrorMessage(e));
@@ -80,13 +83,15 @@ async function createWords(wordSetId: string, words: WordInput[]) {
     meaning: w.meaning,
     order: index,
   }));
-  const { failed } = await runInBatches(planned, (w) => client.models.Word.create(w));
+  const auth = await dataAuth();
+  const { failed } = await runInBatches(planned, (w) => client.models.Word.create(w, auth));
   return { ids: planned.map((w) => w.id), failed };
 }
 
 /** Deletes words by id; returns the ones that could not be deleted. */
 async function deleteWords(ids: string[]) {
-  const { failed } = await runInBatches(ids, (id) => client.models.Word.delete({ id }));
+  const auth = await dataAuth();
+  const { failed } = await runInBatches(ids, (id) => client.models.Word.delete({ id }, auth));
   return failed;
 }
 
@@ -103,8 +108,9 @@ export function useWordSets() {
    */
   async function createWordSet(title: string, words: WordInput[]) {
     const wordSetId = newRecordId();
+    const auth = await dataAuth();
     try {
-      await runOne(() => client.models.WordSet.create({ id: wordSetId, title, wordCount: words.length }));
+      await runOne(() => client.models.WordSet.create({ id: wordSetId, title, wordCount: words.length }, auth));
     } catch (e) {
       throw new Error(`Không tạo được bài học (${(e as Error).message}), bấm lưu để thử lại.`);
     }
@@ -117,7 +123,7 @@ export function useWordSets() {
     let setRemoved = false;
     if (leftover.length === 0) {
       try {
-        await runOne(() => client.models.WordSet.delete({ id: wordSetId }));
+        await runOne(() => client.models.WordSet.delete({ id: wordSetId }, auth));
         setRemoved = true;
       } catch {
         // reported below
@@ -132,11 +138,13 @@ export function useWordSets() {
   /** Every lesson, newest first. A list call returns one page, so follow nextToken to the end. */
   async function listWordSets() {
     const all: Schema['WordSet']['type'][] = [];
+    const auth = await dataAuth();
     let nextToken: string | null | undefined = null;
     do {
       const page: Awaited<ReturnType<typeof client.models.WordSet.list>> = await client.models.WordSet.list({
         limit: 1000,
         nextToken,
+        ...auth,
       });
       if (page.errors?.length) {
         throw new Error(page.errors.map((e) => e.message).join(', '));
@@ -148,7 +156,7 @@ export function useWordSets() {
   }
 
   async function getWordSetWithWords(wordSetId: string) {
-    const { data: wordSet, errors } = await client.models.WordSet.get({ id: wordSetId });
+    const { data: wordSet, errors } = await client.models.WordSet.get({ id: wordSetId }, await dataAuth());
     if (errors || !wordSet) {
       throw new Error(errors?.map((e) => e.message).join(', ') ?? 'Không tìm thấy bài học');
     }
@@ -180,7 +188,8 @@ export function useWordSets() {
     }
 
     try {
-      await runOne(() => client.models.WordSet.update({ id: wordSetId, title, wordCount: words.length }));
+      const auth = await dataAuth();
+      await runOne(() => client.models.WordSet.update({ id: wordSetId, title, wordCount: words.length }, auth));
     } catch (e) {
       const leftover = await deleteWords(newIds);
       const reason = `Không cập nhật được bài học (${(e as Error).message})`;
@@ -209,7 +218,8 @@ export function useWordSets() {
       );
     }
 
-    await runOne(() => client.models.WordSet.delete({ id: wordSetId }));
+    const auth = await dataAuth();
+    await runOne(() => client.models.WordSet.delete({ id: wordSetId }, auth));
   }
 
   return {
