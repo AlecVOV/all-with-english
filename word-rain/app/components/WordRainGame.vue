@@ -969,6 +969,9 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   position: absolute;
   top: 0;
   z-index: 1;
+  /* max-content: an absolute box at left: 90% would otherwise only get the
+     last 10% of the field and break its word one letter per line */
+  width: max-content;
   max-width: 70%;
   min-height: 44px;
   padding: var(--sp-1) var(--sp-3);
