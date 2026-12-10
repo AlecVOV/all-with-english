@@ -1,0 +1,56 @@
+# Checks both apps on every pull request and every push to main, so a broken
+# package-lock.json (see word-rain/DEPLOY.md, "Lock file hỏng") shows up here
+# instead of as a failed Amplify deploy. Needs no secrets and touches no AWS.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  word-rain:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: word-rain
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22 # same as amplify.yml; Nuxt 4 needs >= 22.19
+          cache: npm
+          cache-dependency-path: word-rain/package-lock.json
+      - run: npm ci
+      - run: npm test
+      # The app imports amplify_outputs.json, which Amplify writes during its
+      # own build and git ignores. A stub is enough to build the static site.
+      - name: Stub amplify_outputs.json
+        run: echo '{"version":"1.4"}' > amplify_outputs.json
+      - run: npm run generate
+        env:
+          NITRO_PRESET: static
+
+  reading-iellts:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: reading-iellts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: reading-iellts/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run validate

@@ -105,6 +105,42 @@ aws dynamodb describe-continuous-backups --region ap-southeast-1 \
 
 **PITR không cứu được:** xoá nhánh `main` / app `d2eu1mn2ux8xtn` / stack backend — bảng bị xoá cùng stack. Khi một bảng có PITR bị xoá, DynamoDB tự tạo một *system backup* giữ 35 ngày (`aws dynamodb list-backups --backup-type SYSTEM --region ap-southeast-1`), nhưng đừng trông vào đó: quy tắc "không xoá `main`" vẫn giữ nguyên.
 
+## Lock file hỏng (`npm ci` lỗi)
+
+GitHub Action `.github/workflows/ci.yml` (gốc repo) chạy `npm ci` + test + build cho cả 2 app trên mỗi PR và mỗi lần push `main`. Nếu bước `npm ci` của word-rain đỏ, gần như chắc là một trong hai bẫy dưới đây. Sửa trên một nhánh, chờ CI xanh rồi mới merge — Amplify cũng chạy `npm ci`, lock hỏng là deploy hỏng.
+
+Trên máy này mặc định là Node 23, nên mọi lệnh chạy qua `fnm exec --using=22 -- npm.cmd …`.
+
+**Bẫy 1 — semver ra bản mới.** `@aws-cdk/toolkit-lib` (nằm bundled trong `@aws-amplify/data-construct` và `graphql-api-construct`) cần `semver ^7.7.4` nhưng bundle kèm 7.7.1, nên npm lấy semver **mới nhất** trên registry. Khi semver phát hành bản mới, `npm ci` báo kiểu:
+
+```
+npm error `npm ci` can only install packages when your package.json and package-lock.json are in sync
+npm error Invalid: lock file's semver@7.8.6 does not satisfy semver@7.8.7
+```
+
+Sửa: đổi entry `"node_modules/semver"` trong `package-lock.json` sang bản mà lỗi đòi (ở ví dụ là 7.8.7), lấy 3 giá trị từ registry:
+
+```bash
+curl -s https://registry.npmjs.org/semver/7.8.7 | node -e '
+  let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+    const p = JSON.parse(s);
+    console.log(JSON.stringify({ version: p.version, resolved: p.dist.tarball, integrity: p.dist.integrity }, null, 2));
+  });'
+```
+
+Chép `version` / `resolved` / `integrity` vào entry `"node_modules/semver"` (chỉ entry đó, không đụng các `…/node_modules/semver` lồng bên trong package khác), rồi chạy `fnm exec --using=22 -- npm.cmd ci` để kiểm.
+
+**Bẫy 2 — `npm install` xoá entry bundled.** Bất kỳ `npm install` nào trong word-rain (kể cả thêm 1 dev dependency) đều xoá 4 entry:
+
+```
+node_modules/@aws-amplify/data-construct/node_modules/@opentelemetry/resources/node_modules/@opentelemetry/core
+node_modules/@aws-amplify/data-construct/node_modules/@opentelemetry/sdk-trace-base/node_modules/@opentelemetry/core
+node_modules/@aws-amplify/graphql-api-construct/node_modules/@opentelemetry/resources/node_modules/@opentelemetry/core
+node_modules/@aws-amplify/graphql-api-construct/node_modules/@opentelemetry/sdk-trace-base/node_modules/@opentelemetry/core
+```
+
+rồi `npm ci` báo thiếu chúng. Sửa: lấy lock cũ (`git show HEAD:word-rain/package-lock.json > old-lock.json`), chép nguyên 4 entry đó vào lock mới **đúng vị trí cũ** (ngay sau entry `…/@opentelemetry/resources` và `…/@opentelemetry/sdk-trace-base` tương ứng), xoá `old-lock.json`, chạy `npm ci` dưới Node 22 (~5 phút) trước khi commit.
+
 ## Lịch sử deploy
 
 | Job ID | Nội dung | Có redeploy backend? |
