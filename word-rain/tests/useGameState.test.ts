@@ -6,6 +6,8 @@ import {
   maskTerm,
   SPEED_PRESETS,
   comboMultiplier,
+  blockMask,
+  HINT_FROM_Y,
   normalizeAnswer,
   useGameState,
   type GameWord,
@@ -76,6 +78,31 @@ describe('maskTerm', () => {
   it('is null when the typed text does not start the term', () => {
     expect(maskTerm('apple', 'b')).toBeNull();
     expect(maskTerm('apple', '')).toBeNull();
+  });
+});
+
+describe('blockMask (first-letter hint)', () => {
+  const low = HINT_FROM_Y + 1;
+  const high = HINT_FROM_Y - 1;
+
+  it('shows nothing high up when the word is not being typed', () => {
+    expect(blockMask('apple', high, '', false)).toBeNull();
+    expect(blockMask('apple', HINT_FROM_Y, '', false)).toBeNull();
+  });
+
+  it('shows the first letter and blanks once the word is low', () => {
+    expect(blockMask('apple', low, '', false)).toBe('a____');
+    expect(blockMask('Look after', low, '', false)).toBe('l___ _____');
+  });
+
+  it('shows the typed letters while the word is the target, high or low', () => {
+    expect(blockMask('apple', high, 'ap', true)).toBe('ap___');
+    expect(blockMask('apple', low, 'app', true)).toBe('app__');
+  });
+
+  it('falls back to the hint when the typed text does not fit this word', () => {
+    expect(blockMask('apple', low, 'x', true)).toBe('a____');
+    expect(blockMask('apple', low, 'pe', false)).toBe('a____');
   });
 });
 

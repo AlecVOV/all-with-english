@@ -88,6 +88,22 @@ export function comboMultiplier(combo: number): number {
   return COMBO_STEPS.find((s) => combo >= s.from)?.multiplier ?? 1;
 }
 
+/** Below this height (y, 0–100) a falling word shows its first letter as a hint. */
+export const HINT_FROM_Y = 70;
+
+/**
+ * What a block shows under its meaning: while it is the target, the typed
+ * letters and blanks (maskTerm); once it has fallen past HINT_FROM_Y, at least
+ * the first letter ("a____"). Null when it shows nothing. Hints do not change
+ * scoring.
+ */
+export function blockMask(term: string, y: number, typed: string, isTarget: boolean): string | null {
+  // a typed prefix always has at least one letter, so it never shows less than the hint
+  const typedMask = isTarget ? maskTerm(term, typed) : null;
+  if (typedMask !== null) return typedMask;
+  return y > HINT_FROM_Y ? maskTerm(term, normalizeAnswer(term).slice(0, 1)) : null;
+}
+
 export const SPEED_LABELS: Record<GameSpeed, string> = { slow: 'Chậm', medium: 'Vừa', fast: 'Nhanh' };
 
 export const SPEED_PRESETS: Record<GameSpeed, SpeedPreset> = {

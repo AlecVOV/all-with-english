@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { isPrefixMatch, maskTerm, SPEED_LABELS, type FallingWord, type GameWord, type GameSpeed } from '../composables/useGameState';
+import { blockMask, isPrefixMatch, SPEED_LABELS, type FallingWord, type GameWord, type GameSpeed } from '../composables/useGameState';
 
 const props = defineProps<{
   words: GameWord[];
@@ -90,6 +90,16 @@ const targetId = computed(() => {
     if (matchingIds.value.has(w.fallId) && (!best || w.y > best.y)) best = { id: w.fallId, y: w.y };
   }
   return best?.id ?? null;
+});
+
+/** fallId → what the block shows under its meaning (see blockMask). */
+const masks = computed(() => {
+  const out = new Map<number, string>();
+  for (const w of game.falling.value) {
+    const m = blockMask(w.term, w.y, typed.value, targetId.value === w.fallId);
+    if (m !== null) out.set(w.fallId, m);
+  }
+  return out;
 });
 
 // ---------- cannon: aims at the word being typed, fires on a correct answer ----------
@@ -478,8 +488,8 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           :style="{ left: w.x + '%', transform: `translate(-${w.x}%, ${yToPx(w.y)}px)` }"
         >
           <span class="meaning">{{ w.meaning }}</span>
-          <!-- typed letters + one blank per letter left: "ap___" -->
-          <span v-if="targetId === w.fallId" class="mask font-arcade" aria-hidden="true">{{ maskTerm(w.term, typed) }}</span>
+          <!-- typed letters + one blank per letter left ("ap___"); first letter as a hint low down ("a____") -->
+          <span v-if="masks.has(w.fallId)" class="mask font-arcade" :class="{ hint: targetId !== w.fallId }" aria-hidden="true">{{ masks.get(w.fallId) }}</span>
         </div>
 
         <!-- a word just hit stays in place for the beam's travel time, then explodes -->
@@ -756,6 +766,10 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   letter-spacing: 2px;
   white-space: pre;
   font-size-adjust: none;
+}
+/* hint shown without typing: cyan, so it reads as "given", not "typed" */
+.mask.hint {
+  color: var(--color-info);
 }
 
 /* the block of a word just hit, frozen where it was for the beam to reach it */
