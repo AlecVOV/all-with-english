@@ -4,6 +4,8 @@ import type { GameWord } from '../../composables/useGameState';
 import type { GameResult } from '../../components/WordRainGame.vue';
 import { recordScore, scoreVariant, type HighScoreResult } from '../../utils/highScore';
 import { loadProfile, type SaveOutcome } from '../../composables/useGameResults';
+import { markCleared } from '../../utils/classroom';
+import { browserStore } from '../../utils/localStore';
 
 const route = useRoute();
 const { getWordSetWithWords } = useWordSets();
@@ -44,6 +46,7 @@ async function load() {
 function handleFinished(r: GameResult) {
   record.value = recordScore(wordSetId.value, scoreVariant(r.speed, r.rule, r.style), r.points);
   result.value = r;
+  if (r.completed) markCleared(browserStore(), wordSetId.value);
   achievements.record({
     kind: 'round',
     cleared: r.cleared,

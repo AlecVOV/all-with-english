@@ -23,6 +23,6 @@ cfnUserPool.adminCreateUserConfig = { allowAdminCreateUserOnly: true };
 // The tables are Amplify's custom AmplifyDynamoDBTable resource, not plain
 // CfnTables, hence amplifyDynamoDbTables (keyed by model name).
 const { amplifyDynamoDbTables } = backend.data.resources.cfnResources;
-for (const model of ['WordSet', 'Word', 'Classroom', 'GameResult']) {
+for (const model of ['WordSet', 'Word', 'Classroom', 'GameResult', 'Assignment']) {
   amplifyDynamoDbTables[model].pointInTimeRecoveryEnabled = true;
 }

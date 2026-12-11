@@ -127,3 +127,41 @@ export function toCsv(cells: readonly ProgressCell[], names: CsvNames): string {
   );
   return '\uFEFF' + [header.map(csvField).join(','), ...lines].join('\r\n') + '\r\n';
 }
+
+// ---------- chart data ----------
+
+/** Rounds played per local day, for the `days` days ending on `endDay` (YYYY-MM-DD), oldest first. */
+export function dailyCounts(rows: readonly { createdAt?: string | null }[], endDay: string, days = 14): Array<{ day: string; count: number }> {
+  const [y, m, d] = endDay.split('-').map(Number);
+  const out: Array<{ day: string; count: number }> = [];
+  const idx = new Map<string, number>();
+  for (let i = days - 1; i >= 0; i--) {
+    const dt = new Date(y!, m! - 1, d! - i);
+    const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    idx.set(key, out.length);
+    out.push({ day: key, count: 0 });
+  }
+  for (const r of rows) {
+    if (!r.createdAt) continue;
+    const dt = new Date(r.createdAt);
+    const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    const i = idx.get(key);
+    if (i !== undefined) out[i]!.count++;
+  }
+  return out;
+}
+
+/** Words missed in the most rounds across `rows` (a word counts once per round). */
+export function missedTotals(rows: readonly { missedWordIds?: (string | null)[] | null }[], n = 8): Array<[string, number]> {
+  const counts = new Map<string, number>();
+  for (const r of rows) for (const id of new Set(r.missedWordIds ?? [])) if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n);
+}
+
+/** One cell's rounds (same class, student, lesson), oldest first: its points over time. */
+export function roundsOfCell<R extends ResultLike>(rows: readonly R[], cell: Pick<ProgressCell, 'classId' | 'student' | 'wordSetId'>): R[] {
+  const k = studentKey(cell.student);
+  return rows
+    .filter((r) => (r.classId ?? null) === (cell.classId ?? null) && r.wordSetId === cell.wordSetId && studentKey(r.studentName) === k)
+    .sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
+}

@@ -2,6 +2,7 @@ import { generateClient } from 'aws-amplify/data';
 import type { Schema } from '../../amplify/data/resource';
 import { newRecordId, runOne, type MutationResult } from '../utils/mutationBatch';
 import { dataAuth, useTeacher } from './useTeacher';
+import type { BoardRow } from '../utils/classroom';
 
 /**
  * Classes a teacher runs. Students join one by typing its code at PRESS START
@@ -19,9 +20,14 @@ export interface Classroom {
   code: string;
   owner?: string | null;
   createdAt?: string | null;
+  /** students see the class's top 10 (snapshot in leaderboard) */
+  showLeaderboard?: boolean | null;
+  /** AWSJSON: parse with parseBoard() */
+  leaderboard?: unknown;
+  leaderboardAt?: string | null;
 }
 
-const FIELDS = 'id name code owner createdAt';
+const FIELDS = 'id name code owner createdAt showLeaderboard leaderboard leaderboardAt';
 
 const LIST = /* GraphQL */ `
   query ListClassrooms($filter: ModelClassroomFilterInput, $limit: Int, $nextToken: String) {
@@ -34,6 +40,16 @@ const LIST = /* GraphQL */ `
 const CREATE = /* GraphQL */ `
   mutation CreateClassroom($input: CreateClassroomInput!) {
     createClassroom(input: $input) { ${FIELDS} }
+  }
+`;
+const GET = /* GraphQL */ `
+  query GetClassroom($id: ID!) {
+    getClassroom(id: $id) { ${FIELDS} }
+  }
+`;
+const UPDATE = /* GraphQL */ `
+  mutation UpdateClassroom($input: UpdateClassroomInput!) {
+    updateClassroom(input: $input) { id }
   }
 `;
 const DELETE = /* GraphQL */ `
@@ -129,5 +145,32 @@ export function useClassrooms() {
     }
   }
 
-  return { listClassrooms, findClassByCode, createClassroom, deleteClassroom };
+  /** One class by id (students: their saved class, for assignments and the leaderboard). */
+  async function getClassroom(id: string): Promise<Classroom | null> {
+    const auth = await dataAuth();
+    try {
+      const res = (await client.graphql({ query: GET, variables: { id }, ...auth })) as { data: { getClassroom: Classroom | null } };
+      return res.data.getClassroom;
+    } catch (e) {
+      throw new Error(messageOf(e));
+    }
+  }
+
+  /** Turn the leaderboard on/off and/or publish a new top-10 snapshot. */
+  async function updateLeaderboard(id: string, change: { show?: boolean; board?: BoardRow[] }): Promise<void> {
+    const auth = await dataAuth();
+    const input: Record<string, unknown> = { id };
+    if (change.show !== undefined) input.showLeaderboard = change.show;
+    if (change.board) {
+      input.leaderboard = JSON.stringify(change.board);
+      input.leaderboardAt = new Date().toISOString();
+    }
+    try {
+      await runOne(() => client.graphql({ query: UPDATE, variables: { input }, ...auth }) as Promise<MutationResult>);
+    } catch (e) {
+      throw new Error(`Không cập nhật được bảng xếp hạng (${messageOf(e)})`);
+    }
+  }
+
+  return { listClassrooms, findClassByCode, getClassroom, createClassroom, deleteClassroom, updateLeaderboard };
 }

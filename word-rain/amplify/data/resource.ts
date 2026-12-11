@@ -10,10 +10,15 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
  * | Word       | everything (*)           | everything                  | everything    |
  * | Classroom  | read (to look up a code) | everything on their own (†) | everything    |
  * | GameResult | create only              | read, delete their own (‡)  | read, delete  |
+ * | Assignment | read                     | read; own: everything (†)   | everything    |
  *
  * (*) Editing a lesson replaces its words (delete old, create new), so guests
  *     keep delete on Word; only deleting a whole lesson needs a teacher.
  * (†) Classroom.owner is the teacher's Cognito `sub` (identityClaim('sub')).
+ * (§) Classroom.leaderboard is a top-10 snapshot (JSON) the teacher's browser
+ *     computes from results it may read and writes to the class; students
+ *     read only that snapshot, never GameResult itself. Off unless the
+ *     teacher turns showLeaderboard on.
  * (‡) GameResult.teacher is copied from the class's owner when a student
  *     saves a round, so each teacher reads only their classes' results.
  *     A guest can write any value there (guest rules do not check owner
@@ -52,9 +57,33 @@ const schema = a.schema({
       /** short join code students type, e.g. "K7B2QX" */
       code: a.string().required(),
       owner: a.string(),
+      /** show the class's top 10 to students (§); off by default */
+      showLeaderboard: a.boolean(),
+      /** [{ name, points, rounds }], best first (§) */
+      leaderboard: a.json(),
+      leaderboardAt: a.datetime(),
     })
     .authorization((allow) => [
       allow.guest().to(['read']),
+      allow.owner().identityClaim('sub'),
+      allow.group('admins'),
+    ]),
+
+  /** A lesson a teacher gives a class, with an optional due date. */
+  Assignment: a
+    .model({
+      classId: a.id().required(),
+      wordSetId: a.id().required(),
+      /** the lesson's title when it was given (shown even if renamed later) */
+      title: a.string().required(),
+      /** YYYY-MM-DD, optional */
+      dueDate: a.date(),
+      note: a.string(),
+      owner: a.string(),
+    })
+    .authorization((allow) => [
+      allow.guest().to(['read']),
+      allow.groups(['teachers']).to(['read']),
       allow.owner().identityClaim('sub'),
       allow.group('admins'),
     ]),

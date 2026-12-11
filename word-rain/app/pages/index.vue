@@ -82,6 +82,8 @@ onMounted(load);
       </div>
     </header>
 
+    <StudentClassPanel />
+
     <p v-if="loading" class="status" role="status">Đang tải<span class="blink">_</span></p>
     <p v-else-if="error" class="alert" role="alert">{{ error }}</p>
     <template v-else>

@@ -5,10 +5,11 @@
  * Filters run in the browser on rows read once. A row opens the words that
  * student missed most. CSV export is built in the browser too.
  */
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import type { Classroom } from '../../composables/useClassrooms';
 import type { GameResultRow } from '../../composables/useGameResults';
-import { aggregate, filterResults, NO_CLASS, toCsv, topMissed, type ProgressCell } from '../../utils/progress';
+import { aggregate, dailyCounts, filterResults, missedTotals, NO_CLASS, roundsOfCell, toCsv, topMissed, type ProgressCell } from '../../utils/progress';
+import { dayKey } from '../../utils/localStore';
 
 const teacher = useTeacher();
 const { session, isTeacher, isAdmin } = teacher;
@@ -54,6 +55,25 @@ const cells = computed(() =>
 );
 const studentCount = computed(() => new Set(cells.value.map((c) => `${c.classId}|${c.student.toLowerCase()}`)).size);
 const hasNoClassRows = computed(() => rows.value.some((r) => !r.classId));
+
+// ---------- charts (on the filtered rows) ----------
+
+const activity = computed(() =>
+  dailyCounts(filtered.value, filters.to || dayKey()).map((d) => {
+    const [, m, day] = d.day.split('-');
+    return {
+      key: d.day,
+      label: day === '01' ? `${Number(day)}/${Number(m)}` : String(Number(day)),
+      long: new Date(`${d.day}T12:00:00`).toLocaleDateString('vi-VN', { weekday: 'short', day: 'numeric', month: 'numeric' }),
+      value: d.count,
+    };
+  }),
+);
+const hardest = computed(() =>
+  missedTotals(filtered.value).map(([id, n]) => ({ key: id, label: wordTerm(id), sub: words.get(id)?.meaning, value: n })),
+);
+// the chart of hard words needs each lesson's words
+watch(filtered, (rs) => void loadWordsOf(rs.map((r) => r.wordSetId)));
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 const date = (iso: string | null) => (iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '—');
@@ -126,7 +146,7 @@ onMounted(async () => {
     <template v-else>
       <p class="note">
         Tên học sinh do các em <strong>tự ghi</strong> khi chơi, không được xác thực.
-        <template v-if="isAdmin"> Admin thấy kết quả của mọi lớp.</template>
+        <template v-if="isAdmin"> Quản trị viên thấy kết quả của mọi lớp.</template>
       </p>
 
       <form class="filters" @submit.prevent>
@@ -164,6 +184,11 @@ onMounted(async () => {
             <span class="font-arcade num">{{ studentCount }}</span> học sinh
           </p>
           <PixelButton size="sm" variant="info" :disabled="!cells.length" @click="exportCsv">Xuất CSV</PixelButton>
+        </div>
+
+        <div v-if="filtered.length" class="charts">
+          <ColumnChart :title="`Lượt chơi mỗi ngày (14 ngày đến ${filters.to ? 'ngày đã chọn' : 'hôm nay'})`" :points="activity" unit="lượt" />
+          <HBarChart title="Từ bị trượt ở nhiều lượt nhất" :rows="hardest" unit="lượt trượt" empty="Chưa có từ nào bị trượt." />
         </div>
 
         <PixelPanel v-if="!cells.length" tone="sunken">
@@ -216,6 +241,7 @@ onMounted(async () => {
                         <span class="times">trượt ở {{ n }} lượt</span>
                       </li>
                     </ol>
+                    <PointsSparkline :rounds="roundsOfCell(filtered, c)" />
                     <p v-if="wordsError" class="muted">{{ wordsError }}</p>
                   </td>
                 </tr>
@@ -229,6 +255,17 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-5);
+}
+@media (max-width: 720px) {
+  .charts {
+    grid-template-columns: 1fr;
+  }
+}
 .wide {
   max-width: 1040px;
 }

@@ -64,6 +64,12 @@ Luồng sử dụng chính:
 > - **Phát âm, IPA, ví dụ** (`utils/dictionary.ts`, `WordInfo.vue`): gọi `api.dictionaryapi.dev` (miễn phí, chỉ gửi từ tiếng Anh), cache kết quả trong localStorage.
 > - **PWA**: `public/manifest.json` (không dùng `.webmanifest` vì rewrite SPA của Amplify chỉ chừa một số đuôi file), `public/sw.js`, `plugins/pwa.client.ts` (service worker chỉ đăng ký ở bản build), nút `InstallApp`. Bản lưu offline (`utils/lessonCache.ts`) chỉ dùng khi `navigator.onLine === false` và chỉ ở các trang chỉ đọc (`{ offlineCopy: true }`); **trang Sửa không bao giờ dùng bản lưu**, để không ghi đè bài bằng dữ liệu cũ. Khi đổi chiến lược cache trong `sw.js`, tăng `CACHE` (`wordrain-v2`…).
 
+> **Cập nhật round 4, đợt 3 (lớp học, có đổi backend):**
+> - Model mới **`Assignment`** (lớp, bài, tiêu đề, `dueDate`, ghi chú, owner): học sinh (guest) đọc; giáo viên đọc tất cả, quản lý bài giao của mình; admin quản lý tất cả. Học sinh có mã lớp thấy "Bài được giao" ở trang chủ (`StudentClassPanel`). Trạng thái "đã xong" phía học sinh lấy từ `wordrain:cleared` trên máy; phía giáo viên tính từ GameResult (`assignmentStatus`).
+> - **Bảng xếp hạng**: `Classroom.showLeaderboard` (mặc định tắt), `leaderboard` (AWSJSON, top 10 theo tổng điểm 7 ngày), `leaderboardAt`. Trình duyệt **của giáo viên** tính và ghi bản top 10 này (khi bật công tắc, khi bấm "Cập nhật", hoặc khi mở `/teacher` mà dữ liệu đã đổi). Học sinh không bao giờ đọc GameResult.
+> - **Biểu đồ** ở `/teacher/progress`: lượt chơi mỗi ngày, từ hay trượt, đường điểm từng lượt (`ColumnChart`, `HBarChart`, `PointsSparkline`). Biểu đồ một chuỗi dùng `--px-blue` trên nền `--color-surface-sunken` (đã qua kiểm tra của dataviz validator).
+> - Mọi model mới gọi bằng GraphQL thô, giống `useClassrooms`.
+
 ### 3.3 Flashcard Review
 - Chọn 1 bài đã lưu → vào chế độ flashcard.
 - Hiển thị từng thẻ: mặt trước là từ, bấm/chạm để lật sang mặt sau là nghĩa (hoặc ngược lại).
