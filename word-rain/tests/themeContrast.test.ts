@@ -47,6 +47,8 @@ function pairs(): Array<[string, string, string, number]> {
   out.push(['outline on surface', 'outline', 'surface', 3]);
   out.push(['focus ring on bg', 'focus', 'bg', 3]);
   out.push(['chart bar on sunken', 'chart', 'sunken', 3]);
+  out.push(['danger bar on its track', 'bar-bad', 'shadow', 3]);
+  out.push(['count on a danger bar', 'on-fill', 'bar-bad', 4.5]);
   out.push(['chart hover on sunken', 'chart-hi', 'sunken', 3]);
   return out;
 }

@@ -102,8 +102,8 @@ onMounted(async () => {
 }
 .todo {
   padding: 2px var(--sp-1);
-  background: var(--color-fill-danger);
-  color: var(--color-text-on-danger);
+  background: var(--color-bar-danger);
+  color: var(--color-text-on-accent);
   font-size: var(--fs-arcade-xs);
 }
 .list {

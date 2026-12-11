@@ -64,6 +64,8 @@
   --color-fill-danger: var(--t-f-bad);
   --color-danger-bg: var(--color-fill-danger);
   --color-fill-neutral: var(--t-f-neu);
+  /* danger bars: boss health, urgent timer, ground flash */
+  --color-bar-danger: var(--t-bar-bad);
   --color-text-on-accent: var(--t-on-fill);
   --color-text-on-light: var(--color-text-on-accent);
   --color-text-on-danger: var(--t-on-bad);

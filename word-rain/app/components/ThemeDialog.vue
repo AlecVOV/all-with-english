@@ -48,7 +48,7 @@ function swatch(id: (typeof THEME_IDS)[number]) {
       <li v-for="id in THEME_IDS" :key="id">
         <button
           type="button"
-          class="card"
+          class="theme-card"
           role="radio"
           :aria-checked="theme === id"
           :style="swatch(id)"
@@ -102,7 +102,7 @@ function swatch(id: (typeof THEME_IDS)[number]) {
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   gap: var(--sp-3);
 }
-.card {
+.theme-card {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -117,7 +117,7 @@ function swatch(id: (typeof THEME_IDS)[number]) {
   text-align: left;
   cursor: pointer;
 }
-.card[aria-checked='true'] {
+.theme-card[aria-checked='true'] {
   border-color: var(--color-outline);
   box-shadow: 0 0 0 2px var(--color-focus);
 }
