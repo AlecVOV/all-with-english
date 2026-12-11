@@ -171,7 +171,7 @@ onBeforeUnmount(() => {
           <template v-if="phase === 'ready'"><span class="ready">READY!</span></template>
           <template v-else>LOADING <span class="pct">{{ percent }}%</span></template>
         </p>
-        <div class="bar" role="progressbar" aria-label="Đang tải" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100">
+        <div class="bar px-progress" role="progressbar" aria-label="Đang tải" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100">
           <span v-for="n in CELLS" :key="n" class="cell" :class="{ on: n <= cells }" />
         </div>
         <p class="tip"><span class="tip-k font-arcade">TIP</span> {{ tip }}</p>
@@ -181,7 +181,7 @@ onBeforeUnmount(() => {
         <p class="who font-arcade" aria-hidden="true">SELECT PLAYER</p>
         <h2 class="who-vi">Bạn là ai?</h2>
         <div class="roles">
-          <button ref="studentRef" type="button" class="role student" @click.stop="choose('student')">
+          <button ref="studentRef" type="button" class="role student px-surface" @click.stop="choose('student')">
             <svg viewBox="0 0 12 14" width="72" height="84" aria-hidden="true" shape-rendering="crispEdges">
               <path fill="var(--px-yellow)" d="M3 0h6v1h1v1H2V1h1z" />
               <path fill="var(--px-orange)" d="M2 2h8v4H2z" />
@@ -193,7 +193,7 @@ onBeforeUnmount(() => {
             <span class="role-name">Học sinh</span>
             <span class="role-desc">Chơi game, ôn flashcard</span>
           </button>
-          <button type="button" class="role teacher" @click.stop="choose('teacher')">
+          <button type="button" class="role teacher px-surface" @click.stop="choose('teacher')">
             <svg viewBox="0 0 12 14" width="72" height="84" aria-hidden="true" shape-rendering="crispEdges">
               <path fill="var(--px-slate)" d="M2 0h8v2h1v2H1V2h1z" />
               <path fill="var(--px-orange)" d="M2 3h8v3H2z" />
@@ -221,7 +221,7 @@ onBeforeUnmount(() => {
   place-items: center;
   overflow: hidden;
   padding: var(--sp-4);
-  background-color: var(--px-ink);
+  background-color: var(--color-field);
   background-image: var(--pattern-stars);
   cursor: default;
 }
@@ -243,14 +243,14 @@ onBeforeUnmount(() => {
   transform: translateY(-120%);
 }
 .col.steel {
-  color: var(--px-steel);
+  color: var(--color-border-dim);
 }
 .col.cyan {
-  color: var(--px-cyan);
+  color: var(--color-info);
   opacity: 0.25;
 }
 .col.yellow {
-  color: var(--px-yellow);
+  color: var(--color-highlight);
   opacity: 0.18;
 }
 @keyframes col-fall {
@@ -290,18 +290,18 @@ onBeforeUnmount(() => {
   justify-content: center;
   font-size: clamp(32px, 9vw, 64px);
   line-height: 1.2;
-  color: var(--px-cyan);
+  color: var(--color-info);
   text-shadow:
-    4px 4px 0 var(--px-blue),
+    4px 4px 0 var(--color-border-dim),
     8px 8px 0 var(--color-shadow);
 }
 .letter {
   display: inline-block;
 }
 .letter.rain {
-  color: var(--px-yellow);
+  color: var(--color-highlight);
   text-shadow:
-    4px 4px 0 var(--px-orange),
+    4px 4px 0 var(--color-border-dim),
     8px 8px 0 var(--color-shadow);
 }
 .letter.gap {
@@ -355,15 +355,14 @@ onBeforeUnmount(() => {
 .start {
   padding: var(--sp-4) var(--sp-6);
   background: var(--color-danger-bg);
-  color: var(--px-paper);
-  border: var(--border) solid var(--px-paper);
+  color: var(--color-text-on-danger);
+  border: var(--border) solid var(--color-outline);
   box-shadow: var(--shadow-lg);
   font-size: clamp(16px, 4vw, 24px);
   cursor: pointer;
 }
 .start:hover {
-  background: var(--px-red);
-  color: var(--color-text-on-light);
+  filter: brightness(1.15);
 }
 .start:active {
   transform: translate(4px, 4px);
@@ -377,13 +376,13 @@ onBeforeUnmount(() => {
 /* ---------- loading ---------- */
 .load-label {
   font-size: var(--fs-arcade-md);
-  color: var(--px-paper);
+  color: var(--color-text);
 }
 .pct {
-  color: var(--px-yellow);
+  color: var(--color-highlight);
 }
 .ready {
-  color: var(--px-lime);
+  color: var(--color-success);
   font-size: var(--fs-arcade-lg);
 }
 .bar {
@@ -393,20 +392,20 @@ onBeforeUnmount(() => {
   width: min(100%, 480px);
   height: 28px;
   padding: 4px;
-  border: var(--border) solid var(--px-paper);
+  border: var(--border) solid var(--color-outline);
   background: var(--color-shadow);
   box-shadow: var(--shadow-lg);
 }
 .cell {
-  background: var(--px-night);
+  background: var(--color-bg);
 }
 .cell.on {
-  background: var(--px-lime);
-  box-shadow: inset 0 -4px 0 var(--px-green);
+  background: var(--color-fill-success);
+  box-shadow: inset 0 -4px 0 var(--color-border-dim);
 }
 .cell.on:nth-child(n + 15) {
-  background: var(--px-yellow);
-  box-shadow: inset 0 -4px 0 var(--px-orange);
+  background: var(--color-accent);
+  box-shadow: inset 0 -4px 0 var(--color-border-dim);
 }
 .tip {
   max-width: 520px;
@@ -416,8 +415,8 @@ onBeforeUnmount(() => {
 .tip-k {
   margin-right: var(--sp-2);
   padding: 2px var(--sp-1);
-  background: var(--px-cyan);
-  color: var(--color-text-on-light);
+  background: var(--color-fill-info);
+  color: var(--color-text-on-accent);
   font-size: var(--fs-arcade-sm);
   vertical-align: middle;
 }
@@ -425,7 +424,7 @@ onBeforeUnmount(() => {
 /* ---------- role ---------- */
 .who {
   font-size: var(--fs-arcade-md);
-  color: var(--px-yellow);
+  color: var(--color-highlight);
 }
 .who-vi {
   font-size: var(--fs-xl);
@@ -451,7 +450,7 @@ onBeforeUnmount(() => {
   padding: var(--sp-6) var(--sp-4);
   background: var(--color-surface);
   color: var(--color-text);
-  border: var(--border) solid var(--px-paper);
+  border: var(--border) solid var(--color-outline);
   box-shadow: var(--shadow-lg);
   font: inherit;
   cursor: pointer;
@@ -461,15 +460,15 @@ onBeforeUnmount(() => {
 }
 .role:hover,
 .role:focus-visible {
-  background: var(--px-steel);
+  filter: brightness(0.94);
 }
 .role.student:hover,
 .role.student:focus-visible {
-  border-color: var(--px-cyan);
+  border-color: var(--color-info);
 }
 .role.teacher:hover,
 .role.teacher:focus-visible {
-  border-color: var(--px-lime);
+  border-color: var(--color-success);
 }
 .role:active {
   transform: translate(4px, 4px);

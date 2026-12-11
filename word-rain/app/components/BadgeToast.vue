@@ -23,7 +23,7 @@ onBeforeUnmount(() => timer && clearTimeout(timer));
 
 <template>
   <div class="toast-wrap" aria-live="polite">
-    <NuxtLink v-if="queue[0]" :key="queue[0].id" to="/badges" class="toast" @click="shift">
+    <NuxtLink v-if="queue[0]" :key="queue[0].id" to="/badges" class="toast px-surface" @click="shift">
       <PixelMedal :tone="queue[0].tone" :size="44" />
       <span class="text">
         <span class="head font-arcade">NEW BADGE!</span>
@@ -51,7 +51,7 @@ onBeforeUnmount(() => timer && clearTimeout(timer));
   padding: var(--sp-3) var(--sp-4);
   background: var(--color-surface);
   color: var(--color-text);
-  border: var(--border) solid var(--px-yellow);
+  border: var(--border) solid var(--color-accent);
   box-shadow: var(--shadow-lg);
   text-decoration: none;
   pointer-events: auto;
@@ -61,7 +61,7 @@ onBeforeUnmount(() => timer && clearTimeout(timer));
   flex-direction: column;
 }
 .head {
-  color: var(--px-yellow);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-sm);
 }
 .name {

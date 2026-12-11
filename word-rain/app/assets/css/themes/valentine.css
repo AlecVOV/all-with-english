@@ -1,0 +1,44 @@
+/* Theme: Valentine — generated from the contrast-checked token table; tests/themeContrast.test.ts re-checks it. */
+:root[data-theme='valentine'] {
+  --t-bg: #ffe5ec;
+  --t-grid: #ffd6e0;
+  --t-surface: #fffdf9;
+  --t-sunken: #ffd1dc;
+  --t-field: #fff0f4;
+  --t-field-grid: #ffd6e0;
+  --t-text: #5c3a21;
+  --t-muted: #7d5340;
+  --t-hl: #b0123a;
+  --t-info: #1f5f99;
+  --t-ok: #1d6b38;
+  --t-bad: #a31515;
+  --t-warm: #8f4a00;
+  --t-s-text: #5c3a21;
+  --t-s-muted: #7d5340;
+  --t-s-hl: #b0123a;
+  --t-s-info: #1f5f99;
+  --t-s-ok: #1d6b38;
+  --t-s-bad: #a31515;
+  --t-s-warm: #8f4a00;
+  --t-outline: #5c3a21;
+  --t-dim: #e8a5b6;
+  --t-shadow: #5c3a21;
+  --t-focus: #b0123a;
+  --t-f-acc: #ff4d6d;
+  --t-f-ok: #8fd9a8;
+  --t-f-info: #a8d4ff;
+  --t-f-bad: #a31515;
+  --t-f-neu: #ffd6a5;
+  --t-on-fill: #3a2010;
+  --t-on-bad: #fffdf9;
+  --t-on-neu: #3a2010;
+  --t-chart: #c2185b;
+  --t-chart-hi: #5c3a21;
+  --t-d1: #ff4d6d;
+  --t-d2: #5c3a21;
+  --t-d3: #ffd6a5;
+  --t-d4: #ff8fab;
+  --t-on-shadow: #ffd6a5;
+  --t-on-shadow-alt: #ffe5ec;
+  color-scheme: light;
+}

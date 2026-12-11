@@ -198,7 +198,7 @@ onBeforeUnmount(() => {
       </div>
       <p class="meaning">{{ current.meaning }}</p>
       <p class="pattern font-arcade" aria-hidden="true">
-        <span v-for="(ch, i) in [...current.pattern]" :key="`${index}-${i}`" class="tile" :class="{ gap: ch === '_', space: ch === ' ' }">{{ ch === '_' || ch === ' ' ? '' : ch }}</span>
+        <span v-for="(ch, i) in [...current.pattern]" :key="`${index}-${i}`" class="tile px-surface" :class="{ gap: ch === '_', space: ch === ' ' }">{{ ch === '_' || ch === ' ' ? '' : ch }}</span>
       </p>
 
       <template v-if="verdict && verdict.index === index">
@@ -257,7 +257,7 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 .title {
-  color: var(--px-yellow);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-xl);
   text-shadow: 4px 4px 0 var(--color-shadow);
 }
@@ -272,7 +272,7 @@ onBeforeUnmount(() => {
   font-size: var(--fs-lg);
 }
 .big strong {
-  color: var(--color-accent);
+  color: var(--color-highlight);
 }
 .join {
   display: flex;
@@ -293,7 +293,7 @@ onBeforeUnmount(() => {
   font-size: var(--fs-arcade-sm);
 }
 .score {
-  color: var(--color-accent);
+  color: var(--color-highlight);
 }
 .timer {
   align-self: stretch;
@@ -305,10 +305,10 @@ onBeforeUnmount(() => {
 .timer-fill {
   display: block;
   height: 100%;
-  background: var(--color-success);
+  background: var(--color-fill-success);
 }
 .timer-fill.urgent {
-  background: var(--color-danger);
+  background: var(--color-fill-danger);
 }
 .meaning {
   font-size: var(--fs-xl);
@@ -325,15 +325,15 @@ onBeforeUnmount(() => {
   place-items: center;
   width: 30px;
   height: 38px;
-  background: var(--px-paper);
-  color: var(--color-text-on-light);
+  background: var(--color-surface);
+  color: var(--color-text-on-surface);
   border: 2px solid var(--color-shadow);
   font-size: var(--fs-arcade-sm);
   text-transform: uppercase;
 }
 .tile.gap {
   background: var(--color-surface-sunken);
-  border: 2px dashed var(--px-yellow);
+  border: 2px dashed var(--color-highlight);
 }
 .tile.space {
   width: 12px;
@@ -355,9 +355,9 @@ onBeforeUnmount(() => {
   color: var(--color-success);
 }
 .verdict.ok .font-arcade {
-  color: var(--color-accent);
+  color: var(--color-highlight);
 }
 .verdict.no {
-  color: var(--px-orange);
+  color: var(--color-warm);
 }
 </style>

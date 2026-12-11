@@ -18,7 +18,7 @@ const total = computed(() => props.points.reduce((s, p) => s + p.value, 0));
 </script>
 
 <template>
-  <figure class="chart">
+  <figure class="chart px-sunken">
     <figcaption class="title">{{ title }} <span class="total">· tổng {{ total }} {{ unit }}</span></figcaption>
     <div class="plot">
       <span class="ymax font-arcade" aria-hidden="true">{{ max }}</span>
@@ -32,7 +32,7 @@ const total = computed(() => props.points.reduce((s, p) => s + p.value, 0));
           :aria-label="`${p.long}: ${p.value} ${unit}`"
         >
           <span class="bar" :style="{ height: `${(p.value / max) * 100}%` }" />
-          <span class="tip" aria-hidden="true">{{ p.long }}<br /><strong>{{ p.value }}</strong> {{ unit }}</span>
+          <span class="tip px-surface" aria-hidden="true">{{ p.long }}<br /><strong>{{ p.value }}</strong> {{ unit }}</span>
         </div>
       </div>
     </div>
@@ -81,7 +81,7 @@ const total = computed(() => props.points.reduce((s, p) => s + p.value, 0));
   left: 28px;
   right: 0;
   top: 0;
-  border-top: 1px dashed var(--px-steel);
+  border-top: 1px dashed var(--color-border-dim);
 }
 .ymax {
   position: absolute;
@@ -107,11 +107,11 @@ const total = computed(() => props.points.reduce((s, p) => s + p.value, 0));
 .bar {
   width: 100%;
   min-height: 0;
-  background: var(--px-blue);
+  background: var(--color-chart);
 }
 .col:hover .bar,
 .col:focus-visible .bar {
-  background: var(--px-cyan);
+  background: var(--color-chart-hover);
 }
 .tip {
   position: absolute;

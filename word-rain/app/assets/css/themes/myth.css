@@ -1,0 +1,43 @@
+/* Theme: Thần thoại Hy Lạp — generated from the contrast-checked token table; tests/themeContrast.test.ts re-checks it. */
+:root[data-theme='myth'] {
+  --t-bg: #2b4c7e;
+  --t-grid: #2f5389;
+  --t-surface: #f7f3e9;
+  --t-sunken: #1e3557;
+  --t-field: #1e3557;
+  --t-field-grid: #2b4c7e;
+  --t-text: #f7f3e9;
+  --t-muted: #d0d9e8;
+  --t-hl: #e8c35a;
+  --t-info: #a9dbff;
+  --t-ok: #b5e3a1;
+  --t-bad: #ffb3a8;
+  --t-warm: #ffd08a;
+  --t-s-text: #1e3557;
+  --t-s-muted: #4a5a70;
+  --t-s-hl: #7a5a00;
+  --t-s-info: #1f5f99;
+  --t-s-ok: #3d6b3a;
+  --t-s-bad: #a32a1f;
+  --t-s-warm: #8a4500;
+  --t-outline: #1e3557;
+  --t-dim: #4a6ea8;
+  --t-shadow: #13233a;
+  --t-focus: #d4af37;
+  --t-f-acc: #d4af37;
+  --t-f-ok: #b5e3a1;
+  --t-f-info: #4ea8de;
+  --t-f-bad: #a32a1f;
+  --t-f-neu: #1e3557;
+  --t-on-fill: #13233a;
+  --t-on-bad: #f7f3e9;
+  --t-on-neu: #f7f3e9;
+  --t-chart: #d4af37;
+  --t-chart-hi: #a9dbff;
+  --t-d1: #d4af37;
+  --t-d2: #588157;
+  --t-d3: #4ea8de;
+  --t-d4: #f7f3e9;
+  --t-on-shadow: #e8c35a;
+  --t-on-shadow-alt: #a9dbff;
+}

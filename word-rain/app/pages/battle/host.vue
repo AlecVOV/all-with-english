@@ -241,14 +241,14 @@ onBeforeUnmount(() => {
         <form class="setup-form" @submit.prevent="create">
           <label class="field">
             <span>Bài học</span>
-            <select v-model="form.wordSetId" class="px-select" required>
+            <select v-model="form.wordSetId" class="px-select px-sunken" required>
               <option value="" disabled>Chọn bài…</option>
               <option v-for="l in lessons" :key="l.id" :value="l.id">{{ l.title }}</option>
             </select>
           </label>
           <label class="field">
             <span>Lớp (không bắt buộc)</span>
-            <select v-model="form.classId" class="px-select">
+            <select v-model="form.classId" class="px-select px-sunken">
               <option value="">Không gắn lớp</option>
               <option v-for="c in classes" :key="c.id" :value="c.id">{{ c.name }}</option>
             </select>
@@ -285,7 +285,7 @@ onBeforeUnmount(() => {
         <PixelPanel class="roster">
           <p class="roster-head"><span class="font-arcade big-num">{{ players.length }}</span> học sinh đã vào</p>
           <ul class="names" aria-live="polite">
-            <li v-for="p in players" :key="p.id" class="name-chip">{{ p.name }}</li>
+            <li v-for="p in players" :key="p.id" class="name-chip px-sunken">{{ p.name }}</li>
           </ul>
           <p v-if="!players.length" class="muted">Đang chờ học sinh vào phòng<span class="blink">_</span></p>
           <PixelButton variant="primary" size="lg" :disabled="busy || !players.length" @click="start">▶ Bắt đầu ({{ battle.questionCount }} câu)</PixelButton>
@@ -309,7 +309,7 @@ onBeforeUnmount(() => {
           <p class="q-count font-arcade">Q{{ index + 1 }}/{{ battle.questionCount }}</p>
           <p class="q-meaning">{{ current.meaning }}</p>
           <p class="q-pattern font-arcade" aria-hidden="true">
-            <span v-for="(ch, i) in [...current.pattern]" :key="i" class="tile" :class="{ gap: ch === '_', space: ch === ' ' }">{{ ch === '_' || ch === ' ' ? '' : ch }}</span>
+            <span v-for="(ch, i) in [...current.pattern]" :key="i" class="tile px-surface" :class="{ gap: ch === '_', space: ch === ' ' }">{{ ch === '_' || ch === ' ' ? '' : ch }}</span>
           </p>
           <template v-if="status === 'question'">
             <p class="q-time font-arcade" :class="{ urgent: timeLeft <= 5 }" role="timer">{{ timeLeft }}</p>
@@ -327,7 +327,7 @@ onBeforeUnmount(() => {
           <p class="final-head font-arcade" :class="{ win: bossDown }">{{ bossDown ? 'BOSS DEFEATED!' : 'BOSS ESCAPED!' }}</p>
           <p>{{ bossDown ? 'Cả lớp đã hạ boss! Tuyệt vời!' : `Còn ${hpLeft} máu nữa là hạ được boss. Lần sau cố lên!` }}</p>
           <ol class="podium">
-            <li v-for="(p, i) in ranked.slice(0, 3)" :key="p.id" :class="`p${i + 1}`">
+            <li v-for="(p, i) in ranked.slice(0, 3)" :key="p.id" class="px-sunken" :class="`p${i + 1}`">
               <span class="medal font-arcade">{{ i + 1 }}</span>
               <span class="pname">{{ p.name }}</span>
               <span class="pscore font-arcade">{{ p.score }}</span>
@@ -407,7 +407,7 @@ onBeforeUnmount(() => {
   font-size: var(--fs-lg);
 }
 .room-code {
-  color: var(--px-yellow);
+  color: var(--color-highlight);
   font-size: clamp(40px, 7vw, 72px);
   letter-spacing: 8px;
   text-shadow: 4px 4px 0 var(--color-shadow);
@@ -426,7 +426,7 @@ onBeforeUnmount(() => {
   font-size: var(--fs-lg);
 }
 .big-num {
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-lg);
 }
 .names {
@@ -505,12 +505,12 @@ onBeforeUnmount(() => {
   height: 20px;
   padding: 2px;
   background: var(--color-shadow);
-  border: 2px solid var(--px-paper);
+  border: 2px solid var(--color-outline);
 }
 .hp-fill {
   display: block;
   height: 100%;
-  background: var(--color-danger);
+  background: var(--color-fill-danger);
   transition: width 0.3s steps(4);
 }
 .hp-num {
@@ -546,15 +546,15 @@ onBeforeUnmount(() => {
   place-items: center;
   width: 40px;
   height: 48px;
-  background: var(--px-paper);
-  color: var(--color-text-on-light);
+  background: var(--color-surface);
+  color: var(--color-text-on-surface);
   border: 2px solid var(--color-shadow);
   font-size: var(--fs-arcade-md);
   text-transform: uppercase;
 }
 .tile.gap {
   background: var(--color-surface-sunken);
-  border: 2px dashed var(--px-yellow);
+  border: 2px dashed var(--color-highlight);
 }
 .tile.space {
   width: 16px;
@@ -562,7 +562,7 @@ onBeforeUnmount(() => {
   border: 0;
 }
 .q-time {
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-xl);
 }
 .q-time.urgent {
@@ -573,7 +573,7 @@ onBeforeUnmount(() => {
   color: var(--color-text-muted);
 }
 .q-answered .font-arcade {
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-md);
 }
 .q-answer {
@@ -584,7 +584,7 @@ onBeforeUnmount(() => {
   font-size: var(--fs-arcade-lg);
 }
 .final-head {
-  color: var(--px-orange);
+  color: var(--color-warm);
   font-size: var(--fs-arcade-lg);
   text-shadow: 3px 3px 0 var(--color-shadow);
 }
@@ -610,29 +610,29 @@ onBeforeUnmount(() => {
   font-size: var(--fs-lg);
 }
 .podium .p1 {
-  border-color: var(--px-yellow);
+  border-color: var(--color-accent);
 }
 .medal {
   display: grid;
   place-items: center;
   width: 36px;
   height: 36px;
-  background: var(--px-mist);
-  color: var(--color-text-on-light);
+  background: var(--color-fill-info);
+  color: var(--color-text-on-accent);
   font-size: var(--fs-arcade-sm);
 }
 .p1 .medal {
-  background: var(--px-yellow);
+  background: var(--color-accent);
 }
 .p3 .medal {
-  background: var(--px-orange);
+  background: var(--color-fill-success);
 }
 .pname {
   flex: 1;
   text-align: left;
 }
 .pscore {
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-sm);
 }
 .ranking {
@@ -668,7 +668,7 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 .s {
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-sm);
 }
 </style>

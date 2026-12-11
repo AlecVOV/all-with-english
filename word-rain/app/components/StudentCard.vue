@@ -138,7 +138,7 @@ onBeforeUnmount(() => {
 }
 .status-line.not-found,
 .status-line.error {
-  color: var(--px-orange);
+  color: var(--color-warm);
 }
 .teacher-note {
   font-size: var(--fs-sm);

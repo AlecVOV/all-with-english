@@ -163,7 +163,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
 }
 .progress {
   font-size: var(--fs-arcade-md);
-  color: var(--color-accent);
+  color: var(--color-highlight);
 }
 .left-k {
   color: var(--color-text-muted);
@@ -206,16 +206,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
   backface-visibility: hidden;
   border: var(--border) solid var(--color-shadow);
   box-shadow:
-    inset 0 0 0 var(--border) var(--px-paper),
+    inset 0 0 0 var(--border) var(--color-outline),
     inset 0 0 0 calc(var(--border) * 2) var(--color-shadow),
     var(--shadow-lg);
 }
 .card-face.front {
-  background: var(--px-yellow);
+  background: var(--color-accent);
   color: var(--color-text-on-light);
 }
 .card-face.back {
-  background: var(--px-cyan);
+  background: var(--color-fill-info);
   color: var(--color-text-on-light);
   transform: rotateY(180deg);
 }

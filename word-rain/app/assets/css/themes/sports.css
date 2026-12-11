@@ -1,0 +1,44 @@
+/* Theme: Thể thao — generated from the contrast-checked token table; tests/themeContrast.test.ts re-checks it. */
+:root[data-theme='sports'] {
+  --t-bg: #3aa85a;
+  --t-grid: #349c52;
+  --t-surface: #f8f9fa;
+  --t-sunken: #a9dfb7;
+  --t-field: #d8f3dc;
+  --t-field-grid: #b7e4c7;
+  --t-text: #0d1b2e;
+  --t-muted: #1a2a3f;
+  --t-hl: #0d1b2e;
+  --t-info: #0b1e3a;
+  --t-ok: #06280f;
+  --t-bad: #4a0509;
+  --t-warm: #331a00;
+  --t-s-text: #1d3557;
+  --t-s-muted: #4a5a70;
+  --t-s-hl: #a1121d;
+  --t-s-info: #1d3557;
+  --t-s-ok: #1d6b38;
+  --t-s-bad: #a1121d;
+  --t-s-warm: #8a4500;
+  --t-outline: #1d3557;
+  --t-dim: #1f6e35;
+  --t-shadow: #0d1b2e;
+  --t-focus: #1d3557;
+  --t-f-acc: #ffb703;
+  --t-f-ok: #b7efc5;
+  --t-f-info: #a8d4ff;
+  --t-f-bad: #c1121f;
+  --t-f-neu: #1d3557;
+  --t-on-fill: #1d3557;
+  --t-on-bad: #f8f9fa;
+  --t-on-neu: #f8f9fa;
+  --t-chart: #1d3557;
+  --t-chart-hi: #a1121d;
+  --t-d1: #ffb703;
+  --t-d2: #e63946;
+  --t-d3: #1d3557;
+  --t-d4: #ffffff;
+  --t-on-shadow: #ffb703;
+  --t-on-shadow-alt: #b7efc5;
+  color-scheme: light;
+}

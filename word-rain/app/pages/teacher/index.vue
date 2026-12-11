@@ -306,7 +306,7 @@ onMounted(async () => {
 .role {
   margin-right: var(--sp-2);
   padding: 0 var(--sp-2);
-  background: var(--color-success);
+  background: var(--color-fill-success);
   color: var(--color-text-on-light);
   font-size: var(--fs-md);
 }
@@ -317,7 +317,7 @@ onMounted(async () => {
 .section-title {
   margin: var(--sp-8) 0 var(--sp-2);
   font-size: var(--fs-arcade-md);
-  color: var(--color-accent);
+  color: var(--color-highlight);
 }
 .new-class {
   display: flex;
@@ -372,7 +372,7 @@ onMounted(async () => {
   padding: var(--sp-2) var(--sp-3);
   background: var(--color-surface-sunken);
   border: 2px solid var(--color-border-dim);
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-md);
   letter-spacing: 4px;
 }

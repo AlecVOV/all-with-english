@@ -71,10 +71,10 @@ const max = computed(() => Math.max(1, ...props.rows.map((r) => r.value)));
 .bar {
   height: 12px;
   min-width: 2px;
-  background: var(--px-blue);
+  background: var(--color-chart);
 }
 .row:hover .bar {
-  background: var(--px-cyan);
+  background: var(--color-chart-hover);
 }
 .value {
   color: var(--color-text);

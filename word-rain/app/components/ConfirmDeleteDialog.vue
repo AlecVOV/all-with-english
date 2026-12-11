@@ -65,7 +65,7 @@ function submit() {
 <template>
   <dialog
     ref="dialog"
-    class="px-dialog"
+    class="px-dialog px-surface"
     :aria-labelledby="`${id}-title`"
     :aria-describedby="`${id}-desc`"
     @close="onClose"
@@ -123,7 +123,7 @@ function submit() {
 }
 .name {
   font-weight: 400;
-  color: var(--color-accent);
+  color: var(--color-highlight);
   overflow-wrap: anywhere;
 }
 .actions {

@@ -37,8 +37,8 @@ defineExpose({
 
 <style scoped>
 .px-btn {
-  --btn-bg: var(--color-surface);
-  --btn-fg: var(--color-text);
+  --btn-bg: var(--color-fill-neutral);
+  --btn-fg: var(--color-text-on-neutral);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -67,31 +67,32 @@ defineExpose({
   box-shadow: var(--bevel);
 }
 .px-btn:disabled {
-  --btn-bg: var(--px-steel);
-  --btn-fg: var(--color-text-muted);
+  --btn-bg: var(--color-fill-neutral);
+  --btn-fg: var(--color-text-on-neutral);
+  opacity: 0.6;
   cursor: not-allowed;
   filter: none;
 }
 
 .v-primary {
-  --btn-bg: var(--px-yellow);
+  --btn-bg: var(--color-accent);
   --btn-fg: var(--color-text-on-light);
 }
 .v-success {
-  --btn-bg: var(--px-lime);
+  --btn-bg: var(--color-fill-success);
   --btn-fg: var(--color-text-on-light);
 }
 .v-info {
-  --btn-bg: var(--px-cyan);
+  --btn-bg: var(--color-fill-info);
   --btn-fg: var(--color-text-on-light);
 }
 .v-danger {
-  --btn-bg: var(--px-crimson);
-  --btn-fg: var(--px-paper);
+  --btn-bg: var(--color-fill-danger);
+  --btn-fg: var(--color-text-on-danger);
 }
 .v-secondary {
-  --btn-bg: var(--px-navy);
-  --btn-fg: var(--px-paper);
+  --btn-bg: var(--color-fill-neutral);
+  --btn-fg: var(--color-text-on-neutral);
 }
 
 .s-sm {

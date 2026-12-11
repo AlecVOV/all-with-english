@@ -113,8 +113,8 @@ defineExpose({ setSubmitting: (v: boolean) => (submitting.value = v), setError: 
 
     <PixelPanel label="WORDS">
       <div class="mode-tabs" role="group" aria-label="Cách nhập từ">
-        <button type="button" class="tab" :aria-pressed="mode === 'bulk'" @click="mode = 'bulk'">Nhập nhanh</button>
-        <button type="button" class="tab" :aria-pressed="mode === 'manual'" @click="mode = 'manual'">Nhập từng cặp</button>
+        <button type="button" class="tab px-sunken" :aria-pressed="mode === 'bulk'" @click="mode = 'bulk'">Nhập nhanh</button>
+        <button type="button" class="tab px-sunken" :aria-pressed="mode === 'manual'" @click="mode = 'manual'">Nhập từng cặp</button>
       </div>
 
       <div v-if="mode === 'bulk'" class="bulk-mode">
@@ -185,7 +185,7 @@ defineExpose({ setSubmitting: (v: boolean) => (submitting.value = v), setError: 
   color: var(--color-text-muted);
 }
 .count {
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-sm);
 }
 .manual-mode {
@@ -209,7 +209,7 @@ defineExpose({ setSubmitting: (v: boolean) => (submitting.value = v), setError: 
   width: 48px;
   height: 48px;
   background: var(--color-danger-bg);
-  color: var(--px-paper);
+  color: var(--color-text-on-danger);
   border: var(--border) solid var(--color-shadow);
   font-size: var(--fs-md);
   cursor: pointer;

@@ -1,0 +1,44 @@
+/* Theme: Mùa hè — generated from the contrast-checked token table; tests/themeContrast.test.ts re-checks it. */
+:root[data-theme='summer'] {
+  --t-bg: #2ec4b6;
+  --t-grid: #29b5a8;
+  --t-surface: #fffcf7;
+  --t-sunken: #9ae5dc;
+  --t-field: #c8f2ed;
+  --t-field-grid: #9ae5dc;
+  --t-text: #0e3b43;
+  --t-muted: #123f47;
+  --t-hl: #6b1f00;
+  --t-info: #0e3b43;
+  --t-ok: #0b4a1f;
+  --t-bad: #7a0d0d;
+  --t-warm: #5a2a00;
+  --t-s-text: #0e3b43;
+  --t-s-muted: #3e6168;
+  --t-s-hl: #a8281f;
+  --t-s-info: #11527a;
+  --t-s-ok: #1d6b38;
+  --t-s-bad: #a31515;
+  --t-s-warm: #8a4500;
+  --t-outline: #0e3b43;
+  --t-dim: #1f8f86;
+  --t-shadow: #0e3b43;
+  --t-focus: #0e3b43;
+  --t-f-acc: #ffd166;
+  --t-f-ok: #a6e3a1;
+  --t-f-info: #fde4cf;
+  --t-f-bad: #7a0d0d;
+  --t-f-neu: #fde4cf;
+  --t-on-fill: #0e3b43;
+  --t-on-bad: #fffcf7;
+  --t-on-neu: #0e3b43;
+  --t-chart: #0e6f7a;
+  --t-chart-hi: #0e3b43;
+  --t-d1: #ff6b6b;
+  --t-d2: #ffd166;
+  --t-d3: #fde4cf;
+  --t-d4: #ffffff;
+  --t-on-shadow: #ffd166;
+  --t-on-shadow-alt: #9ae5dc;
+  color-scheme: light;
+}

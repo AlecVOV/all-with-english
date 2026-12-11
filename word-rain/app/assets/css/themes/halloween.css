@@ -1,0 +1,43 @@
+/* Theme: Halloween — generated from the contrast-checked token table; tests/themeContrast.test.ts re-checks it. */
+:root[data-theme='halloween'] {
+  --t-bg: #1f1633;
+  --t-grid: #2a1f45;
+  --t-surface: #2d2147;
+  --t-sunken: #150f24;
+  --t-field: #150f24;
+  --t-field-grid: #1f1633;
+  --t-text: #f4ede1;
+  --t-muted: #c2b6d6;
+  --t-hl: #ff7518;
+  --t-info: #9ad8ff;
+  --t-ok: #6eeb83;
+  --t-bad: #ff7a8a;
+  --t-warm: #ffb36b;
+  --t-s-text: #f4ede1;
+  --t-s-muted: #c2b6d6;
+  --t-s-hl: #ff8a3d;
+  --t-s-info: #9ad8ff;
+  --t-s-ok: #6eeb83;
+  --t-s-bad: #ff8a99;
+  --t-s-warm: #ffb36b;
+  --t-outline: #f4ede1;
+  --t-dim: #4a3a6e;
+  --t-shadow: #0b0714;
+  --t-focus: #ff7518;
+  --t-f-acc: #ff7518;
+  --t-f-ok: #6eeb83;
+  --t-f-info: #9ad8ff;
+  --t-f-bad: #c0283a;
+  --t-f-neu: #3b2b5e;
+  --t-on-fill: #150f24;
+  --t-on-bad: #f4ede1;
+  --t-on-neu: #f4ede1;
+  --t-chart: #ff7518;
+  --t-chart-hi: #6eeb83;
+  --t-d1: #ff7518;
+  --t-d2: #6eeb83;
+  --t-d3: #f4ede1;
+  --t-d4: #8a5cd6;
+  --t-on-shadow: #ff7518;
+  --t-on-shadow-alt: #6eeb83;
+}

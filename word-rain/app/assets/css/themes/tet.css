@@ -1,0 +1,43 @@
+/* Theme: Tết — generated from the contrast-checked token table; tests/themeContrast.test.ts re-checks it. */
+:root[data-theme='tet'] {
+  --t-bg: #7a1c1c;
+  --t-grid: #6a1717;
+  --t-surface: #fff5dc;
+  --t-sunken: #5c1414;
+  --t-field: #5c1414;
+  --t-field-grid: #6a1717;
+  --t-text: #fff5dc;
+  --t-muted: #f3cfb4;
+  --t-hl: #f5b700;
+  --t-info: #ffd9a0;
+  --t-ok: #b8f2a0;
+  --t-bad: #ffc2c2;
+  --t-warm: #ffd27a;
+  --t-s-text: #4a0f0f;
+  --t-s-muted: #7a3b2a;
+  --t-s-hl: #b91c1c;
+  --t-s-info: #7a4a00;
+  --t-s-ok: #2f6b12;
+  --t-s-bad: #a31515;
+  --t-s-warm: #8f4a00;
+  --t-outline: #4a0f0f;
+  --t-dim: #a33a3a;
+  --t-shadow: #2e0808;
+  --t-focus: #f5b700;
+  --t-f-acc: #f5b700;
+  --t-f-ok: #b8f2a0;
+  --t-f-info: #ffd9a0;
+  --t-f-bad: #4a0f0f;
+  --t-f-neu: #5c1414;
+  --t-on-fill: #4a0f0f;
+  --t-on-bad: #fff5dc;
+  --t-on-neu: #fff5dc;
+  --t-chart: #ffb347;
+  --t-chart-hi: #fff5dc;
+  --t-d1: #e02424;
+  --t-d2: #f5b700;
+  --t-d3: #ff8fab;
+  --t-d4: #fff5dc;
+  --t-on-shadow: #f5b700;
+  --t-on-shadow-alt: #ffd9a0;
+}

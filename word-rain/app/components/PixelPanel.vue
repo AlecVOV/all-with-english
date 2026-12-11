@@ -15,7 +15,7 @@ withDefaults(
 </script>
 
 <template>
-  <component :is="as" class="px-panel" :class="[`t-${tone}`, { labelled: label }]">
+  <component :is="as" class="px-panel" :class="[`t-${tone}`, tone === 'sunken' ? 'px-sunken' : 'px-surface', { labelled: label }]">
     <span v-if="label" class="px-panel-label font-arcade" aria-hidden="true">{{ label }}</span>
     <slot />
   </component>
@@ -49,7 +49,7 @@ withDefaults(
   padding: var(--sp-1) var(--sp-2);
   background: var(--color-shadow);
   border: var(--border) solid var(--color-border);
-  color: var(--color-accent);
+  color: var(--color-on-shadow);
   font-size: var(--fs-arcade-sm);
   line-height: 1;
 }

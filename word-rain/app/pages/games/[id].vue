@@ -39,7 +39,7 @@ onMounted(async () => {
       <p class="lead"><span class="font-arcade num">{{ words.length }}</span> từ · chọn một trò để luyện</p>
       <ul class="games">
         <li v-for="g in GAMES" :key="g.to">
-          <NuxtLink :to="g.to" class="game" :class="g.tone">
+          <NuxtLink :to="g.to" class="game px-surface" :class="g.tone">
             <span class="name font-arcade" aria-hidden="true">{{ g.name }}</span>
             <span class="vi">{{ g.vi }}</span>
             <span class="desc">{{ g.desc }}</span>
@@ -86,7 +86,7 @@ onMounted(async () => {
 }
 .game:hover,
 .game:focus-visible {
-  background: var(--px-steel);
+  filter: brightness(0.94);
 }
 .game:active {
   transform: translate(4px, 4px);
@@ -96,19 +96,19 @@ onMounted(async () => {
   font-size: var(--fs-arcade-md);
 }
 .rain .name {
-  color: var(--px-yellow);
+  color: var(--color-highlight);
 }
 .match .name {
-  color: var(--px-cyan);
+  color: var(--color-info);
 }
 .spell .name {
-  color: var(--px-lime);
+  color: var(--color-success);
 }
 .cards .name {
-  color: var(--px-orange);
+  color: var(--color-warm);
 }
 .today .name {
-  color: var(--px-red);
+  color: var(--color-danger);
 }
 .vi {
   font-size: var(--fs-lg);

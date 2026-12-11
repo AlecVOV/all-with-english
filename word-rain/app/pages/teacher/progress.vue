@@ -152,7 +152,7 @@ onMounted(async () => {
       <form class="filters" @submit.prevent>
         <label class="filter">
           <span>Lớp</span>
-          <select v-model="filters.classId" class="px-select">
+          <select v-model="filters.classId" class="px-select px-sunken">
             <option value="">{{ isAdmin ? 'Tất cả lớp' : 'Tất cả lớp của tôi' }}</option>
             <option v-for="c in classes" :key="c.id" :value="c.id">{{ c.name }}</option>
             <option v-if="hasNoClassRows" :value="NO_CLASS">(chưa có lớp)</option>
@@ -160,18 +160,18 @@ onMounted(async () => {
         </label>
         <label class="filter">
           <span>Bài</span>
-          <select v-model="filters.wordSetId" class="px-select">
+          <select v-model="filters.wordSetId" class="px-select px-sunken">
             <option value="">Tất cả bài</option>
             <option v-for="l in lessons" :key="l.id" :value="l.id">{{ l.title }}</option>
           </select>
         </label>
         <label class="filter">
           <span>Từ ngày</span>
-          <input v-model="filters.from" type="date" class="px-select" />
+          <input v-model="filters.from" type="date" class="px-select px-sunken" />
         </label>
         <label class="filter">
           <span>Đến ngày</span>
-          <input v-model="filters.to" type="date" class="px-select" />
+          <input v-model="filters.to" type="date" class="px-select px-sunken" />
         </label>
       </form>
 
@@ -194,10 +194,10 @@ onMounted(async () => {
         <PixelPanel v-if="!cells.length" tone="sunken">
           <p>Chưa có lượt chơi nào khớp bộ lọc. Học sinh cần nhập mã lớp ở màn PRESS START thì kết quả mới hiện ở đây.</p>
         </PixelPanel>
-        <div v-else class="table-wrap" tabindex="0" aria-label="Bảng tiến độ, cuộn ngang được">
+        <div v-else class="table-wrap px-surface" tabindex="0" aria-label="Bảng tiến độ, cuộn ngang được">
           <table class="progress-table">
             <thead>
-              <tr>
+              <tr class="px-sunken">
                 <th scope="col">Học sinh</th>
                 <th scope="col">Lớp</th>
                 <th scope="col">Bài</th>
@@ -228,7 +228,7 @@ onMounted(async () => {
                   <td class="n" :class="{ high: c.missRate >= 0.3 }">{{ pct(c.missRate) }}</td>
                   <td>{{ date(c.lastPlayed) }}</td>
                 </tr>
-                <tr v-if="openKey === c.key" :id="`d-${c.key}`" class="detail">
+                <tr v-if="openKey === c.key" :id="`d-${c.key}`" class="detail px-sunken">
                   <td colspan="7">
                     <p class="detail-head">
                       Hoàn thành {{ c.completedPlays }}/{{ c.plays }} lượt. Từ hay trượt nhất:
@@ -315,7 +315,7 @@ onMounted(async () => {
   margin-bottom: var(--sp-3);
 }
 .num {
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-sm);
 }
 .alert {
@@ -342,7 +342,7 @@ onMounted(async () => {
 }
 .progress-table thead th {
   background: var(--color-surface-sunken);
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-weight: 400;
 }
 .progress-table .n {
@@ -379,6 +379,6 @@ tr.detail {
 }
 .times {
   margin-left: var(--sp-2);
-  color: var(--px-orange);
+  color: var(--color-warm);
 }
 </style>
