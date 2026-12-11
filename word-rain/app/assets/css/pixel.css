@@ -28,23 +28,58 @@
   --px-cyan: #4fd1ee;
   --px-blue: #3a64e0;
 
-  /* roles */
-  --color-bg: var(--px-night);
-  --color-bg-grid: var(--px-ink);
-  --color-surface: var(--px-navy);
-  --color-surface-sunken: var(--px-ink);
-  --color-border: var(--px-paper);
-  --color-border-dim: var(--px-steel);
-  --color-shadow: var(--px-black);
-  --color-text: var(--px-paper);
-  --color-text-muted: var(--px-mist);
-  --color-text-on-light: var(--px-ink);
-  --color-accent: var(--px-yellow);
-  --color-danger: var(--px-red);
-  --color-danger-bg: var(--px-crimson);
-  --color-success: var(--px-lime);
-  --color-info: var(--px-cyan);
-  --color-focus: var(--px-yellow);
+  /*
+   * Roles. Components use these, never --px-* (sprites excepted: BossSprite,
+   * PixelMedal, the cannon and the boot-screen characters keep fixed colors so
+   * they look the same in every theme). Each role points at a theme token
+   * (--t-*) set in assets/css/themes/<id>.css; Arcade is the default.
+   * Text roles come in two sets: on the page background (and sunken areas),
+   * and on cards. .px-surface / .px-sunken switch a subtree between them, so
+   * a theme with light cards gets dark text inside them automatically.
+   */
+  --color-bg: var(--t-bg);
+  --color-bg-grid: var(--t-grid);
+  --color-surface: var(--t-surface);
+  --color-surface-sunken: var(--t-sunken);
+  --color-field: var(--t-field);
+  --color-field-grid: var(--t-field-grid);
+  --color-outline: var(--t-outline);
+  --color-border: var(--color-outline);
+  --color-border-dim: var(--t-dim);
+  --color-shadow: var(--t-shadow);
+  --color-focus: var(--t-focus);
+  /* text (page context; .px-surface swaps in the --t-s-* set) */
+  --color-text: var(--t-text);
+  --color-text-muted: var(--t-muted);
+  --color-highlight: var(--t-hl);
+  --color-info: var(--t-info);
+  --color-success: var(--t-ok);
+  --color-danger: var(--t-bad);
+  --color-warm: var(--t-warm);
+  --color-text-on-surface: var(--t-s-text);
+  /* fills (buttons, bars, badges) and the text that goes on them */
+  --color-accent: var(--t-f-acc);
+  --color-fill-success: var(--t-f-ok);
+  --color-fill-info: var(--t-f-info);
+  --color-fill-danger: var(--t-f-bad);
+  --color-danger-bg: var(--color-fill-danger);
+  --color-fill-neutral: var(--t-f-neu);
+  /* danger bars: boss health, urgent timer, ground flash */
+  --color-bar-danger: var(--t-bar-bad);
+  --color-text-on-accent: var(--t-on-fill);
+  --color-text-on-light: var(--color-text-on-accent);
+  --color-text-on-danger: var(--t-on-bad);
+  --color-text-on-neutral: var(--t-on-neu);
+  /* one-series charts, and decoration (particles, patterns, icons) */
+  /* text on the dark chip color (--color-shadow) */
+  --color-on-shadow: var(--t-on-shadow);
+  --color-on-shadow-alt: var(--t-on-shadow-alt);
+  --color-chart: var(--t-chart);
+  --color-chart-hover: var(--t-chart-hi);
+  --deco-1: var(--t-d1);
+  --deco-2: var(--t-d2);
+  --deco-3: var(--t-d3);
+  --deco-4: var(--t-d4);
   --color-scanline: rgb(5 6 13 / 0.22); /* black at 22% */
 
   /* spacing: multiples of 4px */
@@ -231,6 +266,28 @@ select {
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
+}
+
+/* ---------- text context: cards vs page ---------- */
+.px-surface {
+  --color-text: var(--t-s-text);
+  --color-text-muted: var(--t-s-muted);
+  --color-highlight: var(--t-s-hl);
+  --color-info: var(--t-s-info);
+  --color-success: var(--t-s-ok);
+  --color-danger: var(--t-s-bad);
+  --color-warm: var(--t-s-warm);
+  color: var(--color-text);
+}
+.px-sunken {
+  --color-text: var(--t-text);
+  --color-text-muted: var(--t-muted);
+  --color-highlight: var(--t-hl);
+  --color-info: var(--t-info);
+  --color-success: var(--t-ok);
+  --color-danger: var(--t-bad);
+  --color-warm: var(--t-warm);
+  color: var(--color-text);
 }
 
 /* blinking "INSERT COIN" style text — once a second, opt-in to motion */

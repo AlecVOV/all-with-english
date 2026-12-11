@@ -51,7 +51,7 @@ onMounted(async () => {
         <span v-if="todo" class="todo font-arcade">{{ todo }}</span>
       </h2>
       <ul class="list">
-        <li v-for="a in assignments" :key="a.id" class="item" :class="{ done: isDone(a) }">
+        <li v-for="a in assignments" :key="a.id" class="item px-surface" :class="{ done: isDone(a) }">
           <span class="check font-arcade" aria-hidden="true">{{ isDone(a) ? '✓' : '!' }}</span>
           <span class="what">
             <strong>{{ a.title }}</strong>
@@ -68,7 +68,7 @@ onMounted(async () => {
     <section v-if="board.length" aria-labelledby="top-title">
       <h2 id="top-title" class="title">Top 10 tuần này</h2>
       <ol class="board">
-        <li v-for="(r, i) in board" :key="r.name" :class="{ me: studentKey(r.name) === me, podium: i < 3 }">
+        <li v-for="(r, i) in board" :key="r.name" class="px-surface" :class="{ me: studentKey(r.name) === me, podium: i < 3 }">
           <span class="rank font-arcade">{{ i + 1 }}</span>
           <span class="name">{{ r.name }}<template v-if="studentKey(r.name) === me"> (em)</template></span>
           <span class="pts font-arcade">{{ r.points }}</span>
@@ -90,7 +90,7 @@ onMounted(async () => {
   color: var(--color-text-muted);
 }
 .class-name strong {
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-weight: 400;
 }
 .title {
@@ -102,8 +102,8 @@ onMounted(async () => {
 }
 .todo {
   padding: 2px var(--sp-1);
-  background: var(--color-danger);
-  color: var(--color-text-on-light);
+  background: var(--color-bar-danger);
+  color: var(--color-text-on-accent);
   font-size: var(--fs-arcade-xs);
 }
 .list {
@@ -136,7 +136,7 @@ onMounted(async () => {
   font-size: var(--fs-arcade-sm);
 }
 .done .check {
-  background: var(--color-success);
+  background: var(--color-fill-success);
 }
 .what {
   flex: 1 1 160px;
@@ -176,7 +176,7 @@ onMounted(async () => {
   background: var(--color-surface);
 }
 .board li.podium .rank {
-  color: var(--color-accent);
+  color: var(--color-highlight);
 }
 .board li.me {
   outline: 2px solid var(--color-info);
@@ -192,7 +192,7 @@ onMounted(async () => {
   overflow-wrap: anywhere;
 }
 .pts {
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-sm);
 }
 </style>

@@ -78,6 +78,17 @@ aws cognito-idp list-users-in-group --region ap-southeast-1 --user-pool-id $POOL
 - Lượt chơi không có mã lớp vẫn được lưu, nhưng chỉ `admins` thấy.
 - **Bài giao** (bảng `Assignment`, có từ round 4 đợt 3): giáo viên giao bài cho lớp ở `/teacher`. Học sinh nhập mã lớp sẽ thấy bài được giao ở trang chủ. Bảng này có bật PITR như các bảng khác.
 - **Thi đấu trực tiếp** (bảng `Battle`, `BattlePlayer`, có từ round 4 đợt 4): mỗi trận tạo 1 dòng `Battle` và 1 dòng cho mỗi học sinh, cùng vài lần ghi cho mỗi câu. Realtime qua AppSync tính khoảng $2 cho mỗi triệu tin nhắn, nên cả lớp chơi 15 phút chỉ tốn chưa tới 1 cent. Các dòng cũ cứ để đó (vài KB); muốn dọn thì xoá trên DynamoDB Console.
+- **Nối từ PK online** (bảng `ChainMatch`, có từ round 5): 2 người, không cần tài khoản. **Chưa deploy**: merge vào `main` thì pipeline sẽ tự tạo bảng này trên backend thật. Ước tính cho một ván khoảng 30 lượt, giá ap-southeast-1:
+
+  | Mục | Số lần | Tiền |
+  |---|---|---|
+  | AppSync: tạo phòng, vào phòng, khoảng 30 lượt ghi (cộng vài lần trừ tim) | khoảng 35 mutation | |
+  | AppSync: tìm phòng theo mã, tải bài học, poll dự phòng 8 giây/máy trong khoảng 8 phút | khoảng 125 query | 160 × $4/triệu ≈ $0.0006 |
+  | Realtime: mỗi lệnh ghi đẩy tới 2 máy | khoảng 70 tin nhắn, khoảng 16 phút kết nối | ≈ $0.0002 |
+  | DynamoDB: mỗi lần ghi khoảng 1–3 WRU (chuỗi từ nằm trong dòng) | khoảng 70 WRU, khoảng 130 RRU | ≈ $0.0001 |
+  | **Một ván** | | **≈ $0.001 (0,1 cent)** |
+
+  Tìm phòng theo mã là một lần quét bảng, nên chi phí tăng dần theo số phòng cũ. Vài trăm phòng (vài trăm KB) thì không đáng kể; khi nào nhiều thì xoá phòng `ended` trên DynamoDB Console, hoặc thêm TTL sau.
 - **Bảng xếp hạng** mặc định tắt cho mọi lớp. Khi bật, lớp lưu thêm bản top 10 gồm tên do học sinh tự ghi và tổng điểm 7 ngày. Lưu ý: khách (học sinh) đọc được bảng `Classroom`, nên ai gọi thẳng API cũng xem được top 10 của các lớp đang bật, giống như mã lớp hiện nay.
 
 ## Khôi phục dữ liệu bị xoá / sửa nhầm (Point-in-time recovery)

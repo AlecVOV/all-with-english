@@ -1,0 +1,44 @@
+/* Theme: Tựu trường — generated from the contrast-checked token table; tests/themeContrast.test.ts re-checks it. */
+:root[data-theme='school'] {
+  --t-bg: #264653;
+  --t-grid: #2c5161;
+  --t-surface: #fffce8;
+  --t-sunken: #1b3540;
+  --t-field: #1b3540;
+  --t-field-grid: #264653;
+  --t-text: #fffce8;
+  --t-muted: #c9dbd6;
+  --t-hl: #f4a261;
+  --t-info: #8fe3d9;
+  --t-ok: #a6f0a0;
+  --t-bad: #ffb3a1;
+  --t-warm: #f4c461;
+  --t-s-text: #264653;
+  --t-s-muted: #4a6670;
+  --t-s-hl: #a83a1f;
+  --t-s-info: #1d6b63;
+  --t-s-ok: #26632b;
+  --t-s-bad: #a8321f;
+  --t-s-warm: #8a4500;
+  --t-outline: #264653;
+  --t-dim: #3e6a7a;
+  --t-shadow: #13262e;
+  --t-focus: #f4a261;
+  --t-f-acc: #f4a261;
+  --t-f-ok: #a6f0a0;
+  --t-f-info: #3aae9f;
+  --t-f-bad: #e76f51;
+  --t-f-neu: #335f70;
+  --t-on-fill: #132a33;
+  --t-on-bad: #132a33;
+  --t-on-neu: #fffce8;
+  --t-chart: #f4a261;
+  --t-chart-hi: #8fe3d9;
+  --t-d1: #f4a261;
+  --t-d2: #e76f51;
+  --t-d3: #2a9d8f;
+  --t-d4: #fffce8;
+  --t-on-shadow: #f4a261;
+  --t-on-shadow-alt: #8fe3d9;
+  --t-bar-bad: #e76f51;
+}

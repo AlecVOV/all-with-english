@@ -1,14 +1,41 @@
 <script setup lang="ts">
-/** A pixel medal (badges) or a flame (streak). Locked medals are grey. */
+/**
+ * A pixel medal (badges) or a flame (streak). Locked medals are grey. The
+ * small glyph on the face tells badge groups apart. Fixed palette colors on
+ * purpose: a medal looks the same in every theme.
+ */
+import type { BadgeSymbol } from '../utils/achievements';
+
 withDefaults(
   defineProps<{
     tone?: 'yellow' | 'cyan' | 'lime' | 'orange' | 'red';
     locked?: boolean;
     flame?: boolean;
     size?: number;
+    symbol?: BadgeSymbol;
   }>(),
-  { tone: 'yellow', locked: false, flame: false, size: 48 },
+  { tone: 'yellow', locked: false, flame: false, size: 48, symbol: 'star' },
 );
+
+/** 4×4-ish glyphs drawn on the medal face (x 4–8, y 7–11) */
+const GLYPHS: Record<BadgeSymbol, string> = {
+  star: 'M6 8h1v1h1v1H7v1H5v-1H4V9h1V8z',
+  book: 'M4 8h1v3H4zM6 8h2v3H6z',
+  flame: 'M6 7h1v1h1v3H4V9h1V8h1z',
+  sword: 'M7 7h1v1H7zM6 8h1v1H6zM5 9h1v1H5zM4 10h2v1H4z',
+  chain: 'M4 8h2v1H4zM4 10h2v1H4zM4 8h1v3H4zM6 9h2v1H6zM7 9h1v2H7z',
+  crown: 'M4 8h1v1h1V8h1v1h1V8v3H4z',
+  heart: 'M4 8h1v1h1V8h1v1h1v1H7v1H5v-1H4z',
+  note: 'M6 7h2v1H7v3H5v-1h1z',
+  leaf: 'M6 7h2v2H7v1H6v1H5v-1H4V9h1V8h1z',
+  check: 'M7 8h1v1H7v1H6v1H5v-1H4V9h1v1h1V9h1z',
+  bolt: 'M6 7h2v1H7v1h1v1H6v1H5v-1h1V9H5V8h1z',
+  cards: 'M4 8h3v3H4zM5 7h3v1H5zM7 8h1v2H7z',
+  moon: 'M5 7h2v1H6v2h1v1H5v-1H4V8h1z',
+  gift: 'M4 8h4v3H4zM5 7h1v1H5zM7 7h1v1H7z',
+  skull: 'M5 7h2v1h1v2H7v1H5v-1H4V8h1zM5 8v1h1V8zM7 8H6v1h1z',
+  palette: 'M4 8h4v2H6v1H4z',
+};
 </script>
 
 <template>
@@ -31,7 +58,7 @@ withDefaults(
     <path class="rim" d="M4 5h4v1h1v1h1v4H9v1H8v1H4v-1H3v-1H2V7h1V6h1z" />
     <path class="face" d="M4 6h4v1h1v4H8v1H4v-1H3V7h1z" />
     <path class="shine" d="M4 7h1v2H4zM5 6h1v1H5z" />
-    <path class="star" d="M6 8h1v1h1v1H7v1H5v-1H4V9h1V8z" />
+    <path class="star" fill-rule="evenodd" :d="GLYPHS[symbol]" />
   </svg>
 </template>
 

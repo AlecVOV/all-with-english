@@ -1,0 +1,459 @@
+<script setup lang="ts">
+/**
+ * Word chain PK online: player A makes a room (code + QR), player B joins
+ * with the code. Both devices check every move with the same rules and word
+ * list; a move from the other side that breaks them is dropped (its player
+ * loses a heart) and reported. A missed turn is penalised by whichever device
+ * notices first (conditional write on turnNo).
+ */
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { loadProfile } from '../composables/useGameResults';
+import { loadWordList } from '../composables/useWordList';
+import { makeQr, type QrCode } from '../utils/qr';
+import {
+  DEFAULT_SECONDS,
+  INVALID_TEXT,
+  lessonWordSet,
+  longestWord,
+  makeDictionary,
+  playWord,
+  rareFinish,
+  reconcile,
+  rowToState,
+  SECONDS_CHOICES,
+  statePatch,
+  timeOut,
+  type ChainState,
+  type Dictionary,
+  type MatchRow,
+  type Side,
+} from '../utils/wordChain';
+
+const props = defineProps<{ lessonId: string; lessons: Array<{ id: string; title: string }> }>();
+const emit = defineEmits<{ 'update:lessonId': [string] }>();
+
+const route = useRoute();
+const api = useChainMatch();
+const { getWordSetWithWords } = useWordSets();
+const sound = useSound();
+const themeFx = useThemeFx();
+const achievements = useAchievements();
+
+const SESSION_KEY = 'wordrain:chain-match';
+/** a turn is only called "missed" this long after its deadline (devices' clocks differ a little) */
+const GRACE_MS = 1500;
+
+const name = ref(loadProfile().name);
+const seconds = ref<number>(DEFAULT_SECONDS);
+const code = ref(typeof route.query.room === 'string' ? route.query.room : '');
+const busy = ref(false);
+const error = ref('');
+const notice = ref('');
+
+const row = ref<MatchRow | null>(null);
+const me = ref<Side>('A');
+const state = ref<ChainState | null>(null);
+const typed = ref('');
+const picked = ref<string | null>(null);
+const qr = ref<QrCode | null>(null);
+const shake = ref(false);
+let dict: Dictionary | null = null;
+let lessonSet = new Set<string>();
+const meanings = new Map<string, string>();
+let stop: (() => void) | null = null;
+let clock: ReturnType<typeof setInterval> | null = null;
+let recorded = false;
+
+const names = computed(() => ({ A: row.value?.nameA ?? 'A', B: row.value?.nameB ?? '…' }));
+const myTurn = computed(() => row.value?.status === 'playing' && state.value?.turn === me.value && !state.value?.winner);
+const timeLeft = ref(0);
+const link = computed(() => (row.value && typeof location !== 'undefined' ? `${location.origin}/chain?room=${row.value.code}` : ''));
+
+async function loadDictionary(wordSetId: string | null | undefined) {
+  const list = await loadWordList();
+  lessonSet = new Set();
+  meanings.clear();
+  if (wordSetId) {
+    try {
+      const { words } = await getWordSetWithWords(wordSetId, { offlineCopy: true });
+      lessonSet = lessonWordSet(words.map((w) => w.term));
+      for (const w of words) meanings.set(w.term.trim().toLowerCase(), w.meaning);
+    } catch {
+      // the lesson is gone: play on without its bonus
+    }
+  }
+  dict = makeDictionary(list, lessonSet);
+}
+
+// ---------- room ----------
+
+async function create() {
+  if (busy.value || !name.value.trim()) {
+    error.value = name.value.trim() ? '' : 'Nhập tên của em.';
+    return;
+  }
+  busy.value = true;
+  error.value = '';
+  try {
+    await loadDictionary(props.lessonId || null);
+    const r = await api.createMatch({ nameA: name.value, seconds: seconds.value, wordSetId: props.lessonId || null });
+    me.value = 'A';
+    enter(r);
+    qr.value = null;
+    void makeQr(link.value).then((q) => (qr.value = q), () => {});
+  } catch (e) {
+    error.value = (e as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function join() {
+  if (busy.value) return;
+  error.value = '';
+  if (!name.value.trim()) {
+    error.value = 'Nhập tên của em.';
+    return;
+  }
+  busy.value = true;
+  try {
+    const open = await api.findOpenMatch(code.value);
+    if (!open) throw new Error('Không thấy phòng đang chờ với mã này.');
+    await loadDictionary(open.wordSetId);
+    const r = await api.joinMatch(open.id, name.value, open.seconds);
+    if (!r) throw new Error('Phòng vừa có người vào trước rồi.');
+    me.value = 'B';
+    if (open.wordSetId) emit('update:lessonId', open.wordSetId);
+    enter(r);
+  } catch (e) {
+    error.value = (e as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
+
+function enter(r: MatchRow) {
+  row.value = r;
+  state.value = rowToState(r);
+  sessionStorage.setItem(SESSION_KEY, JSON.stringify({ id: r.id, me: me.value }));
+  stop?.();
+  stop = api.watchMatch(r.id, onRow);
+  if (clock) clearInterval(clock);
+  clock = setInterval(tick, 250);
+}
+
+/** A newer row from the other device (or our own echo). */
+function onRow(next: MatchRow) {
+  const prev = state.value;
+  const wasWaiting = row.value?.status === 'waiting';
+  row.value = next;
+  const fresh = rowToState(next);
+  if (wasWaiting && next.status === 'playing') sound.start();
+  if (!prev || !dict) {
+    state.value = fresh;
+    return;
+  }
+  const r = reconcile(prev, fresh, dict, lessonSet);
+  state.value = r.state;
+  if (r.rejected) {
+    notice.value = `Đối thủ gửi “${r.rejected.word}” không hợp lệ (${r.rejected.reason === 'points' ? 'sai điểm' : INVALID_TEXT[r.rejected.reason]}): bị bỏ qua, mất 1 tim.`;
+    void api.writeTurn(next.id, fresh.turnNo, { ...statePatch(r.state) });
+  } else if (fresh.chain.length > prev.chain.length && fresh.chain.at(-1)!.by !== me.value) {
+    sound.key();
+  }
+  if (r.state.winner) finish();
+}
+
+// ---------- turns ----------
+
+function tick() {
+  const r = row.value;
+  const s = state.value;
+  if (!r || !s || r.status !== 'playing' || s.winner || !r.deadline) return;
+  const left = new Date(r.deadline).getTime() - Date.now();
+  timeLeft.value = Math.max(0, left / 1000);
+  // whoever notices first takes the heart; the conditional write stops a second one
+  if (left < -GRACE_MS) void penalise(s);
+}
+
+let penalising = -1;
+async function penalise(s: ChainState) {
+  if (!row.value || penalising === s.turnNo) return;
+  penalising = s.turnNo;
+  const next = timeOut(s);
+  const written = await api.writeTurn(row.value.id, s.turnNo, { ...statePatch(next), deadline: deadlineFrom(Date.now()) }).catch(() => null);
+  if (written) onRow(written);
+}
+
+const deadlineFrom = (now: number) => new Date(now + (row.value?.seconds ?? DEFAULT_SECONDS) * 1000).toISOString();
+
+async function submit() {
+  const s = state.value;
+  if (!myTurn.value || !s || !dict || !row.value || busy.value || !typed.value.trim()) return;
+  const r = playWord(s, typed.value, dict, lessonSet);
+  const word = typed.value.trim();
+  typed.value = '';
+  busy.value = true;
+  if (!r.ok) {
+    sound.wrong();
+    shake.value = true;
+    setTimeout(() => (shake.value = false), 250);
+    notice.value = `“${word}”: ${INVALID_TEXT[r.reason]}. Mất 1 tim.`;
+  } else {
+    sound.hit();
+    themeFx.celebrate('correct');
+    notice.value = r.entry.lesson ? `Từ bài học! +${r.entry.points}` : `+${r.entry.points}`;
+  }
+  // a valid move hands the turn over with a fresh clock; an invalid one keeps the clock running
+  const patch = { ...statePatch(r.state), ...(r.ok ? { deadline: deadlineFrom(Date.now()) } : {}) };
+  try {
+    const written = await api.writeTurn(row.value.id, s.turnNo, patch);
+    if (written) onRow(written);
+    else notice.value = 'Lượt vừa đổi (hết giờ?), xem lại bàn nhé.';
+  } catch (e) {
+    error.value = (e as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
+
+function finish() {
+  if (clock) clearInterval(clock);
+  const s = state.value;
+  if (!s || recorded) return;
+  recorded = true;
+  const won = s.winner === me.value;
+  if (won) {
+    sound.clear();
+    themeFx.celebrate('clear');
+  } else sound.bossLose();
+  achievements.record({
+    kind: 'chain',
+    mode: 'online',
+    won,
+    chainLength: s.chain.length,
+    longestWord: longestWord(s, me.value),
+    rareFinish: won && rareFinish(s),
+  });
+}
+
+function leave() {
+  stop?.();
+  if (clock) clearInterval(clock);
+  sessionStorage.removeItem(SESSION_KEY);
+  row.value = null;
+  state.value = null;
+  notice.value = '';
+  recorded = false;
+}
+
+onMounted(async () => {
+  // back after a reload: same room, same seat
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? 'null') as { id: string; me: Side } | null;
+    if (!saved) return;
+    const r = await api.getMatch(saved.id);
+    if (!r || r.status === 'ended') return sessionStorage.removeItem(SESSION_KEY);
+    await loadDictionary(r.wordSetId);
+    me.value = saved.me;
+    enter(r);
+  } catch {
+    // start fresh
+  }
+});
+onBeforeUnmount(() => {
+  stop?.();
+  if (clock) clearInterval(clock);
+});
+</script>
+
+<template>
+  <div class="online">
+    <!-- ===== make or join a room ===== -->
+    <template v-if="!row">
+      <PixelInput v-model="name" label="Tên của em" maxlength="40" autocomplete="nickname" />
+      <fieldset class="group">
+        <legend>Mỗi lượt</legend>
+        <PixelButton v-for="s in SECONDS_CHOICES" :key="s" :variant="seconds === s ? 'primary' : 'secondary'" :aria-pressed="seconds === s" @click="seconds = s">{{ s }} giây</PixelButton>
+      </fieldset>
+      <label class="field">
+        <span>Bài học (từ trong bài được ×2 điểm)</span>
+        <select :value="lessonId" class="px-select px-sunken" @change="emit('update:lessonId', ($event.target as HTMLSelectElement).value)">
+          <option value="">Không chọn bài</option>
+          <option v-for="l in lessons" :key="l.id" :value="l.id">{{ l.title }}</option>
+        </select>
+      </label>
+      <div class="row">
+        <PixelButton variant="success" size="lg" :disabled="busy" @click="create">+ Tạo phòng</PixelButton>
+      </div>
+      <form class="row" @submit.prevent="join">
+        <PixelInput v-model="code" label="Hoặc nhập mã phòng của bạn" maxlength="8" autocapitalize="characters" autocomplete="off" class="code" />
+        <PixelButton type="submit" variant="primary" :disabled="busy">Vào phòng</PixelButton>
+      </form>
+    </template>
+
+    <!-- ===== waiting for player B ===== -->
+    <template v-else-if="row.status === 'waiting'">
+      <p>Gửi mã này cho bạn của em (hoặc cho bạn quét QR):</p>
+      <p class="room-code font-arcade">{{ row.code }}</p>
+      <svg v-if="qr" class="qr" :viewBox="`-4 -4 ${qr.size + 8} ${qr.size + 8}`" shape-rendering="crispEdges" role="img" aria-label="Mã QR vào phòng">
+        <rect fill="var(--px-paper)" x="-4" y="-4" :width="qr.size + 8" :height="qr.size + 8" />
+        <path fill="var(--px-black)" :d="qr.path" />
+      </svg>
+      <p class="muted">Đang chờ bạn vào phòng<span class="blink">_</span></p>
+      <PixelButton @click="leave">Huỷ</PixelButton>
+    </template>
+
+    <!-- ===== playing / over ===== -->
+    <template v-else-if="state">
+      <ChainBoard :state="state" :names="names" :me="me" @pick="(w) => (picked = w)" />
+      <template v-if="row.status === 'playing' && !state.winner">
+        <div class="timer" role="timer" :aria-label="`Còn ${Math.ceil(timeLeft)} giây`">
+          <span class="timer-fill" :class="{ urgent: timeLeft <= 4 }" :style="{ width: `${(timeLeft / row.seconds) * 100}%` }" />
+        </div>
+        <form v-if="myTurn" class="answer" :class="{ shake }" @submit.prevent="submit">
+          <PixelInput
+            v-model="typed"
+            size="lg"
+            class="answer-input"
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            enterkeyhint="send"
+            aria-label="Gõ một từ tiếng Anh"
+            placeholder="Lượt của em: gõ một từ..."
+          />
+          <PixelButton type="submit" variant="primary" size="lg" :disabled="busy">Nối!</PixelButton>
+        </form>
+        <p v-else class="wait" role="status">{{ names[me === 'A' ? 'B' : 'A'] }} đang nghĩ<span class="blink">…</span></p>
+      </template>
+      <PixelPanel v-else tone="accent" class="over" role="status">
+        <p class="over-head font-arcade" :class="{ win: state.winner === me }">{{ state.winner === me ? 'YOU WIN!' : 'GAME OVER' }}</p>
+        <p>{{ state.winner ? `${names[state.winner]} thắng` : 'Hết ván' }} · chuỗi {{ state.chain.length }} từ · em được <strong>{{ state.scores[me] }}</strong> điểm.</p>
+        <p class="muted">Bấm vào một từ để xem nghĩa và nghe phát âm.</p>
+        <PixelButton variant="primary" @click="leave">Ván mới</PixelButton>
+      </PixelPanel>
+      <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    </template>
+
+    <p v-if="error" class="alert" role="alert">{{ error }}</p>
+    <WordInfoDialog :word="picked" :meaning="picked ? meanings.get(picked) : null" @close="picked = null" />
+  </div>
+</template>
+
+<style scoped>
+.online {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-4);
+  width: 100%;
+}
+.group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.group legend {
+  margin-bottom: var(--sp-2);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+}
+.px-select {
+  min-height: 48px;
+  padding: 0 var(--sp-2);
+  background: var(--color-surface-sunken);
+  color: var(--color-text);
+  border: var(--border) solid var(--color-border-dim);
+  font: inherit;
+  font-size: var(--fs-md);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-3);
+}
+.code {
+  flex: 1 1 200px;
+}
+.room-code {
+  color: var(--color-highlight);
+  font-size: clamp(32px, 8vw, 56px);
+  letter-spacing: 6px;
+  text-align: center;
+}
+.qr {
+  width: min(220px, 60vw);
+  height: auto;
+  align-self: center;
+}
+.muted {
+  color: var(--color-text-muted);
+}
+.timer {
+  height: 16px;
+  padding: 2px;
+  background: var(--color-shadow);
+  border: 2px solid var(--color-border-dim);
+}
+.timer-fill {
+  display: block;
+  height: 100%;
+  background: var(--color-fill-success);
+}
+.timer-fill.urgent {
+  background: var(--color-bar-danger);
+}
+.answer {
+  display: flex;
+  gap: var(--sp-2);
+}
+.answer-input {
+  flex: 1;
+}
+@keyframes shake-x {
+  25% {
+    transform: translateX(-4px);
+  }
+  75% {
+    transform: translateX(4px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .answer.shake {
+    animation: shake-x 0.25s steps(4);
+  }
+}
+.wait {
+  min-height: 56px;
+  font-size: var(--fs-lg);
+  text-align: center;
+}
+.notice {
+  color: var(--color-warm);
+}
+.over {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  text-align: center;
+}
+.over-head {
+  color: var(--color-warm);
+  font-size: var(--fs-arcade-lg);
+}
+.over-head.win {
+  color: var(--color-success);
+}
+</style>

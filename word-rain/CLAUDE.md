@@ -77,6 +77,19 @@ Luồng sử dụng chính:
 > - Realtime: dùng subscription của AppSync, **mọi mutation phải select đủ trường** (subscriber chỉ nhận đúng các trường mutation chọn). Luôn có poll dự phòng 8 giây; nếu subscription lỗi (mạng trường chặn WebSocket) thì poll mỗi 2,5 giây. Bản giả lập để thử: `.playwright-mcp/mock4.js` (chặn WebSocket, nên chạy bằng poll).
 > - Kết quả thi đấu không ghi vào GameResult.
 
+> **Cập nhật round 5:**
+> - **Theme**: component chỉ dùng biến vai trò `--color-*`. Mỗi vai trò trỏ tới token `--t-*` khai báo trong `assets/css/themes/<id>.css` (12 bộ: Arcade mặc định và 11 theme lễ). Trang trí của từng theme nằm ở `assets/css/theme-deco/<id>.css`; phần không phải CSS ở `app/themes/<id>.ts`.
+>   - `.px-surface` / `.px-sunken` đổi bộ màu chữ cho cả cây con (thẻ ↔ nền). Thẻ/panel mới thì thêm class này.
+>   - Màu `--px-*` chỉ còn ở sprite (boss, huy chương, khẩu pháo, nhân vật màn khởi động) và mã QR. `tests/themeContrast.test.ts` chặn mọi chỗ dùng mới.
+>   - Bảng token được sinh từ một script kiểm tương phản (không nằm trong repo). Sửa tay file CSS cũng được, test sẽ kiểm lại mọi cặp màu.
+>   - `useTheme()` lưu vào `wordrain:theme`. `SeasonBanner` gợi ý theme theo mùa, chỉ gợi ý chứ không tự đổi. Ngày Tết/Trung Thu 2027–2030 ghi cứng trong `themes/seasons.ts`, có nguồn kèm theo.
+>   - `ThemeParticles` (một bộ chạy hạt dùng chung, có giới hạn số hạt) và `useThemeFx().celebrate()` (ăn mừng khi đúng hoặc khi xong bài).
+> - **Battle**: tự qua câu (`createAutoAdvance`, 5 giây, có Tạm dừng/Qua luôn), Wake Lock, boss và thanh máu chung trên điện thoại, màn kết thúc có người thắng.
+>   - 6 kiểu câu nằm trong JSON `questions` (không đổi schema), mỗi câu có `v` = `BATTLE_FORMAT`. App cũ gặp `v` lớn hơn thì báo "Cần cập nhật app".
+>   - Đáp án vẫn chỉ ở dạng băm. Kiểu chọn nghĩa và Đúng/Sai băm kèm số thứ tự câu.
+> - **Nối từ** (`/chain`, luật ở `utils/wordChain.ts`): danh sách từ `public/words/en-common.txt` lấy từ SCOWL (giấy phép ở `LICENSE-SCOWL.txt`), tải lúc cần. Chơi với máy có 3 mức. **PK online** dùng model `ChainMatch`: mọi lệnh ghi lượt kèm điều kiện `turnNo`; máy nhận tự kiểm nước đi của đối thủ (`reconcile`). Model này **chưa deploy** lần nào.
+> - **Huy hiệu**: 47 cái chia theo nhóm, mỗi cái có tiến độ. Không đổi id của 15 huy hiệu cũ (đã lưu trên máy học sinh).
+
 ### 3.3 Flashcard Review
 - Chọn 1 bài đã lưu → vào chế độ flashcard.
 - Hiển thị từng thẻ: mặt trước là từ, bấm/chạm để lật sang mặt sau là nghĩa (hoặc ngược lại).

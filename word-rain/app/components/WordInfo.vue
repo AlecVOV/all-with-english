@@ -43,7 +43,7 @@ onBeforeUnmount(() => audio?.pause());
 
 <template>
   <div class="word-info" @click.stop>
-    <button type="button" class="say" :disabled="!soundOn" :title="soundOn ? 'Nghe phát âm' : 'Đang tắt âm thanh'" @click="listen">
+    <button type="button" class="say px-surface" :disabled="!soundOn" :title="soundOn ? 'Nghe phát âm' : 'Đang tắt âm thanh'" @click="listen">
       <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true" shape-rendering="crispEdges">
         <path fill="currentColor" d="M1 6h3v4H1zM4 5h2v6H4zM6 3h2v10H6zM8 1h2v14H8zM12 5h1v6h-1zM14 3h1v10h-1z" />
       </svg>
@@ -90,7 +90,7 @@ onBeforeUnmount(() => audio?.pause());
   box-shadow: none;
 }
 .ipa {
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-family: var(--font-read);
   font-size: var(--fs-read);
   font-size: 20px;

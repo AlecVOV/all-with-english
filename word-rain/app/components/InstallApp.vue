@@ -30,7 +30,7 @@ async function install() {
     <PixelButton v-if="installPrompt" variant="info" @click="install">⬇ Cài app</PixelButton>
     <template v-else>
       <button type="button" class="ios-btn" popovertarget="ios-install">⬇ Cài app</button>
-      <div id="ios-install" popover class="ios-pop">
+      <div id="ios-install" popover class="ios-pop px-surface">
         <p class="t">Cài Word Rain lên iPhone/iPad:</p>
         <ol>
           <li>Mở trang này bằng <strong>Safari</strong>.</li>
@@ -46,7 +46,7 @@ async function install() {
 .ios-btn {
   min-height: 48px;
   padding: 0 var(--sp-4);
-  background: var(--px-cyan);
+  background: var(--color-fill-info);
   color: var(--color-text-on-light);
   border: var(--border) solid var(--color-shadow);
   box-shadow: var(--shadow);

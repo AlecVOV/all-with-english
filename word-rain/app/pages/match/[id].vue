@@ -10,6 +10,7 @@ const sound = useSound();
 const music = useMusic();
 const speech = useSpeech();
 const achievements = useAchievements();
+const themeFx = useThemeFx();
 
 const MISS_SHOW_MS = 900;
 const BEST_KEY = () => `wordrain:match:${wordSetId.value}`;
@@ -69,6 +70,7 @@ function flip(i: number) {
     status.value = `Đã lật: ${card.text}`;
   } else if (r === 'match') {
     sound.hit();
+    themeFx.celebrateAt('correct', document.querySelectorAll('.grid .card')[i]);
     const term = cards.value.find((c) => c.pairId === card.pairId && c.side === 'term')!.text;
     speech.speak(term);
     status.value = `Đúng cặp: ${term}`;
@@ -97,6 +99,7 @@ function finish() {
   }
   best.value = readBest();
   achievements.record({ kind: 'match' });
+  themeFx.celebrate('clear');
   setTimeout(() => sound.clear(), 300);
 }
 
@@ -125,7 +128,7 @@ onBeforeUnmount(() => {
       </PixelPanel>
 
       <template v-else>
-        <div class="hud font-arcade">
+        <div class="hud font-arcade px-sunken">
           <p><span class="k">PAIRS</span> {{ cards.filter((_, i) => isMatched(i)).length / 2 }}/{{ pairs }}</p>
           <p><span class="k">MOVES</span> {{ moves }}</p>
           <p><span class="k">TIME</span> {{ time(seconds) }}</p>
@@ -175,7 +178,7 @@ onBeforeUnmount(() => {
   padding: var(--sp-3);
   background: var(--color-surface-sunken);
   border: var(--border) solid var(--color-border-dim);
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-sm);
 }
 .k {
@@ -201,31 +204,32 @@ onBeforeUnmount(() => {
   width: 100%;
   min-height: 96px;
   padding: var(--sp-2);
-  background: var(--px-navy);
+  background: var(--color-fill-neutral);
   background-image: var(--pattern-stars);
-  color: var(--color-text);
+  color: var(--color-text-on-neutral);
   border: var(--border) solid var(--color-border);
   box-shadow: var(--shadow);
   font: inherit;
   cursor: pointer;
 }
 .card:hover:not(:disabled) {
-  background-color: var(--px-steel);
+  filter: brightness(1.12);
 }
 .card.up {
-  background: var(--px-paper);
-  color: var(--color-text-on-light);
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
 }
 .card.up.meaning {
-  background: var(--px-mist);
+  background: var(--color-fill-info);
 }
 .card.matched {
-  background: var(--px-lime);
-  border-color: var(--px-green);
+  background: var(--color-fill-success);
+  color: var(--color-text-on-accent);
+  border-color: var(--color-outline);
   cursor: default;
 }
 .back {
-  color: var(--px-yellow);
+  color: var(--color-text-on-neutral);
   font-size: var(--fs-arcade-lg);
   text-shadow: 3px 3px 0 var(--color-shadow);
 }

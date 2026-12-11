@@ -59,14 +59,14 @@ async function copy() {
 
 <template>
   <PixelButton :size="size" variant="secondary" :aria-label="`Chia sẻ bài ${title}`" @click="open">Chia sẻ</PixelButton>
-  <dialog ref="dialog" class="px-dialog" :aria-labelledby="`${id}-title`">
+  <dialog ref="dialog" class="px-dialog px-surface" :aria-labelledby="`${id}-title`">
     <div class="body">
       <h2 :id="`${id}-title`" class="heading">Chia sẻ bài “{{ title }}”</h2>
       <p class="desc">Học sinh mở link hoặc quét mã QR để vào chơi thẳng bài này.</p>
 
       <div class="link-row">
         <label :for="`${id}-link`" class="sr-only">Link vào bài</label>
-        <input :id="`${id}-link`" ref="field" class="link" :value="link" readonly @focus="selectLink" />
+        <input :id="`${id}-link`" ref="field" class="link px-sunken" :value="link" readonly @focus="selectLink" />
         <PixelButton ref="copyBtn" variant="primary" @click="copy">Sao chép link</PixelButton>
       </div>
       <p class="status" :class="{ ok: copied }" role="status">{{ status }}</p>

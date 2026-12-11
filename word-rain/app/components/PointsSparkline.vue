@@ -40,7 +40,7 @@ const summary = computed(() => {
           <circle :cx="p.x" :cy="p.y" r="12" class="hit" @mouseenter="hover = i" @mouseleave="hover = null" />
         </g>
       </svg>
-      <p v-if="hover !== null" class="tip" :style="{ left: `${(pts[hover]!.x / W) * 100}%` }">
+      <p v-if="hover !== null" class="tip px-surface" :style="{ left: `${(pts[hover]!.x / W) * 100}%` }">
         {{ pts[hover]!.r.points }} điểm · {{ when(pts[hover]!.r.createdAt) }}<template v-if="!pts[hover]!.r.completed"> · chưa xong</template>
       </p>
     </div>
@@ -75,21 +75,21 @@ svg {
 }
 .line {
   fill: none;
-  stroke: var(--px-blue);
+  stroke: var(--color-chart);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 .dot {
   fill: var(--color-surface-sunken);
-  stroke: var(--px-cyan);
+  stroke: var(--color-chart-hover);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 .dot.done {
-  fill: var(--px-cyan);
+  fill: var(--color-chart-hover);
 }
 .dot.on {
-  stroke: var(--px-yellow);
+  stroke: var(--color-highlight);
 }
 .hit {
   fill: transparent;

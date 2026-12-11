@@ -1,0 +1,44 @@
+/* Theme: Giáng sinh — generated from the contrast-checked token table; tests/themeContrast.test.ts re-checks it. */
+:root[data-theme='noel'] {
+  --t-bg: #1b2a4a;
+  --t-grid: #22345a;
+  --t-surface: #fff8ec;
+  --t-sunken: #14213b;
+  --t-field: #14213b;
+  --t-field-grid: #1b2a4a;
+  --t-text: #fff8ec;
+  --t-muted: #c3cde3;
+  --t-hl: #ffd166;
+  --t-info: #9fd3ff;
+  --t-ok: #7fe6d9;
+  --t-bad: #ffab8a;
+  --t-warm: #ffc98a;
+  --t-s-text: #1b2a4a;
+  --t-s-muted: #4d5b7a;
+  --t-s-hl: #a8292b;
+  --t-s-info: #1f5f99;
+  --t-s-ok: #0b6e73;
+  --t-s-bad: #b3401a;
+  --t-s-warm: #8a4b00;
+  --t-outline: #1b2a4a;
+  --t-dim: #3a4f80;
+  --t-shadow: #0d1528;
+  --t-focus: #ffd166;
+  --t-f-acc: #ffd166;
+  --t-f-ok: #7fe6d9;
+  --t-f-info: #9fd3ff;
+  --t-f-bad: #a8292b;
+  --t-f-neu: #2e4373;
+  --t-on-fill: #1b2a4a;
+  --t-on-bad: #fff8ec;
+  --t-on-neu: #fff8ec;
+  --t-chart: #7fb0ff;
+  --t-chart-hi: #ffd166;
+  --t-d1: #d63b3b;
+  --t-d2: #2e6f40;
+  --t-d3: #ffd166;
+  --t-d4: #fff8ec;
+  --t-on-shadow: #ffd166;
+  --t-on-shadow-alt: #9fd3ff;
+  --t-bar-bad: #ff8a8a;
+}

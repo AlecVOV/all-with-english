@@ -123,7 +123,7 @@ async function refreshBoard() {
       </div>
       <p class="code">
         <span class="code-label">Mã lớp</span>
-        <span class="code-value font-arcade">{{ classroom.code }}</span>
+        <span class="code-value font-arcade px-sunken">{{ classroom.code }}</span>
       </p>
       <PixelButton size="sm" variant="info" :to="`/battle/host?class=${classroom.id}`">⚔ Thi đấu</PixelButton>
       <PixelButton variant="danger" size="sm" :aria-label="`Xoá lớp ${classroom.name}`" @click="emit('delete')">Xoá lớp</PixelButton>
@@ -136,28 +136,28 @@ async function refreshBoard() {
         <PixelButton size="sm" variant="success" :aria-expanded="formOpen" @click="formOpen = !formOpen">+ Giao bài</PixelButton>
       </div>
 
-      <form v-if="formOpen" class="assign-form" @submit.prevent="assign">
+      <form v-if="formOpen" class="assign-form px-sunken" @submit.prevent="assign">
         <label class="field">
           <span>Bài học</span>
-          <select v-model="lessonId" class="px-select" required>
+          <select v-model="lessonId" class="px-select px-sunken" required>
             <option value="" disabled>Chọn bài…</option>
             <option v-for="l in lessons" :key="l.id" :value="l.id">{{ l.title }}</option>
           </select>
         </label>
         <label class="field">
           <span>Hạn (không bắt buộc)</span>
-          <input v-model="dueDate" type="date" class="px-select" />
+          <input v-model="dueDate" type="date" class="px-select px-sunken" />
         </label>
         <label class="field grow">
           <span>Ghi chú (không bắt buộc)</span>
-          <input v-model="note" type="text" maxlength="120" class="px-select" placeholder="Ví dụ: chơi chế độ 3 mạng" />
+          <input v-model="note" type="text" maxlength="120" class="px-select px-sunken" placeholder="Ví dụ: chơi chế độ 3 mạng" />
         </label>
         <PixelButton type="submit" variant="primary" :disabled="busy || !lessonId">Giao</PixelButton>
       </form>
 
       <p v-if="!assignments.length" class="muted">Chưa giao bài nào. Học sinh có mã lớp sẽ thấy bài được giao ở trang chủ.</p>
       <ul v-else class="assignments">
-        <li v-for="a in assignments" :key="a.id" class="assignment">
+        <li v-for="a in assignments" :key="a.id" class="assignment px-sunken">
           <div class="a-main">
             <button type="button" class="a-toggle" :aria-expanded="openId === a.id" @click="openId = openId === a.id ? null : a.id">
               <span aria-hidden="true">{{ openId === a.id ? '▼' : '►' }}</span>
@@ -182,7 +182,7 @@ async function refreshBoard() {
     <section class="block" :aria-label="`Bảng xếp hạng lớp ${classroom.name}`">
       <div class="block-head">
         <h4 class="block-title font-arcade">TOP 10</h4>
-        <button type="button" class="switch" role="switch" :aria-checked="!!classroom.showLeaderboard" :disabled="busy" @click="toggleBoard">
+        <button type="button" class="switch px-sunken" role="switch" :aria-checked="!!classroom.showLeaderboard" :disabled="busy" @click="toggleBoard">
           <span class="knob" aria-hidden="true" />
           <span>{{ classroom.showLeaderboard ? 'Học sinh đang thấy' : 'Đang ẩn với học sinh' }}</span>
         </button>
@@ -245,7 +245,7 @@ async function refreshBoard() {
   padding: var(--sp-2) var(--sp-3);
   background: var(--color-surface-sunken);
   border: 2px solid var(--color-border-dim);
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-md);
   letter-spacing: 4px;
 }
@@ -336,7 +336,7 @@ async function refreshBoard() {
   color: var(--color-text-muted);
 }
 .done-count .font-arcade {
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-sm);
 }
 .note {
@@ -360,13 +360,13 @@ async function refreshBoard() {
   text-align: center;
 }
 .tag.ok {
-  background: var(--color-success);
+  background: var(--color-fill-success);
 }
 .tag.mid {
   background: var(--color-accent);
 }
 .tag.no {
-  background: var(--px-mist);
+  background: var(--color-fill-info);
 }
 .switch {
   display: inline-flex;
@@ -385,7 +385,7 @@ async function refreshBoard() {
   position: relative;
   width: 36px;
   height: 20px;
-  background: var(--px-steel);
+  background: var(--color-border-dim);
   border: 2px solid var(--color-shadow);
 }
 .knob::after {
@@ -395,14 +395,14 @@ async function refreshBoard() {
   left: 2px;
   width: 12px;
   height: 12px;
-  background: var(--px-mist);
+  background: var(--color-text-muted);
 }
 .switch[aria-checked='true'] .knob {
-  background: var(--color-success);
+  background: var(--color-fill-success);
 }
 .switch[aria-checked='true'] .knob::after {
   left: 18px;
-  background: var(--px-paper);
+  background: var(--color-surface);
 }
 .board {
   list-style: none;
@@ -424,7 +424,7 @@ async function refreshBoard() {
 }
 .pts {
   margin-left: auto;
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-xs);
 }
 .link {

@@ -1,0 +1,148 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+/** An in-memory ChainMatch table with AppSync's conditional-update behaviour. */
+const db = vi.hoisted(() => ({ rows: new Map<string, any>(), calls: [] as string[] }));
+
+vi.mock('aws-amplify/data', () => ({
+  generateClient: () => ({
+    graphql: vi.fn((req: { query: string; variables: any }) => {
+      const q = req.query;
+      db.calls.push(q.match(/(query|mutation|subscription) (\w+)/)?.[2] ?? '?');
+      if (q.startsWith('subscription')) return { subscribe: () => ({ unsubscribe() {} }) };
+      return (async () => {
+        if (q.includes('getChainMatch')) return { data: { getChainMatch: db.rows.get(req.variables.id) ?? null } };
+        if (q.includes('listChainMatches')) {
+          const f = req.variables.filter;
+          const items = [...db.rows.values()].filter((r) => r.code === f.code.eq && r.status === f.status.eq);
+          return { data: { listChainMatches: { items, nextToken: null } } };
+        }
+        if (q.includes('createChainMatch')) {
+          const row = { ...req.variables.input, updatedAt: 't0' };
+          db.rows.set(row.id, row);
+          return { data: { createChainMatch: row } };
+        }
+        if (q.includes('updateChainMatch')) {
+          const { input, condition } = req.variables;
+          const row = db.rows.get(input.id);
+          const ok = !condition || Object.entries(condition).every(([k, c]: [string, any]) => row?.[k] === c.eq);
+          if (!ok) throw { errors: [{ errorType: 'DynamoDB:ConditionalCheckFailedException', message: 'The conditional request failed' }] };
+          Object.assign(row, input);
+          return { data: { updateChainMatch: { ...row } } };
+        }
+        throw new Error('unexpected ' + q);
+      })();
+    }),
+  }),
+}));
+vi.mock('aws-amplify/auth', () => ({ fetchAuthSession: vi.fn(async () => ({ tokens: undefined })), signIn: vi.fn(), confirmSignIn: vi.fn(), signOut: vi.fn() }));
+
+import { isConditionFailure, useChainMatch } from '../app/composables/useChainMatch';
+import { HEARTS, makeDictionary, playWord, reconcile, rowToState, statePatch, timeOut, wordPoints, type ChainState } from '../app/utils/wordChain';
+
+const dict = makeDictionary(['apple', 'email', 'lick', 'kick', 'knife', 'egg', 'gate']);
+const lesson = new Set(['email']);
+
+beforeEach(() => {
+  db.rows.clear();
+  db.calls = [];
+});
+
+describe('online room', () => {
+  it('A creates, B joins with the code, a third player cannot', async () => {
+    const api = useChainMatch();
+    const a = await api.createMatch({ nameA: ' An ', seconds: 15, wordSetId: 'L1' });
+    expect(a).toMatchObject({ nameA: 'An', status: 'waiting', turn: 'A', turnNo: 0, heartsA: HEARTS, heartsB: HEARTS });
+    const open = await api.findOpenMatch(a.code.toLowerCase());
+    expect(open?.id).toBe(a.id);
+    const b = await api.joinMatch(a.id, 'Bình', 15);
+    expect(b).toMatchObject({ nameB: 'Bình', status: 'playing' });
+    expect(Date.parse(b!.deadline!)).toBeGreaterThan(Date.now());
+    expect(await api.joinMatch(a.id, 'Chi', 15)).toBeNull();
+    expect(await api.findOpenMatch(a.code)).toBeNull();
+    expect(await api.findOpenMatch('??')).toBeNull();
+  });
+
+  it('a turn write only lands if the row is still at that turn', async () => {
+    const api = useChainMatch();
+    const m = await api.createMatch({ nameA: 'An', seconds: 15 });
+    await api.joinMatch(m.id, 'Bình', 15);
+    const s0 = rowToState(db.rows.get(m.id));
+    const r = playWord(s0, 'apple', dict, lesson);
+    expect(await api.writeTurn(m.id, 0, statePatch(r.state))).not.toBeNull();
+    // a second write based on the same old turn loses
+    expect(await api.writeTurn(m.id, 0, statePatch(timeOut(s0)))).toBeNull();
+    expect(db.rows.get(m.id).turnNo).toBe(1);
+  });
+
+  it('a missed turn costs one heart even if both devices notice it', async () => {
+    const api = useChainMatch();
+    const m = await api.createMatch({ nameA: 'An', seconds: 15 });
+    await api.joinMatch(m.id, 'Bình', 15);
+    const s = rowToState(db.rows.get(m.id)); // A to move, out of time
+    const both = await Promise.all([api.writeTurn(m.id, s.turnNo, statePatch(timeOut(s))), api.writeTurn(m.id, s.turnNo, statePatch(timeOut(s)))]);
+    expect(both.filter(Boolean)).toHaveLength(1);
+    expect(db.rows.get(m.id).heartsA).toBe(HEARTS - 1);
+    expect(db.rows.get(m.id).turn).toBe('B');
+  });
+
+  it('recognises a lost conditional write', () => {
+    expect(isConditionFailure({ errors: [{ errorType: 'DynamoDB:ConditionalCheckFailedException' }] })).toBe(true);
+    expect(isConditionFailure({ errors: [{ message: 'Unauthorized' }] })).toBe(false);
+    expect(isConditionFailure(new Error('x'))).toBe(false);
+  });
+});
+
+describe('checking the other device’s move', () => {
+  const start = (): ChainState => playWord(rowToState({ id: 'm', code: 'X', nameA: 'A', status: 'playing', chain: '[]', turn: 'A', turnNo: 0, heartsA: 3, heartsB: 3, scoreA: 0, scoreB: 0, seconds: 15 }), 'apple', dict, lesson).state;
+
+  it('accepts a valid move, lesson bonus included', () => {
+    const prev = start(); // B must start with "e"
+    const next = playWord(prev, 'email', dict, lesson).state;
+    expect(next.chain.at(-1)!.points).toBe(wordPoints('email', true));
+    expect(reconcile(prev, next, dict, lesson)).toEqual({ state: next, rejected: null });
+  });
+
+  it('drops a move that breaks the rules and takes a heart from its player', () => {
+    const prev = start();
+    const forged: ChainState = {
+      ...prev,
+      chain: [...prev.chain, { word: 'knife', by: 'B', points: 30, lesson: false }],
+      turn: 'A',
+      turnNo: prev.turnNo + 1,
+    };
+    const r = reconcile(prev, forged, dict, lesson);
+    expect(r.rejected).toEqual({ word: 'knife', by: 'B', reason: 'start' });
+    expect(r.state.chain).toEqual(prev.chain);
+    expect(r.state.hearts.B).toBe(HEARTS - 1);
+    expect(r.state.turn).toBe('B');
+    expect(r.state.turnNo).toBe(forged.turnNo + 1); // written back on top of the forged turn
+  });
+
+  it('drops made-up points and moves out of turn', () => {
+    const prev = start();
+    const greedy = playWord(prev, 'egg', dict, lesson).state;
+    greedy.chain[greedy.chain.length - 1] = { ...greedy.chain.at(-1)!, points: 999 };
+    expect(reconcile(prev, greedy, dict, lesson).rejected?.reason).toBe('points');
+    const outOfTurn: ChainState = { ...prev, chain: [...prev.chain, { word: 'egg', by: 'A', points: 16, lesson: false }], turnNo: prev.turnNo + 1 };
+    expect(reconcile(prev, outOfTurn, dict, lesson).rejected?.reason).toBe('start');
+  });
+
+  it('passes penalties through and ignores stale rows', () => {
+    const prev = start();
+    const penalty = timeOut(prev);
+    expect(reconcile(prev, penalty, dict, lesson).state).toEqual(penalty);
+    expect(reconcile(penalty, prev, dict, lesson).state).toEqual(penalty);
+  });
+
+  it('never writes a null winner (AppSync refused it for guests on the sandbox)', () => {
+    const s = playWord(start(), 'email', dict, lesson).state;
+    expect('winner' in statePatch(s)).toBe(false);
+    expect(statePatch({ ...s, winner: 'A' })).toMatchObject({ winner: 'A', status: 'ended' });
+  });
+
+  it('round-trips a state through the row fields', () => {
+    const s = playWord(start(), 'email', dict, lesson).state;
+    const row = { id: 'm', code: 'X', nameA: 'A', status: 'playing', turnNo: 0, seconds: 15, ...statePatch(s) } as never;
+    expect(rowToState(row)).toEqual(s);
+  });
+});

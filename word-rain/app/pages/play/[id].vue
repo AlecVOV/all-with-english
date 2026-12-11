@@ -56,6 +56,8 @@ function handleFinished(r: GameResult) {
     rule: r.rule,
     style: r.style,
     bossWon: !!r.boss?.won,
+    bossKind: r.boss?.kind,
+    wordSetId: wordSetId.value,
   });
   void saveForTeacher(r);
 }

@@ -1,0 +1,44 @@
+/* Theme: Lễ hội âm nhạc — generated from the contrast-checked token table; tests/themeContrast.test.ts re-checks it. */
+:root[data-theme='music'] {
+  --t-bg: #120d26;
+  --t-grid: #1a1336;
+  --t-surface: #1f1842;
+  --t-sunken: #0b0818;
+  --t-field: #0b0818;
+  --t-field-grid: #1a1336;
+  --t-text: #ffffff;
+  --t-muted: #c3bce6;
+  --t-hl: #ffe600;
+  --t-info: #00f5d4;
+  --t-ok: #7dff9a;
+  --t-bad: #ff6fb0;
+  --t-warm: #ffb36b;
+  --t-s-text: #ffffff;
+  --t-s-muted: #c3bce6;
+  --t-s-hl: #ffe600;
+  --t-s-info: #00f5d4;
+  --t-s-ok: #7dff9a;
+  --t-s-bad: #ff7ab8;
+  --t-s-warm: #ffb36b;
+  --t-outline: #ffffff;
+  --t-dim: #3d3270;
+  --t-shadow: #05030d;
+  --t-focus: #00f5d4;
+  --t-f-acc: #ffe600;
+  --t-f-ok: #7dff9a;
+  --t-f-info: #00f5d4;
+  --t-f-bad: #ff2e93;
+  --t-f-neu: #2e2563;
+  --t-on-fill: #120d26;
+  --t-on-bad: #120d26;
+  --t-on-neu: #ffffff;
+  --t-chart: #00f5d4;
+  --t-chart-hi: #ffe600;
+  --t-d1: #ff2e93;
+  --t-d2: #00f5d4;
+  --t-d3: #ffe600;
+  --t-d4: #ffffff;
+  --t-on-shadow: #ffe600;
+  --t-on-shadow-alt: #00f5d4;
+  --t-bar-bad: #ff2e93;
+}

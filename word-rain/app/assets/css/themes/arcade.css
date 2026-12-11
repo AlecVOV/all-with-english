@@ -1,0 +1,45 @@
+/* Theme: Arcade — generated from the contrast-checked token table; tests/themeContrast.test.ts re-checks it. */
+:root,
+:root[data-theme='arcade'] {
+  --t-bg: #171b36;
+  --t-grid: #0b0d1a;
+  --t-surface: #252c5c;
+  --t-sunken: #0b0d1a;
+  --t-field: #0b0d1a;
+  --t-field-grid: #171b36;
+  --t-text: #f4efe1;
+  --t-muted: #a9b0d6;
+  --t-hl: #ffd23f;
+  --t-info: #4fd1ee;
+  --t-ok: #7ce35b;
+  --t-bad: #ff5a6e;
+  --t-warm: #ff9e3d;
+  --t-s-text: #f4efe1;
+  --t-s-muted: #a9b0d6;
+  --t-s-hl: #ffd23f;
+  --t-s-info: #4fd1ee;
+  --t-s-ok: #7ce35b;
+  --t-s-bad: #ff7083;
+  --t-s-warm: #ff9e3d;
+  --t-outline: #f4efe1;
+  --t-dim: #3d4785;
+  --t-shadow: #05060d;
+  --t-focus: #ffd23f;
+  --t-f-acc: #ffd23f;
+  --t-f-ok: #7ce35b;
+  --t-f-info: #4fd1ee;
+  --t-f-bad: #b3142f;
+  --t-f-neu: #252c5c;
+  --t-on-fill: #0b0d1a;
+  --t-on-bad: #f4efe1;
+  --t-on-neu: #f4efe1;
+  --t-chart: #3a64e0;
+  --t-chart-hi: #4fd1ee;
+  --t-d1: #ffd23f;
+  --t-d2: #4fd1ee;
+  --t-d3: #ff5a6e;
+  --t-d4: #7ce35b;
+  --t-on-shadow: #ffd23f;
+  --t-on-shadow-alt: #4fd1ee;
+  --t-bar-bad: #ff5a6e;
+}

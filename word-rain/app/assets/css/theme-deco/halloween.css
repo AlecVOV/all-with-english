@@ -1,0 +1,28 @@
+/* Theme decoration: halloween (patterns, card frames, progress skin). Colors are the theme's own; text roles never change here. */
+:root[data-theme='halloween'] {
+  --pattern-stars: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128' shape-rendering='crispEdges'%3E%3Cg fill-opacity='0.5'%3E%3Crect x='10' y='12' width='2' height='2' fill='%236eeb83'/%3E%3Crect x='70' y='30' width='2' height='2' fill='%236eeb83'/%3E%3Crect x='40' y='70' width='2' height='2' fill='%236eeb83'/%3E%3Crect x='100' y='96' width='2' height='2' fill='%236eeb83'/%3E%3Crect x='20' y='100' width='2' height='2' fill='%236eeb83'/%3E%3Crect x='88' y='60' width='2' height='2' fill='%236eeb83'/%3E%3Crect x='52' y='14' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='50' y='16' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='52' y='16' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='54' y='16' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='52' y='18' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='16' y='52' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='14' y='54' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='16' y='54' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='18' y='54' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='16' y='56' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='112' y='10' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='110' y='12' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='112' y='12' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='114' y='12' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='112' y='14' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='66' y='104' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='64' y='106' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='66' y='106' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='68' y='106' width='2' height='2' fill='%23ff7518'/%3E%3Crect x='66' y='108' width='2' height='2' fill='%23ff7518'/%3E%3C/g%3E%3C/svg%3E");
+}
+/* a spider web in one corner of the spell-book page */
+:root[data-theme='halloween'] .px-panel.px-surface::after,
+:root[data-theme='halloween'] .card-face::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 56px;
+  height: 56px;
+  pointer-events: none;
+  opacity: 0.45;
+  background:
+    repeating-radial-gradient(circle at 100% 0, transparent 0 10px, #f4ede1 10px 11px),
+    linear-gradient(225deg, transparent 49%, #f4ede1 49% 51%, transparent 51%);
+  mask: radial-gradient(circle at 100% 0, #000 54px, transparent 55px);
+}
+/* a bubbling potion */
+:root[data-theme='halloween'] .px-progress .cell.on {
+  background:
+    radial-gradient(circle at 30% 35%, #d9ffe0 1px, transparent 2px),
+    radial-gradient(circle at 70% 65%, #d9ffe0 1px, transparent 2px),
+    #6eeb83;
+  box-shadow: none;
+}

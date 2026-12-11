@@ -1,0 +1,170 @@
+import { generateClient } from 'aws-amplify/data';
+import type { Schema } from '../../amplify/data/resource';
+import { newRecordId } from '../utils/mutationBatch';
+import { HEARTS, type MatchRow } from '../utils/wordChain';
+import { generateClassCode, normalizeClassCode } from './useClassrooms';
+import { dataAuth } from './useTeacher';
+
+/**
+ * Online word chain between two players (ChainMatch, see
+ * amplify/data/resource.ts ∆). No account needed. Every turn write is
+ * conditional on turnNo: when both devices notice a missed turn, only the
+ * first write counts. Synced by subscription, with polling as a safety net
+ * and as the fallback when WebSockets are blocked.
+ *
+ * Like useBattle, every mutation selects all fields so subscribers get them.
+ */
+const client = generateClient<Schema>();
+
+const F = 'id code nameA nameB status chain turn turnNo deadline heartsA heartsB scoreA scoreB seconds wordSetId winner createdAt updatedAt';
+const GET = `query GetChainMatch($id: ID!) { getChainMatch(id: $id) { ${F} } }`;
+const LIST = `query ListChainMatches($filter: ModelChainMatchFilterInput, $limit: Int, $nextToken: String) {
+  listChainMatches(filter: $filter, limit: $limit, nextToken: $nextToken) { items { ${F} } nextToken } }`;
+const CREATE = `mutation CreateChainMatch($input: CreateChainMatchInput!) { createChainMatch(input: $input) { ${F} } }`;
+const UPDATE = `mutation UpdateChainMatch($input: UpdateChainMatchInput!, $condition: ModelChainMatchConditionInput) {
+  updateChainMatch(input: $input, condition: $condition) { ${F} } }`;
+const ON_UPDATE = `subscription OnUpdateChainMatch($filter: ModelSubscriptionChainMatchFilterInput) { onUpdateChainMatch(filter: $filter) { ${F} } }`;
+
+const SAFETY_POLL_MS = 8000;
+const FALLBACK_POLL_MS = 2500;
+
+function errorsOf(e: unknown): Array<{ message?: string; errorType?: string }> {
+  const errs = (e as { errors?: Array<{ message?: string; errorType?: string }> })?.errors;
+  return Array.isArray(errs) ? errs : [];
+}
+
+/** The write lost the race (someone else changed the row first). */
+export function isConditionFailure(e: unknown): boolean {
+  return errorsOf(e).some((x) => /ConditionalCheckFailed|conditional request failed/i.test(`${x.errorType ?? ''} ${x.message ?? ''}`));
+}
+
+function messageOf(e: unknown): string {
+  const errs = errorsOf(e);
+  if (errs.length) return errs.map((x) => x.message).join(', ');
+  return (e as Error)?.message ?? String(e);
+}
+
+async function gql<T>(query: string, variables: object): Promise<T> {
+  const auth = await dataAuth();
+  const res = (await client.graphql({ query, variables, ...auth })) as { data: T };
+  return res.data;
+}
+
+export function useChainMatch() {
+  async function getMatch(id: string): Promise<MatchRow | null> {
+    return (await gql<{ getChainMatch: MatchRow | null }>(GET, { id })).getChainMatch;
+  }
+
+  /** A room still waiting for its second player, by code. */
+  async function findOpenMatch(typed: string): Promise<MatchRow | null> {
+    const code = normalizeClassCode(typed);
+    if (!code) return null;
+    let nextToken: string | null = null;
+    do {
+      const d: { listChainMatches: { items: MatchRow[]; nextToken: string | null } } = await gql(LIST, {
+        filter: { code: { eq: code }, status: { eq: 'waiting' } },
+        limit: 1000,
+        nextToken,
+      });
+      if (d.listChainMatches.items[0]) return d.listChainMatches.items[0];
+      nextToken = d.listChainMatches.nextToken;
+    } while (nextToken);
+    return null;
+  }
+
+  async function createMatch(input: { nameA: string; seconds: number; wordSetId?: string | null }): Promise<MatchRow> {
+    const row = {
+      id: newRecordId(),
+      code: generateClassCode(),
+      nameA: input.nameA.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 40),
+      status: 'waiting',
+      chain: '[]',
+      turn: 'A',
+      turnNo: 0,
+      heartsA: HEARTS,
+      heartsB: HEARTS,
+      scoreA: 0,
+      scoreB: 0,
+      seconds: input.seconds,
+      wordSetId: input.wordSetId || null,
+    };
+    try {
+      return (await gql<{ createChainMatch: MatchRow }>(CREATE, { input: row })).createChainMatch;
+    } catch (e) {
+      throw new Error(`Không tạo được phòng (${messageOf(e)})`);
+    }
+  }
+
+  /** Take the second seat. Null when someone else got it first. A moves first. */
+  async function joinMatch(id: string, nameB: string, seconds: number): Promise<MatchRow | null> {
+    const input = {
+      id,
+      nameB: nameB.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 40),
+      status: 'playing',
+      deadline: new Date(Date.now() + seconds * 1000).toISOString(),
+    };
+    try {
+      return (await gql<{ updateChainMatch: MatchRow }>(UPDATE, { input, condition: { status: { eq: 'waiting' } } })).updateChainMatch;
+    } catch (e) {
+      if (isConditionFailure(e)) return null;
+      throw new Error(`Không vào được phòng (${messageOf(e)})`);
+    }
+  }
+
+  /**
+   * Write a turn (move, penalty or correction) only if the row is still at
+   * `expectedTurnNo`. Null when another write got there first: the
+   * subscription brings the winning state.
+   */
+  async function writeTurn(id: string, expectedTurnNo: number, patch: Record<string, unknown>): Promise<MatchRow | null> {
+    try {
+      const d = await gql<{ updateChainMatch: MatchRow }>(UPDATE, { input: { id, ...patch }, condition: { turnNo: { eq: expectedTurnNo } } });
+      return d.updateChainMatch;
+    } catch (e) {
+      if (isConditionFailure(e)) return null;
+      throw new Error(messageOf(e));
+    }
+  }
+
+  /** Keep `onChange` fed with the room's latest row until stop() is called. */
+  function watchMatch(id: string, onChange: (row: MatchRow) => void): () => void {
+    let stopped = false;
+    let sub: { unsubscribe: () => void } | null = null;
+    let poll: ReturnType<typeof setInterval> | null = null;
+    let lastTurnNo = -1;
+    let lastStatus = '';
+    const push = (row: MatchRow | null) => {
+      if (stopped || !row) return;
+      // older copies arriving late (poll vs subscription) are dropped
+      if (row.turnNo < lastTurnNo || (row.turnNo === lastTurnNo && row.status === lastStatus)) return;
+      lastTurnNo = row.turnNo;
+      lastStatus = row.status;
+      onChange(row);
+    };
+    const refresh = () => getMatch(id).then(push, () => {});
+    const startPolling = (ms: number) => {
+      if (poll) clearInterval(poll);
+      poll = setInterval(refresh, ms);
+    };
+    void refresh();
+    startPolling(SAFETY_POLL_MS);
+    void dataAuth().then((auth) => {
+      if (stopped) return;
+      try {
+        const obs = client.graphql({ query: ON_UPDATE, variables: { filter: { id: { eq: id } } }, ...auth }) as unknown as {
+          subscribe: (o: { next: (v: { data: { onUpdateChainMatch: MatchRow } }) => void; error: () => void }) => { unsubscribe: () => void };
+        };
+        sub = obs.subscribe({ next: (v) => push(v?.data?.onUpdateChainMatch), error: () => startPolling(FALLBACK_POLL_MS) });
+      } catch {
+        startPolling(FALLBACK_POLL_MS);
+      }
+    });
+    return () => {
+      stopped = true;
+      sub?.unsubscribe();
+      if (poll) clearInterval(poll);
+    };
+  }
+
+  return { getMatch, findOpenMatch, createMatch, joinMatch, writeTurn, watchMatch };
+}

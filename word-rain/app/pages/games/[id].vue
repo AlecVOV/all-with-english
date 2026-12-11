@@ -12,6 +12,7 @@ const GAMES = computed(() => [
   { to: `/play/${wordSetId.value}`, name: 'WORD RAIN', vi: 'Từ rơi', desc: 'Gõ từ trước khi nó chạm đất, cuối bài đánh boss.', tone: 'rain' },
   { to: `/match/${wordSetId.value}`, name: 'MATCH', vi: 'Ghép cặp', desc: 'Lật thẻ, ghép từ tiếng Anh với nghĩa của nó.', tone: 'match' },
   { to: `/spell/${wordSetId.value}`, name: 'SPELL', vi: 'Điền chữ', desc: 'Từ bị che mất vài chữ cái, gõ lại cả từ.', tone: 'spell' },
+  { to: `/chain?lesson=${wordSetId.value}`, name: 'CHAIN', vi: 'Nối từ', desc: 'Nối từ với máy hoặc với bạn. Từ trong bài được ×2 điểm.', tone: 'chain' },
   { to: `/review/${wordSetId.value}`, name: 'CARDS', vi: 'Flashcard', desc: 'Lật thẻ ôn từ và nghĩa, nghe phát âm.', tone: 'cards' },
   {
     to: `/review/${wordSetId.value}?due=1`,
@@ -39,7 +40,7 @@ onMounted(async () => {
       <p class="lead"><span class="font-arcade num">{{ words.length }}</span> từ · chọn một trò để luyện</p>
       <ul class="games">
         <li v-for="g in GAMES" :key="g.to">
-          <NuxtLink :to="g.to" class="game" :class="g.tone">
+          <NuxtLink :to="g.to" class="game px-surface" :class="g.tone">
             <span class="name font-arcade" aria-hidden="true">{{ g.name }}</span>
             <span class="vi">{{ g.vi }}</span>
             <span class="desc">{{ g.desc }}</span>
@@ -86,7 +87,7 @@ onMounted(async () => {
 }
 .game:hover,
 .game:focus-visible {
-  background: var(--px-steel);
+  filter: brightness(0.94);
 }
 .game:active {
   transform: translate(4px, 4px);
@@ -96,19 +97,22 @@ onMounted(async () => {
   font-size: var(--fs-arcade-md);
 }
 .rain .name {
-  color: var(--px-yellow);
+  color: var(--color-highlight);
 }
 .match .name {
-  color: var(--px-cyan);
+  color: var(--color-info);
 }
 .spell .name {
-  color: var(--px-lime);
+  color: var(--color-success);
 }
 .cards .name {
-  color: var(--px-orange);
+  color: var(--color-warm);
+}
+.chain .name {
+  color: var(--color-info);
 }
 .today .name {
-  color: var(--px-red);
+  color: var(--color-danger);
 }
 .vi {
   font-size: var(--fs-lg);

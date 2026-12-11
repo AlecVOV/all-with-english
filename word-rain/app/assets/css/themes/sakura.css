@@ -1,0 +1,45 @@
+/* Theme: Hoa anh đào — generated from the contrast-checked token table; tests/themeContrast.test.ts re-checks it. */
+:root[data-theme='sakura'] {
+  --t-bg: #fadadd;
+  --t-grid: #f5ccd1;
+  --t-surface: #fff9f5;
+  --t-sunken: #f6c9cf;
+  --t-field: #fff2f3;
+  --t-field-grid: #fadadd;
+  --t-text: #5e433a;
+  --t-muted: #6f4d45;
+  --t-hl: #a8302a;
+  --t-info: #1a5590;
+  --t-ok: #26632b;
+  --t-bad: #a31515;
+  --t-warm: #8a4500;
+  --t-s-text: #5e433a;
+  --t-s-muted: #7a5a51;
+  --t-s-hl: #a8302a;
+  --t-s-info: #1f5f99;
+  --t-s-ok: #26632b;
+  --t-s-bad: #a31515;
+  --t-s-warm: #8a4500;
+  --t-outline: #5e433a;
+  --t-dim: #e3a9b3;
+  --t-shadow: #5e433a;
+  --t-focus: #a8302a;
+  --t-f-acc: #f2849e;
+  --t-f-ok: #a9dba0;
+  --t-f-info: #a8d4ff;
+  --t-f-bad: #a8302a;
+  --t-f-neu: #fff0e6;
+  --t-on-fill: #3d2a24;
+  --t-on-bad: #fff9f5;
+  --t-on-neu: #3d2a24;
+  --t-chart: #b03a5b;
+  --t-chart-hi: #5e433a;
+  --t-d1: #f2849e;
+  --t-d2: #c83e37;
+  --t-d3: #5e433a;
+  --t-d4: #ffffff;
+  --t-on-shadow: #ffe8c2;
+  --t-on-shadow-alt: #fadadd;
+  --t-bar-bad: #f2849e;
+  color-scheme: light;
+}

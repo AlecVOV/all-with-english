@@ -1,0 +1,44 @@
+/* Theme: Trung Thu — generated from the contrast-checked token table; tests/themeContrast.test.ts re-checks it. */
+:root[data-theme='trungthu'] {
+  --t-bg: #1a2350;
+  --t-grid: #212b5e;
+  --t-surface: #fff6e0;
+  --t-sunken: #121a3d;
+  --t-field: #121a3d;
+  --t-field-grid: #1a2350;
+  --t-text: #fff6e0;
+  --t-muted: #c7cdeb;
+  --t-hl: #ffd45c;
+  --t-info: #3fc1c9;
+  --t-ok: #9be7a0;
+  --t-bad: #ffab9e;
+  --t-warm: #ff9f1c;
+  --t-s-text: #1a2350;
+  --t-s-muted: #4e557a;
+  --t-s-hl: #b0281f;
+  --t-s-info: #126a70;
+  --t-s-ok: #26632b;
+  --t-s-bad: #a8281f;
+  --t-s-warm: #8f4a00;
+  --t-outline: #1a2350;
+  --t-dim: #3a4790;
+  --t-shadow: #0b1028;
+  --t-focus: #ffd45c;
+  --t-f-acc: #ffd45c;
+  --t-f-ok: #9be7a0;
+  --t-f-info: #3fc1c9;
+  --t-f-bad: #a8281f;
+  --t-f-neu: #2a356e;
+  --t-on-fill: #1a2350;
+  --t-on-bad: #fff6e0;
+  --t-on-neu: #fff6e0;
+  --t-chart: #3fc1c9;
+  --t-chart-hi: #ffd45c;
+  --t-d1: #ffd45c;
+  --t-d2: #e03c31;
+  --t-d3: #ff9f1c;
+  --t-d4: #3fc1c9;
+  --t-on-shadow: #ffd45c;
+  --t-on-shadow-alt: #3fc1c9;
+  --t-bar-bad: #ff7a6e;
+}

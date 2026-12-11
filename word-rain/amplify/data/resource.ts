@@ -13,6 +13,7 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
  * | Assignment | read                     | read; own: everything (†)   | everything    |
  * | Battle     | read (+ subscribe)       | own: everything (†)         | everything    |
  * | BattlePlayer | create, read, update   | read, delete                | read, delete  |
+ * | ChainMatch | create, read, update     | everything (∆)              | everything    |
  *
  * (*) Editing a lesson replaces its words (delete old, create new), so guests
  *     keep delete on Word; only deleting a whole lesson needs a teacher.
@@ -26,6 +27,12 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
  *     their own BattlePlayer row (score). Battle.questions holds meanings and
  *     a SHA-256 of each answer, never the English word itself. Like
  *     GameResult, a guest could tamper with any player row: it is a game.
+ * (∆) Online word chain (nối từ PK) between two players, no account needed.
+ *     Both devices check every move with the same rules and word list
+ *     (app/utils/wordChain.ts) and reject an invalid one. Writes are
+ *     conditional on turnNo, so a missed turn is penalised once even if both
+ *     devices notice it. Teachers may play too (signed-in devices call as
+ *     userPool), and may delete rooms. Like Battle: no PITR, it is a game.
  * (‡) GameResult.teacher is copied from the class's owner when a student
  *     saves a round, so each teacher reads only their classes' results.
  *     A guest can write any value there (guest rules do not check owner
@@ -134,6 +141,34 @@ const schema = a.schema({
       allow.guest().to(['create', 'read', 'update']),
       allow.groups(['teachers', 'admins']).to(['read', 'delete']),
     ]),
+
+  /** An online word-chain duel (∆): the room two players share by code. */
+  ChainMatch: a
+    .model({
+      code: a.string().required(),
+      nameA: a.string().required(),
+      nameB: a.string(),
+      /** waiting | playing | ended */
+      status: a.string().required(),
+      /** [{ word, by, points, lesson }] */
+      chain: a.json().required(),
+      /** 'A' | 'B' */
+      turn: a.string().required(),
+      /** bumps on every move or penalty; writes are conditional on it */
+      turnNo: a.integer().required(),
+      /** when the player to move runs out of time */
+      deadline: a.datetime(),
+      heartsA: a.integer().required(),
+      heartsB: a.integer().required(),
+      scoreA: a.integer().required(),
+      scoreB: a.integer().required(),
+      seconds: a.integer().required(),
+      /** the lesson whose words score double (both sides load it) */
+      wordSetId: a.id(),
+      /** 'A' | 'B' */
+      winner: a.string(),
+    })
+    .authorization((allow) => [allow.guest().to(['create', 'read', 'update']), allow.groups(['teachers', 'admins'])]),
 
   GameResult: a
     .model({
