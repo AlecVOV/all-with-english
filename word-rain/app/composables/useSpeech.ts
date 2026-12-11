@@ -37,9 +37,13 @@ synth()?.getVoices();
 export function useSpeech() {
   const { soundOn, speakOn, volume } = useSettings();
 
-  function speak(text: string) {
+  /**
+   * `force`: speak even with the VOICE toggle off; the listening game needs
+   * the words read out. Sound off still means silence.
+   */
+  function speak(text: string, { force = false }: { force?: boolean } = {}) {
     const s = synth();
-    if (!s || !soundOn.value || !speakOn.value || volume.value === 0 || document.hidden || !text.trim()) return;
+    if (!s || !soundOn.value || (!speakOn.value && !force) || volume.value === 0 || document.hidden || !text.trim()) return;
     const voice = pickEnglishVoice(s.getVoices());
     if (!voice) return;
     const u = new SpeechSynthesisUtterance(text);
@@ -61,5 +65,11 @@ export function useSpeech() {
     return synth() !== null;
   }
 
-  return { speak, stop, supported };
+  /** Whether an English voice is available right now (the list can fill in late). */
+  function hasEnglishVoice() {
+    const s = synth();
+    return !!s && pickEnglishVoice(s.getVoices()) !== null;
+  }
+
+  return { speak, stop, supported, hasEnglishVoice };
 }

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import {
+  blankMask,
   blockMask,
   isPrefixMatch,
+  LIFE_POINTS,
   LIVES,
   pickChoices,
   SPEED_LABELS,
@@ -11,8 +13,9 @@ import {
   type GameStyle,
   type GameSpeed,
   type GameWord,
+  type PowerType,
 } from '../composables/useGameState';
-import { BOSS_SECONDS, pickBossWords, type BossOutcome } from '../composables/useBoss';
+import { BOSS_NAMES, BOSS_SECONDS, bossKindFor, pickBossWords, type BossOutcome } from '../composables/useBoss';
 
 const props = defineProps<{
   words: GameWord[];
@@ -57,11 +60,17 @@ const STYLE_KEY = 'wordrain:style';
 const STYLE_OPTIONS: { value: GameStyle; label: string; hint: string }[] = [
   { value: 'type', label: 'Gõ từ', hint: 'Từ rơi hiện nghĩa tiếng Việt, gõ từ tiếng Anh.' },
   { value: 'reverse', label: 'Chọn nghĩa', hint: 'Từ rơi hiện tiếng Anh, bấm đúng nghĩa (phím 1–4).' },
+  {
+    value: 'listen',
+    label: 'Nghe chép',
+    hint: 'Máy đọc từ thấp nhất, gõ lại đúng chính tả. Nghe lại: bấm 🔊, bấm vào khối, hoặc Enter khi ô trống.',
+  },
 ];
 
 function loadSavedStyle(): GameStyle {
   try {
-    if (localStorage.getItem(STYLE_KEY) === 'reverse') return 'reverse';
+    const saved = localStorage.getItem(STYLE_KEY);
+    if (saved === 'reverse' || saved === 'listen') return saved;
   } catch {
     // storage unavailable — default style
   }
@@ -108,6 +117,10 @@ const ruleHint = computed(() => RULE_OPTIONS.find((r) => r.value === selectedRul
 const selectedStyle = ref<GameStyle>(loadSavedStyle());
 const styleHint = computed(() => STYLE_OPTIONS.find((s) => s.value === selectedStyle.value)?.hint ?? '');
 const reverse = computed(() => selectedStyle.value === 'reverse');
+const listen = computed(() => selectedStyle.value === 'listen');
+/** The listening game needs text-to-speech and sound. */
+const canListen = speech.supported();
+const { soundOn } = useSettings();
 
 // ---------- boss phase ----------
 
@@ -121,6 +134,7 @@ const paused = computed(() => game.isPaused.value || boss.paused.value);
 const bossSecondsLeft = computed(() => Math.ceil(boss.timeLeft.value));
 const bossBonus = computed(() => (boss.status.value === 'won' ? (boss.outcome()?.bonus ?? 0) : 0));
 const bossHurt = ref(false);
+const bossKind = computed(() => bossKindFor(props.words));
 /** the word the time ran out on, shown with its answer */
 const bossMissed = computed(() => (boss.status.value === 'lost' ? (boss.words.value[boss.index.value] ?? null) : null));
 const bossRef = ref<HTMLElement | null>(null);
@@ -163,6 +177,14 @@ function endBoss(won: boolean) {
     }, 300);
   }
 }
+
+// listening: each boss word is read out too (its meaning stays hidden)
+watch(
+  () => (bossIntro.value ? null : boss.current.value?.id),
+  (id) => {
+    if (id && listen.value) sayLater(boss.current.value!.term, 300);
+  },
+);
 
 // beep for each of the last 3 seconds
 watch(bossSecondsLeft, (now, before) => {
@@ -252,6 +274,38 @@ watch(
   },
 );
 
+// ---------- listening: read the lowest word aloud ----------
+
+let sayTimer: ReturnType<typeof setTimeout> | null = null;
+/** the first word was already read by startGame() */
+let skipNextSay = false;
+/** Read a word for the listening game (after a short gap, so a hit's own word is heard first). */
+function sayLater(term: string, delayMs = 0) {
+  if (sayTimer) clearTimeout(sayTimer);
+  sayTimer = setTimeout(() => {
+    sayTimer = null;
+    speech.speak(term, { force: true });
+  }, delayMs);
+}
+
+/** The word to hear now: the boss word, or the lowest falling one. */
+function sayAgain() {
+  const term = bossPhase.value ? boss.current.value?.term : lowest.value?.term;
+  if (term) sayLater(term);
+}
+
+watch(
+  () => lowest.value?.fallId,
+  (now, before) => {
+    if (!listen.value || !game.isRunning.value || game.isPaused.value || !lowest.value) return;
+    if (skipNextSay) {
+      skipNextSay = false;
+      return;
+    }
+    sayLater(lowest.value.term, before === undefined ? 0 : 700);
+  },
+);
+
 function handleChoice(meaning: string | undefined) {
   if (meaning === undefined || !lowest.value) return;
   const before = game.multiplier.value;
@@ -278,7 +332,8 @@ const masks = computed(() => {
   const out = new Map<number, string>();
   if (reverse.value) return out;
   for (const w of game.falling.value) {
-    const m = blockMask(w.term, w.y, typed.value, targetId.value === w.fallId);
+    // listening: the blanks are all the block shows, so they are always there
+    const m = blockMask(w.term, w.y, typed.value, targetId.value === w.fallId) ?? (listen.value ? blankMask(w.term) : null);
     if (m !== null) out.set(w.fallId, m);
   }
   return out;
@@ -437,7 +492,7 @@ function fireAt(hit: FallingWord, gain: number) {
     len: Math.hypot(cx - p.x, cy - p.y),
     angle: (Math.atan2(cy - p.y, cx - p.x) * 180) / Math.PI,
   });
-  ghosts.value.push({ id, ...box, text: reverse.value ? hit.term : hit.meaning });
+  ghosts.value.push({ id, ...box, text: reverse.value || listen.value ? hit.term : hit.meaning });
   sound.shoot();
   finishHoldUntil = performance.now() + SHOT_TRAVEL_MS + 350;
 
@@ -450,6 +505,44 @@ function fireAt(hit: FallingWord, gain: number) {
     shots.value = shots.value.filter((sh) => sh.id !== id);
   }, 300);
 }
+
+// ---------- power-ups ----------
+
+const POWER_BADGE: Record<PowerType, string> = { freeze: 'ICE', double: 'x2', life: '1UP', bomb: 'BOMB' };
+const powerToast = ref<{ id: number; text: string; type: PowerType } | null>(null);
+const boom = ref(false);
+watch(
+  () => game.lastPower.value?.id,
+  () => {
+    const p = game.lastPower.value;
+    if (!p) return;
+    sound.power(p.type);
+    const text =
+      p.type === 'freeze'
+        ? 'FREEZE!'
+        : p.type === 'double'
+          ? 'x2 POINTS!'
+          : p.type === 'life'
+            ? game.lives.value !== null
+              ? '+1 LIFE!'
+              : `+${LIFE_POINTS} BONUS!`
+            : 'BOOM!';
+    powerToast.value = { id: p.id, text, type: p.type };
+    setTimeout(() => {
+      if (powerToast.value?.id === p.id) powerToast.value = null;
+    }, 1400);
+    if (p.type === 'bomb') {
+      boom.value = true;
+      setTimeout(() => (boom.value = false), 250);
+    }
+  },
+);
+const POWER_SAY: Record<PowerType, string> = {
+  freeze: 'Đóng băng: từ ngừng rơi trong 5 giây',
+  double: 'Nhân đôi điểm trong 10 giây',
+  life: 'Thêm mạng',
+  bomb: 'Bom: dọn sạch màn hình, các từ quay lại hàng chờ',
+};
 
 // Ground flash is capped well under 3 flashes per second (WCAG 2.3.1).
 const groundFlash = ref(false);
@@ -619,7 +712,12 @@ function startGame(speed: GameSpeed) {
   sound.unlock();
   sound.start();
   music.setScene('game');
-  game.start(props.words, speed, { rule: selectedRule.value });
+  game.start(props.words, speed, { rule: selectedRule.value, powerUps: true });
+  // iOS only lets speech start from a tap: say the first word right here
+  if (listen.value && lowest.value) {
+    skipNextSay = true;
+    speech.speak(lowest.value.term, { force: true });
+  }
   startLoop();
   nextTick(() => {
     observeField();
@@ -628,6 +726,10 @@ function startGame(speed: GameSpeed) {
 }
 
 function handleSubmit() {
+  if (listen.value && !typed.value.trim()) {
+    sayAgain();
+    return;
+  }
   if (bossPhase.value) {
     submitBoss();
     return;
@@ -693,6 +795,7 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect();
   stopLoop();
   if (bossIntroTimer) clearTimeout(bossIntroTimer);
+  if (sayTimer) clearTimeout(sayTimer);
   boss.reset();
   game.reset();
   music.setScene('menu');
@@ -730,12 +833,15 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           :key="opt.value"
           :variant="opt.value === selectedStyle ? 'info' : 'secondary'"
           :aria-pressed="opt.value === selectedStyle"
+          :disabled="opt.value === 'listen' && !canListen"
           @click="chooseStyle(opt.value)"
         >
           {{ opt.label }}
         </PixelButton>
       </div>
       <p id="style-hint" class="hint">{{ styleHint }}</p>
+      <p v-if="!canListen" class="hint">Trình duyệt này không đọc được tiếng Anh nên chưa chơi được "Nghe chép".</p>
+      <p v-else-if="listen && !soundOn" class="hint warn">Đang tắt âm thanh: bật nút loa ở góc trên để nghe được từ.</p>
       <p id="speed-label" class="speed-label">Chọn tốc độ rơi:</p>
       <div class="speed-options" role="group" aria-labelledby="speed-label">
         <PixelButton
@@ -749,6 +855,13 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
         </PixelButton>
       </div>
       <p class="hint">Các lựa chọn được nhớ cho lần sau.</p>
+      <p class="hint powers-hint">
+        Từ <span class="gold">vàng</span> là vật phẩm:
+        <span class="badge-inline font-arcade">ICE</span> đóng băng,
+        <span class="badge-inline font-arcade">x2</span> nhân đôi điểm,
+        <span class="badge-inline font-arcade">1UP</span> thêm mạng,
+        <span class="badge-inline font-arcade">BOMB</span> dọn màn. Cuối bài có BOSS!
+      </p>
       <!-- extra actions from the page, e.g. the share button -->
       <slot name="attract" />
     </PixelPanel>
@@ -764,6 +877,12 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           </p>
           <p class="stat"><span class="k">MISS</span> <span class="v miss">{{ pad(game.misses.value, 2) }}</span></p>
           <p class="stat"><span class="k">LEFT</span> <span class="v">{{ pad(left, 2) }}</span></p>
+          <p v-if="game.freezeLeft.value > 0" class="stat power-chip ice">
+            ICE <span class="v">{{ Math.ceil(game.freezeLeft.value) }}</span>
+          </p>
+          <p v-if="game.doubleLeft.value > 0" class="stat power-chip double">
+            x2 <span class="v">{{ Math.ceil(game.doubleLeft.value) }}</span>
+          </p>
           <p v-if="game.lives.value !== null" class="stat lives">
             <span class="k">LIFE</span>
             <span class="hearts" aria-hidden="true">
@@ -819,7 +938,11 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
         </div>
       </div>
 
-      <div ref="fieldRef" class="field" :class="{ shaking: fieldShake, crt: fxOn, reverse: reverse && !bossPhase, 'boss-on': bossPhase }">
+      <div
+        ref="fieldRef"
+        class="field"
+        :class="{ shaking: fieldShake, crt: fxOn, reverse: reverse && !bossPhase, 'boss-on': bossPhase, frozen: game.freezeLeft.value > 0, boom }"
+      >
         <div class="rain" aria-hidden="true" />
 
         <div
@@ -830,11 +953,21 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
             match: matchingIds.has(w.fallId),
             target: targetId === w.fallId,
             danger: w.y > 75,
+            golden: !!w.power,
+            listen,
+            speaking: listen && lowest?.fallId === w.fallId,
           }"
           :data-fall-id="w.fallId"
           :style="{ left: w.x + '%', transform: `translate(-${w.x}%, ${yToPx(w.y)}px)` }"
+          @click="listen && speech.speak(w.term, { force: true })"
         >
-          <span class="meaning" :class="{ term: reverse }">{{ reverse ? w.term : w.meaning }}</span>
+          <span v-if="w.power" class="badge font-arcade" :title="POWER_SAY[w.power]">{{ POWER_BADGE[w.power] }}</span>
+          <span v-if="listen" class="speaker" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="20" height="20" shape-rendering="crispEdges">
+              <path fill="currentColor" d="M1 6h3v4H1zM4 5h2v6H4zM6 3h2v10H6zM8 1h2v14H8zM12 5h1v6h-1zM14 3h1v10h-1z" />
+            </svg>
+          </span>
+          <span v-else class="meaning" :class="{ term: reverse }">{{ reverse ? w.term : w.meaning }}</span>
           <!-- typed letters + one blank per letter left ("ap___"); first letter as a hint low down ("a____") -->
           <span v-if="masks.has(w.fallId)" class="mask font-arcade" :class="{ hint: targetId !== w.fallId }" aria-hidden="true">{{ masks.get(w.fallId) }}</span>
         </div>
@@ -863,10 +996,15 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           <span v-if="b.gain > 0" class="plus font-arcade" :class="{ combo: b.gain > 1 }">+{{ b.gain }}</span>
         </div>
 
+        <p v-if="powerToast" :key="powerToast.id" class="power-toast font-arcade" :class="powerToast.type" aria-hidden="true">
+          {{ powerToast.text }}
+        </p>
+        <p class="sr-only" aria-live="polite">{{ powerToast ? POWER_SAY[powerToast.type] : '' }}</p>
+
         <!-- ===== boss fight ===== -->
         <div v-if="bossPhase" class="boss-zone">
           <div class="boss-hp" aria-hidden="true">
-            <span class="hp-k font-arcade">BOSS</span>
+            <span class="hp-k font-arcade">{{ BOSS_NAMES[bossKind] }}</span>
             <span class="hp-bar">
               <span v-for="n in boss.words.value.length" :key="n" class="hp-cell" :class="{ on: n > boss.defeated.value }" />
             </span>
@@ -878,17 +1016,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
             :class="{ hurt: bossHurt, dead: boss.status.value === 'won', gone: boss.status.value === 'lost', intro: bossIntro }"
             aria-hidden="true"
           >
-            <svg viewBox="0 0 24 18" shape-rendering="crispEdges">
-              <path fill="var(--px-slate)" d="M7 0h10v1H7zM4 1h16v1H4zM2 2h20v8H2zM0 4h2v5H0zM22 4h2v5h-2zM3 10h18v1H3z" />
-              <path fill="var(--px-mist)" d="M8 1h6v1H8zM5 2h3v1H5z" />
-              <path fill="var(--px-steel)" d="M2 9h20v1H2zM3 10h18v1H3z" />
-              <path fill="var(--px-ink)" d="M5 3h2v1H5zM7 4h2v1H7zM17 3h2v1h-2zM15 4h2v1h-2zM8 7h8v3H8z" />
-              <path fill="var(--px-red)" d="M6 5h3v2H6zM15 5h3v2h-3z" />
-              <path fill="var(--px-yellow)" d="M8 5h1v1H8zM15 5h1v1h-1z" />
-              <path fill="var(--px-paper)" d="M9 7h1v1H9zM11 7h1v1h-1zM13 7h1v1h-1zM10 9h1v1h-1zM12 9h1v1h-1zM14 9h1v1h-1z" />
-              <path class="bolt" fill="var(--px-yellow)" d="M5 11h2v2H6v2H5v3H4v-4h1zM18 11h2v2h-1v2h-1v3h-1v-4h1z" />
-              <path fill="var(--px-cyan)" d="M11 12h1v2h-1zM13 14h1v2h-1zM9 15h1v2H9z" />
-            </svg>
+            <BossSprite :kind="bossKind" />
           </div>
 
           <div v-if="bossIntro" class="boss-banner warn" role="alert">
@@ -898,7 +1026,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 
           <div v-else-if="boss.current.value" class="boss-card" :class="{ urgent: boss.timeLeft.value <= 3 }">
             <p class="sr-only" aria-live="polite">
-              Từ {{ boss.index.value + 1 }} trên {{ boss.words.value.length }}: chữ bị đảo {{ boss.current.value.scrambled }}, nghĩa {{ boss.current.value.meaning }}
+              Từ {{ boss.index.value + 1 }} trên {{ boss.words.value.length }}: chữ bị đảo {{ boss.current.value.scrambled }}<template v-if="!listen">, nghĩa {{ boss.current.value.meaning }}</template>
             </p>
             <p class="boss-count font-arcade" aria-hidden="true">{{ boss.index.value + 1 }}/{{ boss.words.value.length }}</p>
             <p class="scrambled font-arcade" aria-hidden="true">
@@ -911,7 +1039,13 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
                 >{{ ch === ' ' ? '' : ch }}</span
               >
             </p>
-            <p class="boss-meaning">{{ boss.current.value.meaning }}</p>
+            <button v-if="listen" type="button" class="replay boss-replay" @click="sayAgain">
+              <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true" shape-rendering="crispEdges">
+                <path fill="currentColor" d="M1 6h3v4H1zM4 5h2v6H4zM6 3h2v10H6zM8 1h2v14H8zM12 5h1v6h-1zM14 3h1v10h-1z" />
+              </svg>
+              Nghe lại
+            </button>
+            <p v-else class="boss-meaning">{{ boss.current.value.meaning }}</p>
             <div class="boss-timer" role="timer" :aria-label="`Còn ${bossSecondsLeft} giây`">
               <span class="timer-bar"><span class="timer-fill" :style="{ width: `${(boss.timeLeft.value / BOSS_SECONDS) * 100}%` }" /></span>
               <span class="timer-num font-arcade" aria-hidden="true">{{ bossSecondsLeft }}</span>
@@ -978,10 +1112,16 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           autocorrect="off"
           spellcheck="false"
           enterkeyhint="send"
-          :aria-label="bossPhase ? 'Gõ lại từ đúng để đánh boss' : 'Gõ từ tiếng Anh'"
-          :placeholder="bossPhase ? 'Gõ từ đúng...' : 'Gõ từ tiếng Anh...'"
+          :aria-label="bossPhase ? 'Gõ lại từ đúng để đánh boss' : listen ? 'Gõ từ vừa nghe' : 'Gõ từ tiếng Anh'"
+          :placeholder="bossPhase ? 'Gõ từ đúng...' : listen ? 'Gõ từ vừa nghe...' : 'Gõ từ tiếng Anh...'"
           :disabled="bossPhase && !boss.active.value"
         />
+        <button v-if="listen" type="button" class="replay" title="Nghe lại (Enter khi ô trống)" @click="sayAgain">
+          <svg viewBox="0 0 16 16" width="24" height="24" aria-hidden="true" shape-rendering="crispEdges">
+            <path fill="currentColor" d="M1 6h3v4H1zM4 5h2v6H4zM6 3h2v10H6zM8 1h2v14H8zM12 5h1v6h-1zM14 3h1v10h-1z" />
+          </svg>
+          <span class="sr-only">Nghe lại</span>
+        </button>
         <PixelButton type="submit" variant="primary" size="lg">Gửi</PixelButton>
       </form>
     </template>
@@ -1756,6 +1896,178 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 }
 .answer-word {
   color: var(--color-accent);
+}
+
+/* ---------- power-ups ---------- */
+.block.golden {
+  border-color: var(--px-yellow);
+  box-shadow:
+    0 0 0 2px var(--px-orange),
+    var(--shadow);
+}
+.badge {
+  position: absolute;
+  top: -12px;
+  right: -8px;
+  padding: 2px 4px;
+  background: var(--px-yellow);
+  color: var(--color-text-on-light);
+  border: 2px solid var(--color-shadow);
+  font-size: var(--fs-arcade-sm);
+  line-height: 1;
+}
+@keyframes golden-glow {
+  50% {
+    box-shadow:
+      0 0 0 4px var(--px-yellow),
+      var(--shadow);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .block.golden {
+    animation: golden-glow 0.6s steps(1) infinite;
+  }
+}
+.power-chip {
+  padding: 2px var(--sp-1);
+  color: var(--color-text-on-light);
+}
+.power-chip.ice {
+  background: var(--px-cyan);
+}
+.power-chip.double {
+  background: var(--px-yellow);
+}
+.power-chip .v {
+  color: var(--color-text-on-light);
+}
+.field.frozen {
+  border-color: var(--px-cyan);
+}
+.field.frozen::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: rgb(79 209 238 / 0.14);
+  box-shadow: inset 0 0 0 6px rgb(79 209 238 / 0.45);
+}
+.field.frozen .rain {
+  animation-play-state: paused;
+}
+.field.boom::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  background: var(--px-paper);
+  opacity: 0.6;
+}
+.power-toast {
+  position: absolute;
+  left: 50%;
+  top: 30%;
+  z-index: 5;
+  transform: translateX(-50%);
+  margin: 0;
+  color: var(--px-yellow);
+  font-size: var(--fs-arcade-lg);
+  text-shadow: 3px 3px 0 var(--color-shadow);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.power-toast.freeze {
+  color: var(--px-cyan);
+}
+.power-toast.life {
+  color: var(--px-lime);
+}
+.power-toast.bomb {
+  color: var(--px-orange);
+}
+@keyframes toast-up {
+  from {
+    transform: translate(-50%, 16px);
+    opacity: 1;
+  }
+  to {
+    transform: translate(-50%, -24px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .power-toast {
+    animation: toast-up 1.4s steps(10) forwards;
+  }
+}
+.powers-hint {
+  max-width: 560px;
+}
+.gold {
+  color: var(--px-yellow);
+}
+.badge-inline {
+  padding: 1px 3px;
+  background: var(--px-yellow);
+  color: var(--color-text-on-light);
+  font-size: var(--fs-arcade-xs);
+}
+.hint.warn {
+  color: var(--px-orange);
+}
+
+/* ---------- listening ---------- */
+.block.listen {
+  cursor: pointer;
+}
+/* the word being read aloud */
+.block.speaking:not(.target) {
+  border-color: var(--color-info);
+  box-shadow:
+    0 0 0 2px var(--color-info),
+    var(--shadow);
+}
+@keyframes speak-pulse {
+  50% {
+    transform: scale(1.25);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .block.speaking .speaker svg {
+    animation: speak-pulse 0.5s steps(2) infinite;
+  }
+}
+.speaker {
+  display: flex;
+  justify-content: center;
+  color: var(--color-info);
+}
+.block.target .speaker {
+  color: var(--color-text-on-light);
+}
+.replay {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-width: 56px;
+  padding: 0 var(--sp-3);
+  background: var(--color-surface);
+  color: var(--color-info);
+  border: var(--border) solid var(--color-info);
+  box-shadow: var(--shadow);
+  font: inherit;
+  cursor: pointer;
+}
+.replay:active {
+  transform: translate(4px, 4px);
+  box-shadow: none;
+}
+.boss-replay {
+  min-height: 44px;
+  font-size: var(--fs-md);
 }
 
 /* ---------- reverse mode: meaning buttons ---------- */

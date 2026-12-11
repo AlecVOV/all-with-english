@@ -12,7 +12,13 @@ import {
   HINT_FROM_Y,
   normalizeAnswer,
   useGameState,
+  blankMask,
+  POWER_TYPES,
+  FREEZE_SECONDS,
+  DOUBLE_SECONDS,
+  LIFE_POINTS,
   type GameWord,
+  type PowerType,
 } from '../app/composables/useGameState';
 
 const word = (term: string, id = term): GameWord => ({ id, term, meaning: `nghĩa của ${term}` });
@@ -459,6 +465,110 @@ describe('reverse mode (chọn nghĩa)', () => {
     game.submitMeaning('nghĩa của apple');
     expect(game.submitMeaning('nghĩa của pear')).toBeNull(); // pear has not spawned yet
     expect(game.combo.value).toBe(0);
+    game.reset();
+  });
+});
+
+describe('blankMask', () => {
+  it('shows one blank per letter and keeps spaces and punctuation', () => {
+    expect(blankMask('Apple')).toBe('_____');
+    expect(blankMask("don't")).toBe("___'_");
+    expect(blankMask('look after')).toBe('____ _____');
+  });
+});
+
+describe('power-ups', () => {
+  /** Always golden; the power is POWER_TYPES[index]. */
+  const always = (index: number) => {
+    let n = 0;
+    // spawnNext asks rand() twice for a golden word: chance, then which power
+    return () => (n++ % 2 === 0 ? 0 : (index + 0.5) / POWER_TYPES.length);
+  };
+  const words = ['a1', 'b2', 'c3', 'd4', 'e5'].map((t) => word(t));
+
+  /** Start, type the first word (never golden), let the second one spawn golden. */
+  function setup(type: PowerType, rule: 'practice' | 'lives' = 'practice') {
+    const game = useGameState();
+    game.start(words, 'medium', { rule, powerUps: true, rand: always(POWER_TYPES.indexOf(type)) });
+    expect(game.falling.value[0]!.power).toBeUndefined();
+    game.submit('a1');
+    vi.advanceTimersByTime(SPEED_PRESETS.medium.spawnIntervalMs);
+    const golden = game.falling.value.find((w) => w.power);
+    expect(golden?.power).toBe(type);
+    return { game, golden: golden! };
+  }
+
+  it('are off unless asked for', () => {
+    const game = useGameState();
+    game.start(words, 'medium', { rand: () => 0 });
+    game.submit('a1');
+    vi.advanceTimersByTime(SPEED_PRESETS.medium.spawnIntervalMs * 3);
+    expect(game.falling.value.some((w) => w.power)).toBe(false);
+    game.reset();
+  });
+
+  it('freeze stops falling and spawning for a while', () => {
+    const { game, golden } = setup('freeze');
+    game.submit(golden.term);
+    expect(game.lastPower.value?.type).toBe('freeze');
+    vi.advanceTimersByTime(SPEED_PRESETS.medium.spawnIntervalMs);
+    const before = game.falling.value.map((w) => w.y);
+    const count = game.falling.value.length;
+    game.tick(0.1);
+    expect(game.falling.value.map((w) => w.y)).toEqual(before);
+    vi.advanceTimersByTime(SPEED_PRESETS.medium.spawnIntervalMs);
+    expect(game.falling.value.length).toBe(count);
+    for (let i = 0; i < FREEZE_SECONDS * 10 + 1; i++) game.tick(0.1);
+    expect(game.freezeLeft.value).toBe(0);
+    game.tick(0.1);
+    expect(game.falling.value.every((w, i) => w.y > (before[i] ?? 0) || before[i] === undefined)).toBe(true);
+    game.reset();
+  });
+
+  it('double gives twice the points for a while', () => {
+    const { game, golden } = setup('double');
+    game.submit(golden.term);
+    expect(game.lastGain.value).toBe(1); // the golden word itself scores normally
+    vi.advanceTimersByTime(SPEED_PRESETS.medium.spawnIntervalMs);
+    const next = game.falling.value[0]!;
+    const before = game.points.value;
+    game.submit(next.term);
+    expect(game.points.value - before).toBe(2);
+    for (let i = 0; i < DOUBLE_SECONDS * 10 + 1; i++) game.tick(0.1);
+    expect(game.doubleLeft.value).toBe(0);
+    game.reset();
+  });
+
+  it('life gives a life back in lives mode, points in practice', () => {
+    const lives = setup('life', 'lives');
+    // lose a life first: let the first falling word reach the ground
+    const g = lives.game;
+    const other = g.falling.value.find((w) => !w.power);
+    if (other) other.y = 99.99;
+    g.tick(0.1);
+    const after = g.lives.value!;
+    g.submit(lives.golden.term);
+    expect(g.lives.value).toBe(Math.min(LIVES, after + 1));
+    g.reset();
+
+    const practice = setup('life');
+    const before = practice.game.points.value;
+    practice.game.submit(practice.golden.term);
+    expect(practice.game.points.value - before).toBe(1 + LIFE_POINTS);
+    practice.game.reset();
+  });
+
+  it('bomb sends the other words back to the front of the queue, not cleared', () => {
+    const { game, golden } = setup('bomb');
+    vi.advanceTimersByTime(SPEED_PRESETS.medium.spawnIntervalMs);
+    const others = game.falling.value.filter((w) => w.fallId !== golden.fallId).map((w) => w.id);
+    expect(others.length).toBeGreaterThan(0);
+    const cleared = game.cleared.value;
+    game.submit(golden.term);
+    expect(game.falling.value).toHaveLength(0);
+    expect(game.cleared.value).toBe(cleared + 1);
+    expect(game.remaining.value.slice(0, others.length).map((w) => w.id)).toEqual(others);
+    expect(game.remaining.value.every((w) => !('power' in w) && !('fallId' in w))).toBe(true);
     game.reset();
   });
 });

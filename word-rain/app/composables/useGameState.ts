@@ -11,7 +11,25 @@ export interface FallingWord extends GameWord {
   x: number; // percent, 0-100
   y: number; // percent, 0-100 (100 = bottom)
   speed: number; // percent per second
+  /** a golden word: hitting it triggers this power-up */
+  power?: PowerType;
 }
+
+/**
+ * Power-ups ride on golden words (POWER_CHANCE of the words spawned once the
+ * first word has been typed). Hitting one:
+ * - freeze: nothing falls or spawns for FREEZE_SECONDS
+ * - double: points x2 for DOUBLE_SECONDS
+ * - life: one life back (lives rule), or LIFE_POINTS points in practice
+ * - bomb: every other word on screen goes back to the front of the queue
+ *   (not cleared: the student still has to type them later)
+ */
+export type PowerType = 'freeze' | 'double' | 'life' | 'bomb';
+export const POWER_TYPES: readonly PowerType[] = ['freeze', 'double', 'life', 'bomb'];
+export const POWER_CHANCE = 0.12;
+export const FREEZE_SECONDS = 5;
+export const DOUBLE_SECONDS = 10;
+export const LIFE_POINTS = 5;
 
 export type GameSpeed = 'slow' | 'medium' | 'fast';
 
@@ -21,10 +39,23 @@ export const LIVES = 3;
 
 export interface StartOptions {
   rule?: GameRule;
+  /** golden power-up words (off unless asked for) */
+  powerUps?: boolean;
+  /** random source, for tests */
+  rand?: () => number;
 }
 
-/** type: blocks show the meaning, type the English word. reverse: blocks show the word, pick its meaning. */
-export type GameStyle = 'type' | 'reverse';
+/**
+ * type: blocks show the meaning, type the English word.
+ * reverse: blocks show the word, pick its meaning.
+ * listen: blocks show only blanks; the lowest word is read aloud, type what you hear.
+ */
+export type GameStyle = 'type' | 'reverse' | 'listen';
+
+/** One "_" per letter of the term; spaces, hyphens and apostrophes stay ("don't" → "___'_"). */
+export function blankMask(term: string): string {
+  return normalizeAnswer(term).replace(/[^\s'\-]/g, '_');
+}
 
 /** Meanings compare equal if they differ only in spacing or Unicode form. */
 function sameMeaning(a: string, b: string): boolean {
@@ -150,6 +181,11 @@ export const SPEED_PRESETS: Record<GameSpeed, SpeedPreset> = {
   fast: { base: 3.5, step: 0.18, spawnIntervalMs: 3200 },
 };
 
+/** A falling word back to a plain queued word (no position, speed or power). */
+function toQueued({ fallId, x, y, speed, power, ...w }: FallingWord): GameWord {
+  return w;
+}
+
 /**
  * All game-round state lives here, client-only. "Chơi lại" just calls
  * start() again with the same word list — no DynamoDB read/write needed.
@@ -183,6 +219,17 @@ export function useGameState() {
   const outOfLives = ref(false);
   /** Words not yet cleared when the round ended (finish() empties the field). */
   const leftAtEnd = ref(0);
+  /** Seconds of play (pauses excluded): the clock power-ups run on. */
+  const clock = ref(0);
+  const frozenUntil = ref(0);
+  const doubleUntil = ref(0);
+  /** The power-up just triggered (id changes every time), for effects and sound. */
+  const lastPower = ref<{ type: PowerType; id: number } | null>(null);
+  const freezeLeft = computed(() => Math.max(0, frozenUntil.value - clock.value));
+  const doubleLeft = computed(() => Math.max(0, doubleUntil.value - clock.value));
+  let powerUps = false;
+  let rand: () => number = Math.random;
+  let powerCounter = 0;
 
   let fallCounter = 0;
   let spawnTimer: ReturnType<typeof setInterval> | null = null;
@@ -212,7 +259,7 @@ export function useGameState() {
   function startSpawning() {
     stopSpawning();
     spawnTimer = setInterval(() => {
-      if (remaining.value.length > 0) {
+      if (remaining.value.length > 0 && freezeLeft.value <= 0) {
         spawnNext();
       }
     }, preset.spawnIntervalMs);
@@ -238,12 +285,14 @@ export function useGameState() {
     if (remaining.value.length === 0) return;
     const word = remaining.value.shift()!;
     fallCounter += 1;
+    const golden = powerUps && cleared.value > 0 && rand() < POWER_CHANCE;
     falling.value.push({
       ...word,
       fallId: fallCounter,
       x: pickX(),
       y: 0,
       speed: preset.base + cleared.value * preset.step,
+      ...(golden ? { power: POWER_TYPES[Math.floor(rand() * POWER_TYPES.length)]! } : {}),
     });
   }
 
@@ -251,6 +300,12 @@ export function useGameState() {
     stopSpawning();
     lives.value = options.rule === 'lives' ? LIVES : null;
     outOfLives.value = false;
+    powerUps = options.powerUps ?? false;
+    rand = options.rand ?? Math.random;
+    clock.value = 0;
+    frozenUntil.value = 0;
+    doubleUntil.value = 0;
+    lastPower.value = null;
     leftAtEnd.value = 0;
     preset = SPEED_PRESETS[speed];
     queue.value = words;
@@ -318,6 +373,9 @@ export function useGameState() {
     if (!isRunning.value || isPaused.value) return;
     dt = Math.min(Math.max(dt, 0), MAX_TICK_SECONDS);
     const missedNow: FallingWord[] = [];
+    const frozen = freezeLeft.value > 0;
+    clock.value += dt;
+    if (frozen) return;
 
     falling.value = falling.value.filter((w) => {
       w.y += w.speed * dt;
@@ -333,7 +391,7 @@ export function useGameState() {
       combo.value = 0;
       for (const w of missedNow) if (!missedIds.value.includes(w.id)) missedIds.value.push(w.id);
       // Missed words go back to the end of the queue to be retried.
-      remaining.value.push(...missedNow.map(({ fallId, x, y, speed, ...w }) => w));
+      remaining.value.push(...missedNow.map(toQueued));
       if (lives.value !== null) {
         lives.value = Math.max(0, lives.value - missedNow.length);
         if (lives.value === 0) {
@@ -387,8 +445,9 @@ export function useGameState() {
     cleared.value += 1;
     combo.value += 1;
     maxCombo.value = Math.max(maxCombo.value, combo.value);
-    lastGain.value = comboMultiplier(combo.value);
+    lastGain.value = comboMultiplier(combo.value) * (doubleLeft.value > 0 ? 2 : 1);
     points.value += lastGain.value;
+    if (hit.power) applyPower(hit.power);
 
     if (
       remaining.value.length === 0 &&
@@ -399,6 +458,19 @@ export function useGameState() {
     }
 
     return hit;
+  }
+
+  function applyPower(type: PowerType) {
+    if (type === 'freeze') frozenUntil.value = clock.value + FREEZE_SECONDS;
+    else if (type === 'double') doubleUntil.value = clock.value + DOUBLE_SECONDS;
+    else if (type === 'life') {
+      if (lives.value !== null) lives.value = Math.min(LIVES, lives.value + 1);
+      else points.value += LIFE_POINTS;
+    } else {
+      remaining.value.unshift(...falling.value.map(toQueued));
+      falling.value = [];
+    }
+    lastPower.value = { type, id: ++powerCounter };
   }
 
   function reset() {
@@ -421,6 +493,10 @@ export function useGameState() {
     lives.value = null;
     outOfLives.value = false;
     leftAtEnd.value = 0;
+    clock.value = 0;
+    frozenUntil.value = 0;
+    doubleUntil.value = 0;
+    lastPower.value = null;
     pausedAt = null;
     pausedTotalMs = 0;
   }
@@ -443,6 +519,9 @@ export function useGameState() {
     lives,
     outOfLives,
     leftAtEnd,
+    freezeLeft,
+    doubleLeft,
+    lastPower,
     isFinished,
     elapsedSeconds,
     start,
