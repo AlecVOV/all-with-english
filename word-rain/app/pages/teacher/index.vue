@@ -226,6 +226,7 @@ onMounted(async () => {
         </p>
         <div class="who-actions">
           <PixelButton to="/teacher/progress" variant="info">Xem tiến độ học sinh</PixelButton>
+          <PixelButton to="/battle/host" variant="danger">⚔ Thi đấu cả lớp</PixelButton>
           <PixelButton @click="logout">Đăng xuất</PixelButton>
         </div>
       </PixelPanel>

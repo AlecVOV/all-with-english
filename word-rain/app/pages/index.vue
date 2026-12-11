@@ -78,6 +78,7 @@ onMounted(load);
           <span class="font-arcade">{{ badgeCount }}/{{ BADGES.length }}</span>
           <span class="chip-label">Huy hiệu</span>
         </NuxtLink>
+        <PixelButton to="/battle" variant="danger" size="lg">⚔ Thi đấu</PixelButton>
         <InstallApp />
       </div>
     </header>

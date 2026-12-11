@@ -11,6 +11,8 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
  * | Classroom  | read (to look up a code) | everything on their own (†) | everything    |
  * | GameResult | create only              | read, delete their own (‡)  | read, delete  |
  * | Assignment | read                     | read; own: everything (†)   | everything    |
+ * | Battle     | read (+ subscribe)       | own: everything (†)         | everything    |
+ * | BattlePlayer | create, read, update   | read, delete                | read, delete  |
  *
  * (*) Editing a lesson replaces its words (delete old, create new), so guests
  *     keep delete on Word; only deleting a whole lesson needs a teacher.
@@ -19,6 +21,11 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
  *     computes from results it may read and writes to the class; students
  *     read only that snapshot, never GameResult itself. Off unless the
  *     teacher turns showLeaderboard on.
+ * (¶) Live class battle: the teacher's screen owns the Battle row and moves it
+ *     from question to question; students' devices subscribe to it and keep
+ *     their own BattlePlayer row (score). Battle.questions holds meanings and
+ *     a SHA-256 of each answer, never the English word itself. Like
+ *     GameResult, a guest could tamper with any player row: it is a game.
  * (‡) GameResult.teacher is copied from the class's owner when a student
  *     saves a round, so each teacher reads only their classes' results.
  *     A guest can write any value there (guest rules do not check owner
@@ -86,6 +93,46 @@ const schema = a.schema({
       allow.groups(['teachers']).to(['read']),
       allow.owner().identityClaim('sub'),
       allow.group('admins'),
+    ]),
+
+  /** A live class battle (¶): the room students join by code. */
+  Battle: a
+    .model({
+      code: a.string().required(),
+      wordSetId: a.id().required(),
+      title: a.string().required(),
+      classId: a.id(),
+      /** lobby | question | reveal | ended */
+      status: a.string().required(),
+      questionIndex: a.integer().required(),
+      questionCount: a.integer().required(),
+      /** seconds to answer each question */
+      seconds: a.integer().required(),
+      /** [{ meaning, pattern, hash }] — no English words (¶) */
+      questions: a.json().required(),
+      /** the shared boss's health, set when the battle starts */
+      bossHp: a.integer(),
+      owner: a.string(),
+    })
+    .authorization((allow) => [allow.guest().to(['read']), allow.owner().identityClaim('sub'), allow.group('admins')]),
+
+  /** One student in a battle (¶). */
+  BattlePlayer: a
+    .model({
+      battleId: a.id().required(),
+      name: a.string().required(),
+      score: a.integer().required(),
+      /** correct answers = damage dealt to the boss */
+      hits: a.integer().required(),
+      /** index of the last question answered, -1 before the first */
+      answeredIndex: a.integer().required(),
+      lastCorrect: a.boolean(),
+      /** points the last answer earned */
+      lastPoints: a.integer(),
+    })
+    .authorization((allow) => [
+      allow.guest().to(['create', 'read', 'update']),
+      allow.groups(['teachers', 'admins']).to(['read', 'delete']),
     ]),
 
   GameResult: a
