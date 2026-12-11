@@ -47,6 +47,11 @@ Luồng sử dụng chính:
 - Hết danh sách từ trong bài (mọi từ đã được gõ đúng ít nhất 1 lần trong lượt) → màn hình kết quả: số từ đúng, số lần trượt, thời gian.
 - Nút **"Chơi lại"**: reset lượt chơi hiện tại với đúng bộ từ đó (không cần nhập lại), quay lại màn chọn tốc độ (có thể đổi mức khác).
 
+> **Cập nhật round 3:**
+> - **Boss cuối bài** (`useBoss.ts`): xoá hết từ (không tính bấm "Kết thúc" hay hết mạng) thì boss xuất hiện. Boss lấy 3–5 từ trong bài, ưu tiên từ vừa trượt. Mỗi từ bị đảo chữ, có nghĩa làm gợi ý, gõ đúng trong 10 giây/từ, ở cả chế độ "Chọn nghĩa". Hết giờ một từ thì boss trốn và mất thưởng, nhưng lượt chơi **vẫn tính hoàn thành**. Thắng boss được +5 điểm/từ, cộng thẳng vào `points` (kết quả có thêm trường `boss`, schema không đổi).
+> - **Nhạc nền 8-bit** (`useMusic.ts`): tự tổng hợp bằng Web Audio, không có file nhạc. Có 3 bản: `menu`, `game`, `boss`. Nút bật/tắt riêng ở góc (`musicOn`); nút loa tắt cả nhạc lẫn hiệu ứng.
+> - **Màn khởi động** (`BootScreen.vue`, mỗi lần tải trang): PRESS START (im lặng vì trình duyệt cấm phát tiếng trước lần chạm đầu), rồi loading có tiếng, rồi hỏi vai trò. Chỉ hỏi vai trò khi vào từ trang `/`, còn link bài học thì vào thẳng bài. Trang chủ không còn link "Dành cho giáo viên".
+
 ### 3.3 Flashcard Review
 - Chọn 1 bài đã lưu → vào chế độ flashcard.
 - Hiển thị từng thẻ: mặt trước là từ, bấm/chạm để lật sang mặt sau là nghĩa (hoặc ngược lại).
