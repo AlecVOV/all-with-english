@@ -70,6 +70,13 @@ Luồng sử dụng chính:
 > - **Biểu đồ** ở `/teacher/progress`: lượt chơi mỗi ngày, từ hay trượt, đường điểm từng lượt (`ColumnChart`, `HBarChart`, `PointsSparkline`). Biểu đồ một chuỗi dùng `--px-blue` trên nền `--color-surface-sunken` (đã qua kiểm tra của dataviz validator).
 > - Mọi model mới gọi bằng GraphQL thô, giống `useClassrooms`.
 
+> **Cập nhật round 4, đợt 4 (thi đấu trực tiếp, có đổi backend):**
+> - Model **`Battle`** (owner = giáo viên; guest chỉ đọc và subscribe) và **`BattlePlayer`** (guest tạo, đọc, sửa; giáo viên đọc, xoá). Không bật PITR (phòng thi đấu dùng xong là bỏ).
+> - `/battle/host` (giáo viên, chiếu lên bảng): tạo phòng từ một bài, có mã và QR, rồi chuyển trạng thái `lobby → question → reveal → … → ended`. Đáp án chỉ nằm ở `sessionStorage` của máy giáo viên. `Battle.questions` chỉ chứa nghĩa, chữ gợi ý và SHA-256 của đáp án (`utils/battle.ts`).
+> - `/battle` (học sinh): nhập mã và tên; mỗi câu chỉ trả lời một lần; trả lời nhanh được nhiều điểm hơn (100–200). Boss chung có máu = 60% tổng số câu cả lớp có thể trả lời đúng.
+> - Realtime: dùng subscription của AppSync, **mọi mutation phải select đủ trường** (subscriber chỉ nhận đúng các trường mutation chọn). Luôn có poll dự phòng 8 giây; nếu subscription lỗi (mạng trường chặn WebSocket) thì poll mỗi 2,5 giây. Bản giả lập để thử: `.playwright-mcp/mock4.js` (chặn WebSocket, nên chạy bằng poll).
+> - Kết quả thi đấu không ghi vào GameResult.
+
 ### 3.3 Flashcard Review
 - Chọn 1 bài đã lưu → vào chế độ flashcard.
 - Hiển thị từng thẻ: mặt trước là từ, bấm/chạm để lật sang mặt sau là nghĩa (hoặc ngược lại).

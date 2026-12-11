@@ -125,6 +125,7 @@ async function refreshBoard() {
         <span class="code-label">Mã lớp</span>
         <span class="code-value font-arcade">{{ classroom.code }}</span>
       </p>
+      <PixelButton size="sm" variant="info" :to="`/battle/host?class=${classroom.id}`">⚔ Thi đấu</PixelButton>
       <PixelButton variant="danger" size="sm" :aria-label="`Xoá lớp ${classroom.name}`" @click="emit('delete')">Xoá lớp</PixelButton>
     </div>
 
