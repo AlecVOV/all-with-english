@@ -52,6 +52,12 @@ Luồng sử dụng chính:
 > - **Nhạc nền 8-bit** (`useMusic.ts`): tự tổng hợp bằng Web Audio, không có file nhạc. Có 3 bản: `menu`, `game`, `boss`. Nút bật/tắt riêng ở góc (`musicOn`); nút loa tắt cả nhạc lẫn hiệu ứng.
 > - **Màn khởi động** (`BootScreen.vue`, mỗi lần tải trang): PRESS START (im lặng vì trình duyệt cấm phát tiếng trước lần chạm đầu), rồi loading có tiếng, rồi hỏi vai trò. Chỉ hỏi vai trò khi vào từ trang `/`, còn link bài học thì vào thẳng bài. Trang chủ không còn link "Dành cho giáo viên".
 
+> **Cập nhật round 4, đợt 1 (trò chơi):**
+> - Chế độ **Nghe chép** (`style: 'listen'`): khối chỉ hiện ô trống; máy đọc từ thấp nhất bằng `speechSynthesis` (`speak(…, { force: true })`, đọc cả khi đang tắt VOICE). Nghe lại bằng nút 🔊, bấm vào khối, hoặc Enter khi ô trống. Trong trận boss, nghĩa bị ẩn và từ được đọc lên.
+> - **Vật phẩm** (`useGameState`, `powerUps: true`): khoảng 12% từ rơi (sau từ đầu tiên) là từ vàng: ICE đóng băng 5 giây, x2 điểm 10 giây, 1UP thêm mạng (chế độ luyện tập thì +5 điểm), BOMB đưa các từ trên màn về đầu hàng chờ (không tính là đã gõ).
+> - **5 loại boss** (`BossSprite.vue`, `bossKindFor`): mỗi bài luôn gặp đúng một loại boss, chọn theo id các từ trong bài.
+> - **Trò khác** (`/games/[id]`): Ghép cặp (`/match/[id]`, kỷ lục ít lượt nhất lưu ở `wordrain:match:<id>`) và Điền chữ (`/spell/[id]`, 10 câu, kỷ lục ở biến thể `spell`). Logic ở `utils/miniGames.ts`. Hai trò này không lưu kết quả lên AWS.
+
 ### 3.3 Flashcard Review
 - Chọn 1 bài đã lưu → vào chế độ flashcard.
 - Hiển thị từng thẻ: mặt trước là từ, bấm/chạm để lật sang mặt sau là nghĩa (hoặc ngược lại).

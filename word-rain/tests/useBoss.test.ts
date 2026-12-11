@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BOSS_POINTS_PER_WORD, BOSS_SECONDS, pickBossWords, scramble, useBoss, type BossWord } from '../app/composables/useBoss';
+import { BOSS_KINDS, BOSS_POINTS_PER_WORD, BOSS_SECONDS, bossKindFor, pickBossWords, scramble, useBoss, type BossWord } from '../app/composables/useBoss';
 
 /** Deterministic pseudo-random numbers in [0, 1). */
 function seeded(seed = 1) {
@@ -131,5 +131,17 @@ describe('useBoss', () => {
     expect(boss.outcome()).toBeNull();
     boss.giveUp();
     expect(boss.outcome()?.won).toBe(false);
+  });
+});
+
+describe('bossKindFor', () => {
+  it('gives the same boss for the same lesson', () => {
+    expect(bossKindFor(words)).toBe(bossKindFor([...words]));
+    expect(BOSS_KINDS).toContain(bossKindFor(words));
+  });
+
+  it('spreads lessons over the different bosses', () => {
+    const kinds = new Set(Array.from({ length: 40 }, (_, i) => bossKindFor([{ id: `set-${i}-w0`, term: 'a', meaning: 'b' }])));
+    expect(kinds.size).toBeGreaterThan(2);
   });
 });

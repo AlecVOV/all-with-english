@@ -153,6 +153,37 @@ const sounds = {
       { freq: 150, at: 0, dur: 0.12, type: 'triangle', vol: 0.9, slideTo: 60 },
       { freq: 1800, at: 0, dur: 0.08, vol: 0.25, slideTo: 400 },
     ]),
+  /** a golden word's power-up went off */
+  power: (type: 'freeze' | 'double' | 'life' | 'bomb') =>
+    play(
+      type === 'freeze'
+        ? [
+            { freq: 2093, at: 0, dur: 0.06, vol: 0.3 },
+            { freq: 1568, at: 0.06, dur: 0.06, vol: 0.3 },
+            { freq: 1175, at: 0.12, dur: 0.06, vol: 0.3 },
+            { freq: 784, at: 0.18, dur: 0.3, type: 'triangle', vol: 0.7 },
+          ]
+        : type === 'double'
+          ? [
+              { freq: 523, at: 0, dur: 0.06, vol: 0.4 },
+              { freq: 1047, at: 0.06, dur: 0.06, vol: 0.4 },
+              { freq: 523, at: 0.12, dur: 0.06, vol: 0.4 },
+              { freq: 1047, at: 0.18, dur: 0.18, vol: 0.4 },
+            ]
+          : type === 'life'
+            ? [
+                { freq: 659, at: 0, dur: 0.08, vol: 0.4 },
+                { freq: 784, at: 0.08, dur: 0.08, vol: 0.4 },
+                { freq: 1319, at: 0.16, dur: 0.08, vol: 0.4 },
+                { freq: 1047, at: 0.24, dur: 0.08, vol: 0.4 },
+                { freq: 1175, at: 0.32, dur: 0.08, vol: 0.4 },
+                { freq: 1568, at: 0.4, dur: 0.2, vol: 0.4 },
+              ]
+            : [
+                { freq: 120, at: 0, dur: 0.5, type: 'triangle', vol: 1, slideTo: 30 },
+                { freq: 600, at: 0, dur: 0.25, vol: 0.3, slideTo: 60 },
+              ],
+    ),
   /** last seconds on the boss clock */
   tick: () => play([{ freq: 1760, at: 0, dur: 0.03, vol: 0.25 }]),
   /** time ran out: the boss strikes back and escapes */

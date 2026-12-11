@@ -19,6 +19,24 @@ export interface BossWord extends GameWord {
 
 export type BossStatus = 'idle' | 'fighting' | 'won' | 'lost';
 
+/** The boss sprites (BossSprite.vue); a lesson always meets the same one. */
+export const BOSS_KINDS = ['storm', 'slime', 'robot', 'ghost', 'dragon'] as const;
+export type BossKind = (typeof BOSS_KINDS)[number];
+export const BOSS_NAMES: Record<BossKind, string> = {
+  storm: 'STORM KING',
+  slime: 'KING SLIME',
+  robot: 'MEGA BOT',
+  ghost: 'PHANTOM',
+  dragon: 'PIXEL DRAGON',
+};
+
+/** Same lesson → same boss: a small string hash of the word ids. */
+export function bossKindFor(words: readonly GameWord[]): BossKind {
+  let h = 0;
+  for (const w of words) for (const ch of w.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return BOSS_KINDS[h % BOSS_KINDS.length]!;
+}
+
 /** What the round result reports about the boss; null when there was no fight. */
 export interface BossOutcome {
   /** words in the fight */
