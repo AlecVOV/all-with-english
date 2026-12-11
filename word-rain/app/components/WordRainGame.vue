@@ -12,6 +12,7 @@ import {
   type GameSpeed,
   type GameWord,
 } from '../composables/useGameState';
+import { BOSS_SECONDS, pickBossWords, type BossOutcome } from '../composables/useBoss';
 
 const props = defineProps<{
   words: GameWord[];
@@ -37,6 +38,8 @@ export interface GameResult {
   left: number;
   /** ids of the words that reached the ground at least once */
   missedIds: string[];
+  /** the boss fight after a cleared round; null when there was none */
+  boss: BossOutcome | null;
 }
 
 const emit = defineEmits<{
@@ -86,6 +89,8 @@ function loadSavedSpeed(): GameSpeed {
 }
 
 const game = useGameState();
+const boss = useBoss();
+const music = useMusic();
 const sound = useSound();
 const speech = useSpeech();
 const { fxOn, speakOn } = useSettings();
@@ -103,6 +108,66 @@ const ruleHint = computed(() => RULE_OPTIONS.find((r) => r.value === selectedRul
 const selectedStyle = ref<GameStyle>(loadSavedStyle());
 const styleHint = computed(() => STYLE_OPTIONS.find((s) => s.value === selectedStyle.value)?.hint ?? '');
 const reverse = computed(() => selectedStyle.value === 'reverse');
+
+// ---------- boss phase ----------
+
+/** The boss is on screen (intro, fight, or its win/lose banner). */
+const bossPhase = computed(() => boss.status.value !== 'idle');
+/** "WARNING" banner before the clock starts */
+const bossIntro = ref(false);
+/** A round is in progress: words falling, or the boss fight. */
+const playing = computed(() => game.isRunning.value || boss.active.value);
+const paused = computed(() => game.isPaused.value || boss.paused.value);
+const bossSecondsLeft = computed(() => Math.ceil(boss.timeLeft.value));
+const bossBonus = computed(() => (boss.status.value === 'won' ? (boss.outcome()?.bonus ?? 0) : 0));
+const bossHurt = ref(false);
+/** the word the time ran out on, shown with its answer */
+const bossMissed = computed(() => (boss.status.value === 'lost' ? (boss.words.value[boss.index.value] ?? null) : null));
+const bossRef = ref<HTMLElement | null>(null);
+/** when the win/lose banner has been seen long enough to show the results */
+let bossEndAt = 0;
+let bossIntroTimer: ReturnType<typeof setTimeout> | null = null;
+
+const BOSS_INTRO_MS = 1800;
+const BOSS_BANNER_MS = 2600;
+
+function startBoss() {
+  const list = pickBossWords(props.words, game.missedIds.value);
+  if (!list.length) return false;
+  boss.start(list);
+  bossIntro.value = true;
+  sound.bossAppear();
+  music.setScene('boss');
+  bossIntroTimer = setTimeout(() => {
+    bossIntroTimer = null;
+    bossIntro.value = false;
+    nextTick(focusAnswer);
+  }, BOSS_INTRO_MS);
+  typed.value = '';
+  nextTick(focusAnswer);
+  return true;
+}
+
+function endBoss(won: boolean) {
+  bossEndAt = performance.now() + BOSS_BANNER_MS;
+  typed.value = '';
+  music.setScene('menu');
+  if (won) sound.bossWin();
+  else {
+    sound.bossLose();
+    groundFlash.value = true;
+    fieldShake.value = true;
+    setTimeout(() => {
+      groundFlash.value = false;
+      fieldShake.value = false;
+    }, 300);
+  }
+}
+
+// beep for each of the last 3 seconds
+watch(bossSecondsLeft, (now, before) => {
+  if (boss.active.value && !boss.paused.value && now < before && now <= 3 && now > 0) sound.tick();
+});
 
 function chooseStyle(style: GameStyle) {
   selectedStyle.value = style;
@@ -137,6 +202,8 @@ function yToPx(y: number) {
 }
 
 // ---------- HUD ----------
+
+const shownPoints = computed(() => game.points.value + bossBonus.value);
 
 const total = computed(() => props.words.length);
 const left = computed(() => game.remaining.value.length + game.falling.value.length);
@@ -202,7 +269,7 @@ function handleChoice(meaning: string | undefined) {
 
 /** Where the keyboard goes while playing: the answer box, or the first meaning button. */
 function focusAnswer() {
-  if (reverse.value) choiceRefs.value[0]?.focus();
+  if (reverse.value && !bossPhase.value) choiceRefs.value[0]?.focus();
   else inputRef.value?.focus();
 }
 
@@ -246,6 +313,40 @@ function blockBox(fallId: number): Box | null {
   };
 }
 
+/** Box of the boss sprite, relative to the field (same frame as blockBox). */
+function bossBox(): Box | null {
+  const field = fieldRef.value;
+  const el = bossRef.value;
+  if (!field || !el) return null;
+  const f = field.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  return { left: r.left - f.left - field.clientLeft, top: r.top - f.top - field.clientTop, width: r.width, height: r.height };
+}
+
+/** Shoot the boss: beam, burst on its body, hurt flash. */
+function fireAtBoss(gain: number) {
+  const box = bossBox();
+  if (!box) return;
+  const cx = box.left + box.width / 2;
+  const cy = box.top + box.height * 0.6;
+  const p = gunPivot();
+  const id = ++effectCounter;
+  gunAngle.value = angleTo(cx, cy);
+  firing.value = true;
+  setTimeout(() => (firing.value = false), 120);
+  shots.value.push({ id, x: p.x, y: p.y, len: Math.hypot(cx - p.x, cy - p.y), angle: (Math.atan2(cy - p.y, cx - p.x) * 180) / Math.PI });
+  sound.shoot();
+  setTimeout(() => {
+    addBurst(cx, cy, gain);
+    sound.bossHit();
+    bossHurt.value = true;
+    setTimeout(() => (bossHurt.value = false), 300);
+  }, SHOT_TRAVEL_MS);
+  setTimeout(() => {
+    shots.value = shots.value.filter((sh) => sh.id !== id);
+  }, 300);
+}
+
 function gunPivot() {
   const field = fieldRef.value;
   const w = field?.clientWidth ?? 0;
@@ -261,6 +362,11 @@ function angleTo(x: number, y: number) {
 
 /** Called every frame: follow the current target, or rest pointing up. */
 function aimGun() {
+  if (bossPhase.value) {
+    const box = bossBox();
+    gunAngle.value = box ? angleTo(box.left + box.width / 2, box.top + box.height / 2) : 0;
+    return;
+  }
   const id = targetId.value;
   const box = id === null ? null : blockBox(id);
   gunAngle.value = box ? angleTo(box.left + box.width / 2, box.top + box.height / 2) : 0;
@@ -395,18 +501,27 @@ function loop(ts: number) {
   game.tick(dt);
 
   if (game.isFinished.value) {
-    // let the final shot play out before switching to the result screen
+    // let the final shot play out before the boss or the result screen
     if (performance.now() < finishHoldUntil) {
       rafId = requestAnimationFrame(loop);
       return;
     }
-    emitFinished();
-    return;
+    // a cleared round ends with the boss (quitting or running out of lives does not)
+    if (game.isCompleted.value && boss.status.value === 'idle' && startBoss()) {
+      rafId = requestAnimationFrame(loop);
+      return;
+    }
+    if (boss.active.value) {
+      if (!bossIntro.value && boss.tick(dt)) endBoss(false);
+    } else if (!bossPhase.value || performance.now() >= bossEndAt) {
+      emitFinished();
+      return;
+    }
   }
 
   aimGun();
 
-  if (game.isPaused.value) {
+  if (paused.value) {
     rafId = null;
     return;
   }
@@ -417,7 +532,7 @@ function loop(ts: number) {
 function emitFinished() {
   emit('finished', {
     cleared: game.cleared.value,
-    points: game.points.value,
+    points: game.points.value + (boss.outcome()?.bonus ?? 0),
     maxCombo: game.maxCombo.value,
     speed: selectedSpeed.value,
     rule: selectedRule.value,
@@ -428,19 +543,22 @@ function emitFinished() {
     completed: game.isCompleted.value,
     left: game.leftAtEnd.value,
     missedIds: [...game.missedIds.value],
+    boss: boss.outcome(),
   });
 }
 
 /** Pause; focus "Chơi tiếp", or "Kết thúc, xem kết quả" when the player asked to quit. */
 function pauseGame(focusQuit = false) {
-  game.pause();
+  if (boss.active.value) boss.pause();
+  else game.pause();
   speech.stop();
   stopLoop();
   nextTick(() => (focusQuit ? quitRef.value : resumeRef.value)?.focus());
 }
 
 function resumeGame() {
-  game.resume();
+  if (boss.active.value) boss.resume();
+  else game.resume();
   startLoop();
   nextTick(focusAnswer);
 }
@@ -449,6 +567,7 @@ function resumeGame() {
 // type would otherwise keep the round going with no way to see the results.
 function quitGame() {
   stopLoop();
+  boss.giveUp();
   game.finish(false);
   emitFinished();
 }
@@ -456,7 +575,7 @@ function quitGame() {
 // rAF stops in a hidden tab but the spawn timer would not, so freeze the whole
 // round when the student switches tab or locks the phone, and let them resume.
 function handleVisibilityChange() {
-  if (document.hidden && game.isRunning.value) pauseGame();
+  if (document.hidden && playing.value && !paused.value) pauseGame();
 }
 
 // Esc pauses a running round and resumes a paused one. Left alone while a
@@ -472,15 +591,15 @@ function overlayOpen(): boolean {
 
 function handleKeydown(e: KeyboardEvent) {
   if (e.defaultPrevented || e.isComposing || e.repeat) return;
-  if (!started.value || !game.isRunning.value || overlayOpen()) return;
+  if (!started.value || !playing.value || overlayOpen()) return;
   if (e.key === 'Escape') {
     e.preventDefault();
-    if (game.isPaused.value) resumeGame();
+    if (paused.value) resumeGame();
     else pauseGame();
     return;
   }
   // reverse mode: 1–4 pick a meaning (not while typing in a field)
-  if (!reverse.value || game.isPaused.value || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (!reverse.value || bossPhase.value || game.isPaused.value || e.altKey || e.ctrlKey || e.metaKey) return;
   if ((e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
   const n = Number(e.key);
   if (Number.isInteger(n) && n >= 1 && n <= choices.value.length) {
@@ -499,6 +618,7 @@ function startGame(speed: GameSpeed) {
   started.value = true;
   sound.unlock();
   sound.start();
+  music.setScene('game');
   game.start(props.words, speed, { rule: selectedRule.value });
   startLoop();
   nextTick(() => {
@@ -508,6 +628,10 @@ function startGame(speed: GameSpeed) {
 }
 
 function handleSubmit() {
+  if (bossPhase.value) {
+    submitBoss();
+    return;
+  }
   const before = game.multiplier.value;
   const hit = game.submit(typed.value);
   if (hit) {
@@ -515,6 +639,25 @@ function handleSubmit() {
     speech.speak(hit.term);
     if (game.multiplier.value > before) sound.combo();
   } else if (typed.value.trim()) {
+    sound.wrong();
+    shake.value = true;
+    setTimeout(() => (shake.value = false), 250);
+  }
+  typed.value = '';
+}
+
+function submitBoss() {
+  if (bossIntro.value) {
+    typed.value = '';
+    return;
+  }
+  const word = boss.current.value;
+  const r = boss.submit(typed.value);
+  if (r === 'hit' || r === 'won') {
+    fireAtBoss(r === 'won' ? bossBonus.value : 0);
+    if (word) speech.speak(word.term);
+    if (r === 'won') endBoss(true);
+  } else if (r === 'wrong') {
     sound.wrong();
     shake.value = true;
     setTimeout(() => (shake.value = false), 250);
@@ -549,7 +692,10 @@ onBeforeUnmount(() => {
   speech.stop();
   resizeObserver?.disconnect();
   stopLoop();
+  if (bossIntroTimer) clearTimeout(bossIntroTimer);
+  boss.reset();
   game.reset();
+  music.setScene('menu');
 });
 
 defineExpose({ restart: () => startGame(selectedSpeed.value) });
@@ -611,7 +757,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
     <template v-else>
       <div class="hud font-arcade">
         <div class="hud-stats">
-          <p class="stat"><span class="k">SCORE</span> <span class="v">{{ pad(game.points.value, 4) }}</span></p>
+          <p class="stat"><span class="k">SCORE</span> <span class="v">{{ pad(shownPoints, 4) }}</span></p>
           <p class="stat" :class="{ hot: game.multiplier.value > 1 }">
             <span class="k">COMBO</span> <span class="v">{{ pad(game.combo.value, 2) }}</span>
             <span v-if="game.multiplier.value > 1" class="mult">x{{ game.multiplier.value }}</span>
@@ -661,19 +807,19 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           >
             VOICE
           </button>
-          <button type="button" class="hud-btn pause" title="Tạm dừng (Esc)" @click="pauseGame()">
+          <button v-if="playing" type="button" class="hud-btn pause" title="Tạm dừng (Esc)" @click="pauseGame()">
             <svg viewBox="0 0 8 8" width="16" height="16" aria-hidden="true" shape-rendering="crispEdges">
               <path fill="currentColor" d="M1 1h2v6H1zM5 1h2v6H5z" />
             </svg>
             <span class="sr-only">Tạm dừng</span>
           </button>
-          <button type="button" class="hud-btn quit" @click="pauseGame(true)">
+          <button v-if="playing" type="button" class="hud-btn quit" @click="pauseGame(true)">
             <span class="font-pixel-text">Kết thúc</span>
           </button>
         </div>
       </div>
 
-      <div ref="fieldRef" class="field" :class="{ shaking: fieldShake, crt: fxOn, reverse }">
+      <div ref="fieldRef" class="field" :class="{ shaking: fieldShake, crt: fxOn, reverse: reverse && !bossPhase, 'boss-on': bossPhase }">
         <div class="rain" aria-hidden="true" />
 
         <div
@@ -714,7 +860,73 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 
         <div v-for="b in bursts" :key="b.id" class="burst" :style="{ left: b.cx + 'px', top: b.cy + 'px' }" aria-hidden="true">
           <span v-for="(p, i) in PARTICLES" :key="i" class="particle" :style="{ '--dx': p.dx, '--dy': p.dy }" />
-          <span class="plus font-arcade" :class="{ combo: b.gain > 1 }">+{{ b.gain }}</span>
+          <span v-if="b.gain > 0" class="plus font-arcade" :class="{ combo: b.gain > 1 }">+{{ b.gain }}</span>
+        </div>
+
+        <!-- ===== boss fight ===== -->
+        <div v-if="bossPhase" class="boss-zone">
+          <div class="boss-hp" aria-hidden="true">
+            <span class="hp-k font-arcade">BOSS</span>
+            <span class="hp-bar">
+              <span v-for="n in boss.words.value.length" :key="n" class="hp-cell" :class="{ on: n > boss.defeated.value }" />
+            </span>
+          </div>
+
+          <div
+            ref="bossRef"
+            class="boss-sprite"
+            :class="{ hurt: bossHurt, dead: boss.status.value === 'won', gone: boss.status.value === 'lost', intro: bossIntro }"
+            aria-hidden="true"
+          >
+            <svg viewBox="0 0 24 18" shape-rendering="crispEdges">
+              <path fill="var(--px-slate)" d="M7 0h10v1H7zM4 1h16v1H4zM2 2h20v8H2zM0 4h2v5H0zM22 4h2v5h-2zM3 10h18v1H3z" />
+              <path fill="var(--px-mist)" d="M8 1h6v1H8zM5 2h3v1H5z" />
+              <path fill="var(--px-steel)" d="M2 9h20v1H2zM3 10h18v1H3z" />
+              <path fill="var(--px-ink)" d="M5 3h2v1H5zM7 4h2v1H7zM17 3h2v1h-2zM15 4h2v1h-2zM8 7h8v3H8z" />
+              <path fill="var(--px-red)" d="M6 5h3v2H6zM15 5h3v2h-3z" />
+              <path fill="var(--px-yellow)" d="M8 5h1v1H8zM15 5h1v1h-1z" />
+              <path fill="var(--px-paper)" d="M9 7h1v1H9zM11 7h1v1h-1zM13 7h1v1h-1zM10 9h1v1h-1zM12 9h1v1h-1zM14 9h1v1h-1z" />
+              <path class="bolt" fill="var(--px-yellow)" d="M5 11h2v2H6v2H5v3H4v-4h1zM18 11h2v2h-1v2h-1v3h-1v-4h1z" />
+              <path fill="var(--px-cyan)" d="M11 12h1v2h-1zM13 14h1v2h-1zM9 15h1v2H9z" />
+            </svg>
+          </div>
+
+          <div v-if="bossIntro" class="boss-banner warn" role="alert">
+            <p class="banner-big font-arcade blink">WARNING!</p>
+            <p class="banner-vi">Boss xuất hiện! Gõ lại từ bị đảo chữ, mỗi từ {{ BOSS_SECONDS }} giây.</p>
+          </div>
+
+          <div v-else-if="boss.current.value" class="boss-card" :class="{ urgent: boss.timeLeft.value <= 3 }">
+            <p class="sr-only" aria-live="polite">
+              Từ {{ boss.index.value + 1 }} trên {{ boss.words.value.length }}: chữ bị đảo {{ boss.current.value.scrambled }}, nghĩa {{ boss.current.value.meaning }}
+            </p>
+            <p class="boss-count font-arcade" aria-hidden="true">{{ boss.index.value + 1 }}/{{ boss.words.value.length }}</p>
+            <p class="scrambled font-arcade" aria-hidden="true">
+              <span
+                v-for="(ch, i) in [...boss.current.value.scrambled]"
+                :key="`${boss.index.value}-${i}`"
+                class="tile"
+                :class="{ space: ch === ' ' }"
+                :style="{ animationDelay: `${i * 0.04}s` }"
+                >{{ ch === ' ' ? '' : ch }}</span
+              >
+            </p>
+            <p class="boss-meaning">{{ boss.current.value.meaning }}</p>
+            <div class="boss-timer" role="timer" :aria-label="`Còn ${bossSecondsLeft} giây`">
+              <span class="timer-bar"><span class="timer-fill" :style="{ width: `${(boss.timeLeft.value / BOSS_SECONDS) * 100}%` }" /></span>
+              <span class="timer-num font-arcade" aria-hidden="true">{{ bossSecondsLeft }}</span>
+            </div>
+          </div>
+
+          <div v-else-if="boss.status.value === 'won'" class="boss-banner win" role="status">
+            <p class="banner-big font-arcade">BOSS DEFEATED!</p>
+            <p class="banner-vi">Tuyệt vời! Thưởng <strong class="font-arcade">+{{ bossBonus }}</strong> điểm.</p>
+          </div>
+
+          <div v-else-if="bossMissed" class="boss-banner lose" role="status">
+            <p class="banner-big font-arcade">TIME UP!</p>
+            <p class="banner-vi">Boss đã trốn thoát. Từ đúng là <strong class="answer-word">{{ bossMissed.term }}</strong>.</p>
+          </div>
         </div>
 
         <div class="gun" :class="{ firing }" aria-hidden="true">
@@ -724,7 +936,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 
         <div class="ground" :class="{ flash: groundFlash }" />
 
-        <div v-if="game.isPaused.value" class="pause-overlay" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+        <div v-if="paused" class="pause-overlay" role="dialog" aria-modal="true" aria-labelledby="pause-title">
           <p class="paused font-arcade blink" aria-hidden="true">PAUSED</p>
           <p id="pause-title" class="pause-title">Tạm dừng</p>
           <PixelButton ref="resumeRef" variant="primary" size="lg" @click="resumeGame">▶ Chơi tiếp</PixelButton>
@@ -734,7 +946,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
       </div>
 
       <div
-        v-if="reverse"
+        v-if="reverse && !bossPhase"
         v-show="!game.isPaused.value"
         class="choices"
         :class="{ shake: choiceShake }"
@@ -754,7 +966,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           <span class="choice-text">{{ c }}</span>
         </PixelButton>
       </div>
-      <form v-else v-show="!game.isPaused.value" class="input-row" :class="{ shake }" @submit.prevent="handleSubmit">
+      <form v-else v-show="!paused" class="input-row" :class="{ shake }" @submit.prevent="handleSubmit">
         <PixelInput
           ref="inputRef"
           v-model="typed"
@@ -766,8 +978,9 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           autocorrect="off"
           spellcheck="false"
           enterkeyhint="send"
-          aria-label="Gõ từ tiếng Anh"
-          placeholder="Gõ từ tiếng Anh..."
+          :aria-label="bossPhase ? 'Gõ lại từ đúng để đánh boss' : 'Gõ từ tiếng Anh'"
+          :placeholder="bossPhase ? 'Gõ từ đúng...' : 'Gõ từ tiếng Anh...'"
+          :disabled="bossPhase && !boss.active.value"
         />
         <PixelButton type="submit" variant="primary" size="lg">Gửi</PixelButton>
       </form>
@@ -948,6 +1161,15 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   background-size: 128px 128px, 16px 16px, 16px 16px;
   border: var(--border) solid var(--color-border);
   box-shadow: var(--shadow-lg);
+}
+/* tablets and computers: a bigger playground (phones keep room for the keyboard) */
+@media (min-width: 720px) and (min-height: 640px) {
+  .field {
+    height: 66vh;
+    height: 66dvh;
+    min-height: 420px;
+    max-height: 820px;
+  }
 }
 /* phones, reverse mode: two rows of meaning buttons sit under the field */
 @media (max-width: 480px) {
@@ -1288,6 +1510,252 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   .pause-hint {
     display: none;
   }
+}
+
+/* ---------- boss fight ---------- */
+.boss-zone {
+  position: absolute;
+  inset: 0 0 64px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4) 0;
+  text-align: center;
+}
+.boss-hp {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: min(100%, 420px);
+}
+.hp-k {
+  color: var(--color-danger);
+  font-size: var(--fs-arcade-sm);
+}
+.hp-bar {
+  flex: 1;
+  display: flex;
+  gap: 3px;
+  height: 16px;
+  padding: 2px;
+  border: 2px solid var(--px-paper);
+  background: var(--color-shadow);
+}
+.hp-cell {
+  flex: 1;
+  background: var(--px-night);
+}
+.hp-cell.on {
+  background: var(--color-danger);
+  box-shadow: inset 0 -3px 0 var(--color-danger-bg);
+}
+.boss-sprite {
+  flex: none;
+  width: 192px;
+  height: 144px;
+}
+.boss-sprite svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.boss-sprite.hurt svg {
+  filter: brightness(2.6);
+}
+.boss-sprite.gone {
+  opacity: 0.25;
+}
+@media (max-width: 480px), (max-height: 640px) {
+  .boss-sprite {
+    width: 112px;
+    height: 84px;
+  }
+  .boss-zone {
+    gap: var(--sp-2);
+  }
+}
+@keyframes boss-bob {
+  50% {
+    transform: translateY(-6px);
+  }
+}
+@keyframes boss-drop {
+  from {
+    transform: translateY(-120%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes boss-die {
+  to {
+    transform: translateY(40px) scale(0.2);
+    opacity: 0;
+  }
+}
+@keyframes boss-flee {
+  to {
+    transform: translateY(-160%);
+  }
+}
+@keyframes bolt-flash {
+  50% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .boss-sprite {
+    animation: boss-bob 1s steps(2) infinite;
+  }
+  .boss-sprite.intro {
+    animation: boss-drop 0.8s steps(8) both;
+  }
+  .boss-sprite.hurt {
+    animation: shake-x 0.3s steps(4);
+  }
+  .boss-sprite.dead {
+    animation: boss-die 1.2s steps(8) forwards;
+  }
+  .boss-sprite.gone {
+    opacity: 1;
+    animation: boss-flee 1.2s steps(8) forwards;
+  }
+  .bolt {
+    animation: bolt-flash 0.6s steps(1) infinite;
+  }
+}
+
+.boss-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  width: min(100%, 560px);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--color-surface);
+  border: var(--border) solid var(--px-paper);
+  box-shadow: var(--shadow-lg);
+}
+.boss-card.urgent {
+  border-color: var(--color-danger);
+}
+.boss-count {
+  align-self: flex-end;
+  margin-bottom: calc(-1 * var(--sp-2));
+  color: var(--color-text-muted);
+  font-size: var(--fs-arcade-xs);
+}
+.scrambled {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+.tile {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 40px;
+  background: var(--px-yellow);
+  color: var(--color-text-on-light);
+  border: 2px solid var(--color-shadow);
+  box-shadow: 2px 2px 0 var(--color-shadow);
+  font-size: var(--fs-arcade-md);
+  text-transform: uppercase;
+}
+.tile.space {
+  width: 16px;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+@media (max-width: 480px) {
+  .tile {
+    width: 24px;
+    height: 30px;
+    font-size: var(--fs-arcade-sm);
+  }
+}
+@keyframes tile-in {
+  from {
+    transform: translateY(-16px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tile {
+    animation: tile-in 0.25s steps(3) both;
+  }
+}
+.boss-meaning {
+  font-size: var(--fs-lg);
+  overflow-wrap: anywhere;
+}
+.boss-timer {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+}
+.timer-bar {
+  flex: 1;
+  height: 14px;
+  padding: 2px;
+  border: 2px solid var(--color-border-dim);
+  background: var(--color-shadow);
+}
+.timer-fill {
+  display: block;
+  height: 100%;
+  background: var(--color-success);
+}
+.urgent .timer-fill {
+  background: var(--color-danger);
+}
+.timer-num {
+  min-width: 2ch;
+  color: var(--color-accent);
+  font-size: var(--fs-arcade-md);
+}
+.urgent .timer-num {
+  color: var(--color-danger);
+}
+
+.boss-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--color-surface-sunken);
+  border: var(--border) solid var(--px-paper);
+  box-shadow: var(--shadow-lg);
+}
+.banner-big {
+  font-size: var(--fs-arcade-lg);
+  line-height: 1.3;
+  text-shadow: 3px 3px 0 var(--color-shadow);
+}
+.banner-vi {
+  font-size: var(--fs-md);
+}
+.boss-banner.warn {
+  border-color: var(--color-danger);
+}
+.boss-banner.warn .banner-big {
+  color: var(--color-danger);
+}
+.boss-banner.win .banner-big,
+.boss-banner.win strong {
+  color: var(--color-success);
+}
+.boss-banner.lose .banner-big {
+  color: var(--px-orange);
+}
+.answer-word {
+  color: var(--color-accent);
 }
 
 /* ---------- reverse mode: meaning buttons ---------- */

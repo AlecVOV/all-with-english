@@ -70,6 +70,10 @@ onBeforeUnmount(() => {
     </p>
     <p v-else-if="result.outOfLives" class="sub ended-early">Hết mạng! Còn {{ result.left }} từ chưa hạ được.</p>
     <p v-else class="sub ended-early">Kết thúc sớm, còn {{ result.left }} từ chưa hạ được.</p>
+    <p v-if="result.boss" class="boss-line" :class="{ won: result.boss.won }">
+      <template v-if="result.boss.won">Đã hạ BOSS: +{{ result.boss.bonus }} điểm thưởng!</template>
+      <template v-else>Boss trốn thoát (hạ được {{ result.boss.defeated }}/{{ result.boss.words }} từ), lần sau cố lên!</template>
+    </p>
 
     <p v-if="record?.isNew" class="new-record font-arcade" role="status">
       <span class="blink">NEW HIGH SCORE!</span>
@@ -82,6 +86,13 @@ onBeforeUnmount(() => {
         <dd class="font-arcade score" aria-live="off">
           <span class="sr-only">{{ result.points }} điểm, {{ result.cleared }} từ đúng</span>
           <span aria-hidden="true">{{ pad(shownScore, 4) }}</span>
+        </dd>
+      </div>
+      <div v-if="result.boss" class="row">
+        <dt class="font-arcade">BOSS</dt>
+        <dd class="font-arcade" :class="result.boss.won ? 'boss-won' : 'miss'">
+          <span class="sr-only">boss: {{ result.boss.won ? 'đã hạ' : 'trốn thoát' }}</span>
+          <span aria-hidden="true">{{ result.boss.won ? `+${result.boss.bonus}` : `${result.boss.defeated}/${result.boss.words}` }}</span>
         </dd>
       </div>
       <div class="row">
@@ -166,6 +177,14 @@ onBeforeUnmount(() => {
 }
 .ended-early {
   color: var(--px-orange);
+}
+.boss-line {
+  font-size: var(--fs-md);
+  color: var(--px-orange);
+}
+.boss-line.won,
+dd.boss-won {
+  color: var(--color-success);
 }
 .tally {
   display: flex;
