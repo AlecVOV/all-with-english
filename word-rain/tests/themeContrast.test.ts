@@ -92,6 +92,7 @@ describe('components use roles, not the raw palette', () => {
     'WordRainGame.vue': 4, // the cannon sprite
     'ShareLesson.vue': 1, // QR code
     'host.vue': 2, // QR code
+    'ChainOnline.vue': 2, // QR code
   };
 
   function vueFiles(dir: string): string[] {
