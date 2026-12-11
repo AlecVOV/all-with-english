@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 
 interface Card {
   id: string;
@@ -9,6 +9,16 @@ interface Card {
 
 const props = defineProps<{
   cards: Card[];
+  /**
+   * "Ôn hôm nay": the student grades each card after flipping it
+   * (Nhớ rồi / Chưa nhớ) and the page decides what comes next; no
+   * previous/next/shuffle.
+   */
+  grading?: boolean;
+}>();
+
+const emit = defineEmits<{
+  grade: [card: Card, remembered: boolean];
 }>();
 
 const sound = useSound();
@@ -17,8 +27,26 @@ const order = ref<number[]>(props.cards.map((_, i) => i));
 const index = ref(0);
 const flipped = ref(false);
 
-const current = computed(() => props.cards[order.value[index.value]]);
+const current = computed(() => props.cards[order.value[index.value]!]);
 const total = computed(() => props.cards.length);
+
+// grading: the page hands over a new queue after every answer
+watch(
+  () => props.cards,
+  (cards) => {
+    order.value = cards.map((_, i) => i);
+    index.value = 0;
+    flipped.value = false;
+  },
+);
+
+function gradeCard(remembered: boolean) {
+  const c = current.value;
+  if (!c || !flipped.value) return;
+  if (remembered) sound.hit();
+  else sound.wrong();
+  emit('grade', c, remembered);
+}
 
 function next() {
   flipped.value = false;
@@ -51,6 +79,13 @@ function handleKeydown(e: KeyboardEvent) {
   if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
   const target = e.target as HTMLElement | null;
   if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+  if (props.grading) {
+    // ← chưa nhớ, → nhớ rồi (once the card shows its meaning)
+    if (!flipped.value || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
+    e.preventDefault();
+    gradeCard(e.key === 'ArrowRight');
+    return;
+  }
   if (e.key === 'ArrowRight') {
     e.preventDefault();
     next();
@@ -66,7 +101,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
 
 <template>
   <div class="deck">
-    <p class="progress font-arcade" aria-live="polite">
+    <p v-if="grading" class="progress font-arcade" aria-live="polite">
+      <span class="sr-only">Còn</span> {{ String(total).padStart(2, '0') }} <span class="left-k">LEFT</span>
+    </p>
+    <p v-else class="progress font-arcade" aria-live="polite">
       <span class="sr-only">Thẻ</span> {{ String(index + 1).padStart(2, '0') }} / {{ String(total).padStart(2, '0') }}
     </p>
 
@@ -94,9 +132,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
         </div>
       </div>
     </div>
-    <p class="hint">Chạm thẻ để lật<span class="keys"> · Space/Enter để lật, ← → để chuyển thẻ</span></p>
+    <WordInfo v-if="current" :term="current.term" />
 
-    <div class="controls">
+    <template v-if="grading">
+      <div v-if="flipped" class="controls grade" role="group" aria-label="Tự chấm">
+        <PixelButton variant="danger" size="lg" @click="gradeCard(false)">✗ Chưa nhớ</PixelButton>
+        <PixelButton variant="success" size="lg" @click="gradeCard(true)">✓ Nhớ rồi</PixelButton>
+      </div>
+      <p class="hint">
+        <template v-if="flipped">Tự chấm: nhớ rồi thì thẻ quay lại sau vài ngày, chưa nhớ thì gặp lại ngay<span class="keys"> · ← chưa nhớ, → nhớ rồi</span></template>
+        <template v-else>Nghĩ xem nghĩa là gì, rồi chạm thẻ để lật và tự chấm<span class="keys"> · Space/Enter để lật</span></template>
+      </p>
+    </template>
+    <p v-else class="hint">Chạm thẻ để lật<span class="keys"> · Space/Enter để lật, ← → để chuyển thẻ</span></p>
+
+    <div v-if="!grading" class="controls">
       <PixelButton @click="prev">◄ Trước</PixelButton>
       <PixelButton variant="info" @click="shuffle">Xáo trộn</PixelButton>
       <PixelButton @click="next">Sau ►</PixelButton>
@@ -114,6 +164,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
 .progress {
   font-size: var(--fs-arcade-md);
   color: var(--color-accent);
+}
+.left-k {
+  color: var(--color-text-muted);
+  font-size: var(--fs-arcade-sm);
 }
 .card {
   width: 100%;

@@ -2,6 +2,12 @@ import { generateClient } from 'aws-amplify/data';
 import type { Schema } from '../../amplify/data/resource';
 import { newRecordId, runInBatches, runOne, summarizeFailures } from '../utils/mutationBatch';
 import { dataAuth } from './useTeacher';
+import { ref } from 'vue';
+import { browserStore } from '../utils/localStore';
+import { isOffline, loadLesson, loadList, saveLesson, saveList } from '../utils/lessonCache';
+
+/** The page shows lessons from this browser's offline copy (no connection). */
+export const usingOfflineCopy = ref(false);
 
 const client = generateClient<Schema>();
 
@@ -135,8 +141,26 @@ export function useWordSets() {
     );
   }
 
-  /** Every lesson, newest first. A list call returns one page, so follow nextToken to the end. */
-  async function listWordSets() {
+  /**
+   * Every lesson, newest first. `offlineCopy` (read-only pages): keep a copy
+   * in this browser, and fall back to it when the device is offline.
+   */
+  async function listWordSets(opts: { offlineCopy?: boolean } = {}) {
+    try {
+      const sets = await fetchWordSets();
+      if (opts.offlineCopy) saveList(browserStore(), sets);
+      usingOfflineCopy.value = false;
+      return sets;
+    } catch (e) {
+      const cached = opts.offlineCopy && isOffline() ? loadList(browserStore()) : null;
+      if (!cached) throw e;
+      usingOfflineCopy.value = true;
+      return cached as unknown as Awaited<ReturnType<typeof fetchWordSets>>;
+    }
+  }
+
+  /** A list call returns one page, so follow nextToken to the end. */
+  async function fetchWordSets() {
     const all: Schema['WordSet']['type'][] = [];
     const auth = await dataAuth();
     let nextToken: string | null | undefined = null;
@@ -155,7 +179,22 @@ export function useWordSets() {
     return all.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
   }
 
-  async function getWordSetWithWords(wordSetId: string) {
+  /** A lesson and its words; `offlineCopy` as in listWordSets (never for the edit page). */
+  async function getWordSetWithWords(wordSetId: string, opts: { offlineCopy?: boolean } = {}) {
+    try {
+      const lesson = await fetchWordSetWithWords(wordSetId);
+      if (opts.offlineCopy) saveLesson(browserStore(), lesson);
+      usingOfflineCopy.value = false;
+      return lesson;
+    } catch (e) {
+      const cached = opts.offlineCopy && isOffline() ? loadLesson(browserStore(), wordSetId) : null;
+      if (!cached) throw e;
+      usingOfflineCopy.value = true;
+      return cached as unknown as Awaited<ReturnType<typeof fetchWordSetWithWords>>;
+    }
+  }
+
+  async function fetchWordSetWithWords(wordSetId: string) {
     const { data: wordSet, errors } = await client.models.WordSet.get({ id: wordSetId }, await dataAuth());
     if (errors || !wordSet) {
       throw new Error(errors?.map((e) => e.message).join(', ') ?? 'Không tìm thấy bài học');

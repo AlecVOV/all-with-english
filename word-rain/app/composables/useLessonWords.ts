@@ -14,7 +14,7 @@ export function useLessonWords(id: () => string) {
     loading.value = true;
     error.value = '';
     try {
-      const { wordSet, words: fetched } = await getWordSetWithWords(id());
+      const { wordSet, words: fetched } = await getWordSetWithWords(id(), { offlineCopy: true });
       title.value = wordSet.title;
       words.value = fetched.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning }));
     } catch (e) {

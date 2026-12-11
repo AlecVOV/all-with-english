@@ -9,6 +9,7 @@ const { title, words, loading, error, load } = useLessonWords(() => wordSetId.va
 const sound = useSound();
 const music = useMusic();
 const speech = useSpeech();
+const achievements = useAchievements();
 
 const MISS_SHOW_MS = 900;
 const BEST_KEY = () => `wordrain:match:${wordSetId.value}`;
@@ -95,6 +96,7 @@ function finish() {
     }
   }
   best.value = readBest();
+  achievements.record({ kind: 'match' });
   setTimeout(() => sound.clear(), 300);
 }
 

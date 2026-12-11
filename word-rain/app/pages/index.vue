@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
+import { BADGES, liveStreak, loadStreak, loadUnlocked } from '../utils/achievements';
+import { browserStore } from '../utils/localStore';
 
 const { listWordSets, deleteWordSet } = useWordSets();
 // Deleting a whole lesson is for signed-in teachers only (the backend refuses guests).
@@ -16,7 +18,7 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    wordSets.value = await listWordSets();
+    wordSets.value = await listWordSets({ offlineCopy: true });
   } catch (e: any) {
     error.value = e.message ?? 'Không tải được danh sách bài học';
   } finally {
@@ -47,6 +49,15 @@ async function handleDelete() {
   }
 }
 
+// streak and badge count (this browser only), read when the page opens
+const streak = ref(0);
+const badgeCount = ref(0);
+onMounted(() => {
+  const store = browserStore();
+  streak.value = liveStreak(loadStreak(store));
+  badgeCount.value = loadUnlocked(store).length;
+});
+
 onMounted(load);
 </script>
 
@@ -58,7 +69,17 @@ onMounted(load);
         <span class="logo-word rain">RAIN</span>
       </h1>
       <p class="tagline">Gõ đúng từ tiếng Anh trước khi nó rơi chạm đất!</p>
-      <PixelButton to="/create" variant="success" size="lg">+ Bài học mới</PixelButton>
+      <div class="header-actions">
+        <PixelButton to="/create" variant="success" size="lg">+ Bài học mới</PixelButton>
+        <NuxtLink to="/badges" class="streak-chip" :title="`Chuỗi ${streak} ngày, ${badgeCount} huy hiệu`">
+          <PixelMedal flame :size="22" :locked="streak === 0" />
+          <span class="font-arcade">{{ streak }}</span>
+          <PixelMedal :size="22" :locked="badgeCount === 0" />
+          <span class="font-arcade">{{ badgeCount }}/{{ BADGES.length }}</span>
+          <span class="chip-label">Huy hiệu</span>
+        </NuxtLink>
+        <InstallApp />
+      </div>
     </header>
 
     <p v-if="loading" class="status" role="status">Đang tải<span class="blink">_</span></p>
@@ -104,6 +125,33 @@ onMounted(load);
 }
 .logo .rain {
   color: var(--color-accent);
+}
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.streak-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 48px;
+  padding: var(--sp-1) var(--sp-3);
+  background: var(--color-surface-sunken);
+  color: var(--color-accent);
+  border: var(--border) solid var(--color-border-dim);
+  box-shadow: var(--shadow);
+  font-size: var(--fs-arcade-sm);
+  text-decoration: none;
+}
+.streak-chip:hover,
+.streak-chip:focus-visible {
+  border-color: var(--color-accent);
+}
+.chip-label {
+  color: var(--color-text);
+  font-size: var(--fs-md);
 }
 .tagline {
   font-size: var(--fs-md);
