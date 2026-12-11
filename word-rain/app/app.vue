@@ -10,6 +10,8 @@ const volumePct = computed({
 });
 const sound = useSound();
 const route = useRoute();
+// applies the saved theme (data-theme on <html>) as soon as the app starts
+const { pickerOpen } = useTheme();
 
 // Arcade boot screen once per page load. It asks "student or teacher?" only
 // when the visit starts on the home page: a shared lesson link is a student's.
@@ -52,7 +54,7 @@ function toggleMusic() {
     <BootScreen v-if="booting" :ask-role="askRole" @done="bootDone" />
     <div class="audio-controls" :inert="booting">
       <!-- native popover: Esc and a click outside close it, focus returns to the button -->
-      <button type="button" class="corner-btn" popovertarget="volume-popover" title="Âm lượng">
+      <button type="button" class="corner-btn px-sunken" popovertarget="volume-popover" title="Âm lượng">
         <svg viewBox="0 0 16 16" width="24" height="24" aria-hidden="true" shape-rendering="crispEdges">
           <path fill="currentColor" d="M1 3h14v2H1zM1 11h14v2H1zM4 1h3v6H4zM9 9h3v6H9z" />
         </svg>
@@ -60,7 +62,7 @@ function toggleMusic() {
       </button>
       <button
         type="button"
-        class="corner-btn sound-toggle"
+        class="corner-btn sound-toggle px-sunken"
         :aria-pressed="musicOn"
         :title="musicOn ? 'Đang bật nhạc nền — bấm để tắt' : 'Đang tắt nhạc nền — bấm để bật'"
         @click="toggleMusic"
@@ -73,7 +75,7 @@ function toggleMusic() {
       </button>
       <button
         type="button"
-        class="corner-btn sound-toggle"
+        class="corner-btn sound-toggle px-sunken"
         :aria-pressed="soundOn"
         :title="soundOn ? 'Đang bật tiếng — bấm để tắt' : 'Đang tắt tiếng — bấm để bật'"
         @click="toggleSound"
@@ -90,7 +92,7 @@ function toggleMusic() {
         <span class="sr-only">Âm thanh</span>
       </button>
     </div>
-    <div id="volume-popover" popover class="volume-popover">
+    <div id="volume-popover" popover class="volume-popover px-surface">
       <label for="volume-range" class="volume-label">
         Âm lượng <span class="font-arcade pct">{{ volumePct }}%</span>
       </label>
@@ -105,11 +107,14 @@ function toggleMusic() {
         @change="sound.blip()"
       />
       <p v-if="!soundOn" class="volume-off">Đang tắt tiếng — bấm nút loa để bật.</p>
+      <PixelButton class="theme-btn" variant="info" size="sm" block @click="pickerOpen = true">🎨 Đổi theme</PixelButton>
     </div>
     <div :inert="booting">
       <NuxtPage />
     </div>
     <BadgeToast />
+    <ThemeParticles />
+    <ThemeDialog />
     <p v-if="usingOfflineCopy" class="offline-bar" role="status">Đang offline: dùng bài đã lưu trên máy. Kết quả chưa gửi được cho giáo viên.</p>
   </div>
 </template>
@@ -122,7 +127,7 @@ function toggleMusic() {
   top: 0;
   z-index: 60;
   padding: var(--sp-1) var(--sp-4);
-  background: var(--px-orange);
+  background: var(--color-accent);
   color: var(--color-text-on-light);
   font-size: var(--fs-sm);
   text-align: center;
@@ -144,7 +149,7 @@ function toggleMusic() {
   height: 48px;
   padding: 0;
   background: var(--color-surface-sunken);
-  color: var(--color-accent);
+  color: var(--color-highlight);
   border: var(--border) solid var(--color-border);
   box-shadow: var(--shadow);
   cursor: pointer;
@@ -180,7 +185,7 @@ function toggleMusic() {
   font-size: var(--fs-md);
 }
 .pct {
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-sm);
 }
 .volume-range {
@@ -189,6 +194,9 @@ function toggleMusic() {
   margin: var(--sp-2) 0 0;
   accent-color: var(--color-accent);
   cursor: pointer;
+}
+.theme-btn {
+  margin-top: var(--sp-3);
 }
 .volume-off {
   margin-top: var(--sp-2);

@@ -101,6 +101,7 @@ const game = useGameState();
 const boss = useBoss();
 const music = useMusic();
 const sound = useSound();
+const themeFx = useThemeFx();
 const speech = useSpeech();
 const { fxOn, speakOn } = useSettings();
 
@@ -500,6 +501,9 @@ function fireAt(hit: FallingWord, gain: number) {
     ghosts.value = ghosts.value.filter((g) => g.id !== id);
     addBurst(cx, cy, gain);
     sound.hit();
+    // the theme's own little celebration where the word was (viewport coordinates)
+    const f = fieldRef.value?.getBoundingClientRect();
+    if (f) themeFx.celebrate('correct', { x: f.left + cx, y: f.top + cy });
   }, SHOT_TRAVEL_MS);
   setTimeout(() => {
     shots.value = shots.value.filter((sh) => sh.id !== id);
@@ -807,7 +811,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 <template>
   <div class="game">
     <!-- ===== attract screen: pick a speed ===== -->
-    <PixelPanel v-if="!started" tone="accent" class="attract">
+    <PixelPanel v-if="!started" tone="accent" class="attract px-sunken">
       <p class="insert-coin font-arcade blink" aria-hidden="true">INSERT COIN</p>
       <h2 class="press-start font-arcade">PRESS START</h2>
       <p class="stage-info"><span class="font-arcade num">{{ pad(total, 2) }}</span> từ đang chờ rơi</p>
@@ -868,7 +872,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 
     <!-- ===== playing ===== -->
     <template v-else>
-      <div class="hud font-arcade">
+      <div class="hud font-arcade px-sunken">
         <div class="hud-stats">
           <p class="stat"><span class="k">SCORE</span> <span class="v">{{ pad(shownPoints, 4) }}</span></p>
           <p class="stat" :class="{ hot: game.multiplier.value > 1 }">
@@ -904,7 +908,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
         </div>
         <div class="hud-row">
           <div
-            class="progress"
+            class="progress px-progress"
             role="progressbar"
             aria-label="Tiến độ"
             :aria-valuenow="game.cleared.value"
@@ -913,26 +917,26 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           >
             <span v-for="n in PROGRESS_CELLS" :key="n" class="cell" :class="{ on: n <= filledCells }" />
           </div>
-          <button type="button" class="hud-btn" :aria-pressed="fxOn" title="Hiệu ứng CRT và nền chuyển động" @click="toggleFx">
+          <button type="button" class="hud-btn px-surface" :aria-pressed="fxOn" title="Hiệu ứng CRT và nền chuyển động" @click="toggleFx">
             CRT
           </button>
           <button
             v-if="speech.supported()"
             type="button"
-            class="hud-btn"
+            class="hud-btn px-surface"
             :aria-pressed="speakOn"
             title="Đọc to từ vừa gõ đúng (cần bật âm thanh)"
             @click="toggleSpeak"
           >
             VOICE
           </button>
-          <button v-if="playing" type="button" class="hud-btn pause" title="Tạm dừng (Esc)" @click="pauseGame()">
+          <button v-if="playing" type="button" class="hud-btn pause px-surface" title="Tạm dừng (Esc)" @click="pauseGame()">
             <svg viewBox="0 0 8 8" width="16" height="16" aria-hidden="true" shape-rendering="crispEdges">
               <path fill="currentColor" d="M1 1h2v6H1zM5 1h2v6H5z" />
             </svg>
             <span class="sr-only">Tạm dừng</span>
           </button>
-          <button v-if="playing" type="button" class="hud-btn quit" @click="pauseGame(true)">
+          <button v-if="playing" type="button" class="hud-btn quit px-surface" @click="pauseGame(true)">
             <span class="font-pixel-text">Kết thúc</span>
           </button>
         </div>
@@ -948,7 +952,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
         <div
           v-for="w in game.falling.value"
           :key="w.fallId"
-          class="block"
+          class="block px-surface"
           :class="{
             match: matchingIds.has(w.fallId),
             target: targetId === w.fallId,
@@ -976,7 +980,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
         <div
           v-for="g in ghosts"
           :key="`ghost-${g.id}`"
-          class="block ghost"
+          class="block ghost px-surface"
           :style="{ left: g.left + 'px', top: g.top + 'px', width: g.width + 'px', minHeight: g.height + 'px' }"
           aria-hidden="true"
         >
@@ -1019,12 +1023,12 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
             <BossSprite :kind="bossKind" />
           </div>
 
-          <div v-if="bossIntro" class="boss-banner warn" role="alert">
+          <div v-if="bossIntro" class="boss-banner warn px-sunken" role="alert">
             <p class="banner-big font-arcade blink">WARNING!</p>
             <p class="banner-vi">Boss xuất hiện! Gõ lại từ bị đảo chữ, mỗi từ {{ BOSS_SECONDS }} giây.</p>
           </div>
 
-          <div v-else-if="boss.current.value" class="boss-card" :class="{ urgent: boss.timeLeft.value <= 3 }">
+          <div v-else-if="boss.current.value" class="boss-card px-surface" :class="{ urgent: boss.timeLeft.value <= 3 }">
             <p class="sr-only" aria-live="polite">
               Từ {{ boss.index.value + 1 }} trên {{ boss.words.value.length }}: chữ bị đảo {{ boss.current.value.scrambled }}<template v-if="!listen">, nghĩa {{ boss.current.value.meaning }}</template>
             </p>
@@ -1039,7 +1043,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
                 >{{ ch === ' ' ? '' : ch }}</span
               >
             </p>
-            <button v-if="listen" type="button" class="replay boss-replay" @click="sayAgain">
+            <button v-if="listen" type="button" class="replay boss-replay px-surface" @click="sayAgain">
               <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true" shape-rendering="crispEdges">
                 <path fill="currentColor" d="M1 6h3v4H1zM4 5h2v6H4zM6 3h2v10H6zM8 1h2v14H8zM12 5h1v6h-1zM14 3h1v10h-1z" />
               </svg>
@@ -1052,12 +1056,12 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
             </div>
           </div>
 
-          <div v-else-if="boss.status.value === 'won'" class="boss-banner win" role="status">
+          <div v-else-if="boss.status.value === 'won'" class="boss-banner win px-sunken" role="status">
             <p class="banner-big font-arcade">BOSS DEFEATED!</p>
             <p class="banner-vi">Tuyệt vời! Thưởng <strong class="font-arcade">+{{ bossBonus }}</strong> điểm.</p>
           </div>
 
-          <div v-else-if="bossMissed" class="boss-banner lose" role="status">
+          <div v-else-if="bossMissed" class="boss-banner lose px-sunken" role="status">
             <p class="banner-big font-arcade">TIME UP!</p>
             <p class="banner-vi">Boss đã trốn thoát. Từ đúng là <strong class="answer-word">{{ bossMissed.term }}</strong>.</p>
           </div>
@@ -1070,7 +1074,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 
         <div class="ground" :class="{ flash: groundFlash }" />
 
-        <div v-if="paused" class="pause-overlay" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+        <div v-if="paused" class="pause-overlay px-sunken" role="dialog" aria-modal="true" aria-labelledby="pause-title">
           <p class="paused font-arcade blink" aria-hidden="true">PAUSED</p>
           <p id="pause-title" class="pause-title">Tạm dừng</p>
           <PixelButton ref="resumeRef" variant="primary" size="lg" @click="resumeGame">▶ Chơi tiếp</PixelButton>
@@ -1116,7 +1120,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           :placeholder="bossPhase ? 'Gõ từ đúng...' : listen ? 'Gõ từ vừa nghe...' : 'Gõ từ tiếng Anh...'"
           :disabled="bossPhase && !boss.active.value"
         />
-        <button v-if="listen" type="button" class="replay" title="Nghe lại (Enter khi ô trống)" @click="sayAgain">
+        <button v-if="listen" type="button" class="replay px-surface" title="Nghe lại (Enter khi ô trống)" @click="sayAgain">
           <svg viewBox="0 0 16 16" width="24" height="24" aria-hidden="true" shape-rendering="crispEdges">
             <path fill="currentColor" d="M1 6h3v4H1zM4 5h2v6H4zM6 3h2v10H6zM8 1h2v14H8zM12 5h1v6h-1zM14 3h1v10h-1z" />
           </svg>
@@ -1153,7 +1157,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 .press-start {
   font-size: var(--fs-arcade-xl);
   line-height: 1.3;
-  color: var(--color-accent);
+  color: var(--color-highlight);
   text-shadow: 4px 4px 0 var(--color-shadow);
 }
 .stage-info,
@@ -1201,7 +1205,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   color: var(--color-text-muted);
 }
 .stat .v {
-  color: var(--color-accent);
+  color: var(--color-highlight);
 }
 .stat .v.miss {
   color: var(--color-danger);
@@ -1252,7 +1256,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   background: var(--color-surface);
 }
 .cell.on {
-  background: var(--color-success);
+  background: var(--color-fill-success);
 }
 .hud-btn {
   min-height: 40px;
@@ -1277,7 +1281,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   display: grid;
   place-items: center;
   min-width: 40px;
-  color: var(--color-accent);
+  color: var(--color-highlight);
 }
 .font-pixel-text {
   font-family: var(--font-pixel);
@@ -1293,11 +1297,11 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   min-height: 260px;
   max-height: 560px;
   overflow: hidden;
-  background-color: var(--px-ink);
+  background-color: var(--color-field);
   background-image:
     var(--pattern-stars),
-    linear-gradient(var(--px-night) 1px, transparent 1px),
-    linear-gradient(90deg, var(--px-night) 1px, transparent 1px);
+    linear-gradient(var(--color-field-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-field-grid) 1px, transparent 1px);
   background-size: 128px 128px, 16px 16px, 16px 16px;
   border: var(--border) solid var(--color-border);
   box-shadow: var(--shadow-lg);
@@ -1365,14 +1369,14 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   }
 }
 .block.danger {
-  border-color: var(--px-orange);
+  border-color: var(--color-warm);
 }
 .block.match {
   border-color: var(--color-info);
 }
 .block.target {
   z-index: 2;
-  background: var(--px-yellow);
+  background: var(--color-accent);
   color: var(--color-text-on-light);
   border-color: var(--color-shadow);
 }
@@ -1384,7 +1388,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   margin-top: var(--sp-1);
   padding: 2px var(--sp-1);
   background: var(--color-shadow);
-  color: var(--color-accent);
+  color: var(--color-on-shadow);
   font-size: var(--fs-arcade-sm);
   letter-spacing: 2px;
   white-space: pre;
@@ -1392,7 +1396,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 }
 /* hint shown without typing: cyan, so it reads as "given", not "typed" */
 .mask.hint {
-  color: var(--color-info);
+  color: var(--color-on-shadow-alt);
 }
 
 /* the block of a word just hit, frozen where it was for the beam to reach it */
@@ -1400,9 +1404,9 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   z-index: 2;
   transform: none;
   max-width: none;
-  background: var(--px-paper);
-  color: var(--color-text-on-light);
-  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+  border-color: var(--color-outline);
 }
 
 /* ---------- cannon ---------- */
@@ -1460,7 +1464,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   height: 12px;
   margin-left: -6px;
   background: var(--color-accent);
-  box-shadow: 0 0 0 2px var(--px-orange);
+  box-shadow: 0 0 0 2px var(--color-warm);
 }
 
 /* The shot: a dashed pixel laser from the barrel to the word. Its angle is the
@@ -1474,7 +1478,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   height: 4px;
   margin-top: -2px;
   transform-origin: 0 50%;
-  background: repeating-linear-gradient(90deg, var(--color-accent) 0 8px, var(--px-paper) 8px 12px);
+  background: repeating-linear-gradient(90deg, var(--color-accent) 0 8px, var(--color-outline) 8px 12px);
   pointer-events: none;
   animation: fade-out 0.3s steps(3) forwards;
 }
@@ -1485,11 +1489,11 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   right: 0;
   bottom: 0;
   height: 8px;
-  background: repeating-linear-gradient(90deg, var(--px-green) 0 8px, var(--px-lime) 8px 16px);
+  background: repeating-linear-gradient(90deg, var(--deco-2) 0 8px, var(--deco-4) 8px 16px);
   z-index: 3;
 }
 .ground.flash {
-  background: var(--color-danger);
+  background: var(--color-fill-danger);
 }
 
 /* hit: pixel burst + "+1" */
@@ -1509,10 +1513,10 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   opacity: 0;
 }
 .particle:nth-child(even) {
-  background: var(--color-info);
+  background: var(--color-fill-info);
 }
 .plus.combo {
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-lg);
 }
 .plus {
@@ -1630,7 +1634,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 }
 .paused {
   font-size: var(--fs-arcade-xl);
-  color: var(--color-accent);
+  color: var(--color-highlight);
 }
 .pause-title {
   font-size: var(--fs-lg);
@@ -1680,15 +1684,15 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   gap: 3px;
   height: 16px;
   padding: 2px;
-  border: 2px solid var(--px-paper);
+  border: 2px solid var(--color-outline);
   background: var(--color-shadow);
 }
 .hp-cell {
   flex: 1;
-  background: var(--px-night);
+  background: var(--color-bg);
 }
 .hp-cell.on {
-  background: var(--color-danger);
+  background: var(--color-fill-danger);
   box-shadow: inset 0 -3px 0 var(--color-danger-bg);
 }
 .boss-sprite {
@@ -1775,7 +1779,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   width: min(100%, 560px);
   padding: var(--sp-3) var(--sp-4);
   background: var(--color-surface);
-  border: var(--border) solid var(--px-paper);
+  border: var(--border) solid var(--color-outline);
   box-shadow: var(--shadow-lg);
 }
 .boss-card.urgent {
@@ -1798,7 +1802,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   place-items: center;
   width: 34px;
   height: 40px;
-  background: var(--px-yellow);
+  background: var(--color-accent);
   color: var(--color-text-on-light);
   border: 2px solid var(--color-shadow);
   box-shadow: 2px 2px 0 var(--color-shadow);
@@ -1849,14 +1853,14 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 .timer-fill {
   display: block;
   height: 100%;
-  background: var(--color-success);
+  background: var(--color-fill-success);
 }
 .urgent .timer-fill {
-  background: var(--color-danger);
+  background: var(--color-fill-danger);
 }
 .timer-num {
   min-width: 2ch;
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-md);
 }
 .urgent .timer-num {
@@ -1870,7 +1874,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   gap: var(--sp-2);
   padding: var(--sp-3) var(--sp-4);
   background: var(--color-surface-sunken);
-  border: var(--border) solid var(--px-paper);
+  border: var(--border) solid var(--color-outline);
   box-shadow: var(--shadow-lg);
 }
 .banner-big {
@@ -1892,17 +1896,17 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   color: var(--color-success);
 }
 .boss-banner.lose .banner-big {
-  color: var(--px-orange);
+  color: var(--color-warm);
 }
 .answer-word {
-  color: var(--color-accent);
+  color: var(--color-highlight);
 }
 
 /* ---------- power-ups ---------- */
 .block.golden {
-  border-color: var(--px-yellow);
+  border-color: var(--color-accent);
   box-shadow:
-    0 0 0 2px var(--px-orange),
+    0 0 0 2px var(--color-warm),
     var(--shadow);
 }
 .badge {
@@ -1910,7 +1914,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   top: -12px;
   right: -8px;
   padding: 2px 4px;
-  background: var(--px-yellow);
+  background: var(--color-accent);
   color: var(--color-text-on-light);
   border: 2px solid var(--color-shadow);
   font-size: var(--fs-arcade-sm);
@@ -1919,7 +1923,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 @keyframes golden-glow {
   50% {
     box-shadow:
-      0 0 0 4px var(--px-yellow),
+      0 0 0 4px var(--color-accent),
       var(--shadow);
   }
 }
@@ -1933,16 +1937,16 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   color: var(--color-text-on-light);
 }
 .power-chip.ice {
-  background: var(--px-cyan);
+  background: var(--color-fill-info);
 }
 .power-chip.double {
-  background: var(--px-yellow);
+  background: var(--color-accent);
 }
 .power-chip .v {
   color: var(--color-text-on-light);
 }
 .field.frozen {
-  border-color: var(--px-cyan);
+  border-color: var(--color-fill-info);
 }
 .field.frozen::before {
   content: '';
@@ -1962,7 +1966,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   inset: 0;
   z-index: 6;
   pointer-events: none;
-  background: var(--px-paper);
+  background: var(--color-surface);
   opacity: 0.6;
 }
 .power-toast {
@@ -1972,20 +1976,20 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   z-index: 5;
   transform: translateX(-50%);
   margin: 0;
-  color: var(--px-yellow);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-lg);
   text-shadow: 3px 3px 0 var(--color-shadow);
   white-space: nowrap;
   pointer-events: none;
 }
 .power-toast.freeze {
-  color: var(--px-cyan);
+  color: var(--color-info);
 }
 .power-toast.life {
-  color: var(--px-lime);
+  color: var(--color-success);
 }
 .power-toast.bomb {
-  color: var(--px-orange);
+  color: var(--color-warm);
 }
 @keyframes toast-up {
   from {
@@ -2006,16 +2010,16 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   max-width: 560px;
 }
 .gold {
-  color: var(--px-yellow);
+  color: var(--color-highlight);
 }
 .badge-inline {
   padding: 1px 3px;
-  background: var(--px-yellow);
+  background: var(--color-accent);
   color: var(--color-text-on-light);
   font-size: var(--fs-arcade-xs);
 }
 .hint.warn {
-  color: var(--px-orange);
+  color: var(--color-warm);
 }
 
 /* ---------- listening ---------- */
@@ -2097,7 +2101,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   width: 28px;
   height: 28px;
   background: var(--color-shadow);
-  color: var(--color-accent);
+  color: var(--color-on-shadow);
   font-size: var(--fs-arcade-sm);
 }
 /* long meanings wrap; VT323 never below 20px for Vietnamese */

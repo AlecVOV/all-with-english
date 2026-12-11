@@ -210,6 +210,18 @@ const sounds = {
 
 export type SoundName = keyof typeof sounds;
 
+/** A theme's short tune ([Hz, seconds] pairs, played back to back), e.g. Noel's bell on a correct word. */
+function motif(notes: Array<[number, number]>) {
+  let at = 0;
+  play(
+    notes.map(([freq, dur]) => {
+      const n = { freq, at, dur, type: 'triangle' as OscillatorType, vol: 0.5 };
+      at += dur;
+      return n;
+    }),
+  );
+}
+
 export function useSound() {
-  return { unlock, ...sounds };
+  return { unlock, motif, ...sounds };
 }

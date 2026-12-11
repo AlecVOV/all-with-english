@@ -11,6 +11,8 @@ const sound = useSound();
 const music = useMusic();
 const speech = useSpeech();
 const achievements = useAchievements();
+const themeFx = useThemeFx();
+const quizRef = ref<{ $el?: Element } | null>(null);
 
 const questions = ref<SpellQuestion[]>([]);
 const index = ref(0);
@@ -48,6 +50,7 @@ function submit() {
     verdict.value = 'right';
     score.value++;
     sound.hit();
+    themeFx.celebrateAt('correct', quizRef.value?.$el?.querySelector?.('.pattern'));
   } else {
     verdict.value = 'wrong';
     wrongWords.value.push(q);
@@ -66,7 +69,10 @@ function next() {
     best.value = r.best;
     isNewBest.value = r.isNew;
     achievements.record({ kind: 'spell', score: score.value, total: total.value });
-    if (score.value === total.value) sound.clear();
+    if (score.value === total.value) {
+      sound.clear();
+      themeFx.celebrate('clear');
+    }
     else sound.combo();
     return;
   }
@@ -111,14 +117,14 @@ onBeforeUnmount(() => music.setScene('menu'));
         </div>
       </PixelPanel>
 
-      <PixelPanel v-else-if="current" class="quiz">
+      <PixelPanel v-else-if="current" ref="quizRef" class="quiz">
         <p class="count font-arcade">{{ index + 1 }}/{{ total }} <span class="score">★ {{ score }}</span></p>
         <p class="meaning">{{ current.meaning }}</p>
         <p class="pattern font-arcade" :aria-label="`Gợi ý: ${current.pattern.replaceAll('_', ' gạch ')}`">
           <span
             v-for="(ch, i) in [...current.pattern]"
             :key="`${index}-${i}`"
-            class="tile"
+            class="tile px-surface"
             :class="{ gap: ch === '_', space: ch === ' ' }"
             aria-hidden="true"
             >{{ ch === '_' || ch === ' ' ? '' : ch }}</span
@@ -168,7 +174,7 @@ onBeforeUnmount(() => music.setScene('menu'));
   font-size: var(--fs-arcade-sm);
 }
 .score {
-  color: var(--color-accent);
+  color: var(--color-highlight);
 }
 .meaning {
   font-size: var(--fs-xl);
@@ -185,8 +191,8 @@ onBeforeUnmount(() => music.setScene('menu'));
   place-items: center;
   width: 36px;
   height: 44px;
-  background: var(--px-paper);
-  color: var(--color-text-on-light);
+  background: var(--color-surface);
+  color: var(--color-text-on-surface);
   border: 2px solid var(--color-shadow);
   box-shadow: 2px 2px 0 var(--color-shadow);
   font-size: var(--fs-arcade-md);
@@ -194,7 +200,7 @@ onBeforeUnmount(() => music.setScene('menu'));
 }
 .tile.gap {
   background: var(--color-surface-sunken);
-  border: 2px dashed var(--px-yellow);
+  border: 2px dashed var(--color-highlight);
 }
 .tile.space {
   width: 16px;
@@ -237,10 +243,10 @@ onBeforeUnmount(() => music.setScene('menu'));
   color: var(--color-success);
 }
 .verdict.wrong {
-  color: var(--px-orange);
+  color: var(--color-warm);
 }
 .verdict strong {
-  color: var(--color-accent);
+  color: var(--color-highlight);
 }
 .headline {
   color: var(--color-info);
@@ -251,11 +257,11 @@ onBeforeUnmount(() => music.setScene('menu'));
   color: var(--color-success);
 }
 .big {
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-xl);
 }
 .new {
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-sm);
 }
 .muted {
@@ -270,7 +276,7 @@ onBeforeUnmount(() => music.setScene('menu'));
   padding-left: var(--sp-6);
 }
 .wrong-list strong {
-  color: var(--color-accent);
+  color: var(--color-highlight);
 }
 .actions {
   display: flex;

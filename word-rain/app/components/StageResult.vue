@@ -19,6 +19,7 @@ const emit = defineEmits<{
 }>();
 
 const sound = useSound();
+const themeFx = useThemeFx();
 const shownScore = ref(0);
 const replayRef = ref<{ focus: () => void } | null>(null);
 let rafId: number | null = null;
@@ -49,7 +50,10 @@ function countUp() {
 }
 
 onMounted(() => {
-  if (props.result.completed) sound.clear();
+  if (props.result.completed) {
+    sound.clear();
+    themeFx.celebrate('clear');
+  }
   else sound.miss();
   countUp();
   replayRef.value?.focus();
@@ -61,7 +65,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <PixelPanel tone="accent" class="result" aria-labelledby="result-title">
+  <PixelPanel tone="accent" class="result px-sunken" aria-labelledby="result-title">
     <h2 id="result-title" class="headline font-arcade" :class="{ over: !result.completed }">
       {{ result.completed ? 'STAGE CLEAR!' : 'GAME OVER' }}
     </h2>
@@ -178,11 +182,11 @@ onBeforeUnmount(() => {
   font-size: var(--fs-md);
 }
 .ended-early {
-  color: var(--px-orange);
+  color: var(--color-warm);
 }
 .boss-line {
   font-size: var(--fs-md);
-  color: var(--px-orange);
+  color: var(--color-warm);
 }
 .boss-line.won,
 dd.boss-won {
@@ -209,7 +213,7 @@ dt {
 }
 dd {
   margin: 0;
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-md);
 }
 dd.score {
@@ -224,7 +228,7 @@ dd.best {
 .new-record {
   font-size: var(--fs-arcade-md);
   line-height: 1.4;
-  color: var(--color-accent);
+  color: var(--color-highlight);
   text-shadow: 2px 2px 0 var(--color-shadow);
 }
 .save-line {
@@ -235,7 +239,7 @@ dd.best {
   color: var(--color-success);
 }
 .save-line.failed {
-  color: var(--px-orange);
+  color: var(--color-warm);
 }
 .record-note {
   margin-top: calc(-1 * var(--sp-2));

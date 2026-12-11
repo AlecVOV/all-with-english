@@ -80,7 +80,7 @@ const slot = (i: number) => `SLOT ${String(i + 1).padStart(2, '0')}`;
   font-size: var(--fs-md);
 }
 .count {
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-sm);
 }
 .actions {

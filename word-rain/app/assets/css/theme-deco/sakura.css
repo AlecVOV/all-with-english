@@ -1,0 +1,29 @@
+/* Theme decoration: sakura (patterns, card frames, progress skin). Colors are the theme's own; text roles never change here. */
+:root[data-theme='sakura'] {
+  --pattern-stars: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128' shape-rendering='crispEdges'%3E%3Cg fill-opacity='0.6'%3E%3Crect x='12' y='12' width='2' height='2' fill='%23f2849e'/%3E%3Crect x='10' y='14' width='2' height='2' fill='%23f2849e'/%3E%3Crect x='72' y='30' width='2' height='2' fill='%23f2849e'/%3E%3Crect x='70' y='32' width='2' height='2' fill='%23f2849e'/%3E%3Crect x='42' y='70' width='2' height='2' fill='%23f2849e'/%3E%3Crect x='40' y='72' width='2' height='2' fill='%23f2849e'/%3E%3Crect x='102' y='96' width='2' height='2' fill='%23f2849e'/%3E%3Crect x='100' y='98' width='2' height='2' fill='%23f2849e'/%3E%3Crect x='22' y='100' width='2' height='2' fill='%23f2849e'/%3E%3Crect x='20' y='102' width='2' height='2' fill='%23f2849e'/%3E%3Crect x='90' y='60' width='2' height='2' fill='%23f2849e'/%3E%3Crect x='88' y='62' width='2' height='2' fill='%23f2849e'/%3E%3Crect x='52' y='14' width='2' height='2' fill='%23ffffff'/%3E%3Crect x='50' y='16' width='2' height='2' fill='%23ffffff'/%3E%3Crect x='16' y='52' width='2' height='2' fill='%23ffffff'/%3E%3Crect x='14' y='54' width='2' height='2' fill='%23ffffff'/%3E%3Crect x='112' y='10' width='2' height='2' fill='%23ffffff'/%3E%3Crect x='110' y='12' width='2' height='2' fill='%23ffffff'/%3E%3Crect x='66' y='104' width='2' height='2' fill='%23ffffff'/%3E%3Crect x='64' y='106' width='2' height='2' fill='%23ffffff'/%3E%3C/g%3E%3C/svg%3E");
+}
+/* an ema plaque hanging on a red string */
+:root[data-theme='sakura'] .px-panel.px-surface::before,
+:root[data-theme='sakura'] .card-face::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -14px;
+  width: 4px;
+  height: 14px;
+  margin-left: -2px;
+  pointer-events: none;
+  background: #c83e37;
+  box-shadow: -6px 4px 0 -1px #c83e37, 6px 4px 0 -1px #c83e37;
+}
+/* a branch blossoming */
+:root[data-theme='sakura'] .px-progress {
+  background: linear-gradient(transparent 45%, #5e433a 45% 60%, transparent 60%);
+}
+:root[data-theme='sakura'] .px-progress .cell {
+  background: transparent;
+}
+:root[data-theme='sakura'] .px-progress .cell.on {
+  background: radial-gradient(circle, #ffffff 0 2px, #f2849e 3px 6px, transparent 7px);
+  box-shadow: none;
+}

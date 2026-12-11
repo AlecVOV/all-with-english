@@ -155,7 +155,7 @@ onMounted(async () => {
 }
 .num {
   font-weight: 400;
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-sm);
 }
 .due-done {

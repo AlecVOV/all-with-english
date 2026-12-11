@@ -1,0 +1,39 @@
+/* Theme decoration: sports (patterns, card frames, progress skin). Colors are the theme's own; text roles never change here. */
+:root[data-theme='sports'] {
+  --pattern-stars: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128' shape-rendering='crispEdges'%3E%3Cg fill-opacity='0.35'%3E%3Crect x='10' y='12' width='2' height='2' fill='%23ffffff'/%3E%3Crect x='70' y='30' width='2' height='2' fill='%23ffffff'/%3E%3Crect x='40' y='70' width='2' height='2' fill='%23ffffff'/%3E%3Crect x='100' y='96' width='2' height='2' fill='%23ffffff'/%3E%3Crect x='20' y='100' width='2' height='2' fill='%23ffffff'/%3E%3Crect x='88' y='60' width='2' height='2' fill='%23ffffff'/%3E%3Crect x='52' y='14' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='50' y='16' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='52' y='16' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='54' y='16' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='52' y='18' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='16' y='52' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='14' y='54' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='16' y='54' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='18' y='54' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='16' y='56' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='112' y='10' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='110' y='12' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='112' y='12' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='114' y='12' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='112' y='14' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='66' y='104' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='64' y='106' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='66' y='106' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='68' y='106' width='2' height='2' fill='%23ffb703'/%3E%3Crect x='66' y='108' width='2' height='2' fill='%23ffb703'/%3E%3C/g%3E%3C/svg%3E");
+}
+/* a scoreboard / player card with a metallic top bar */
+:root[data-theme='sports'] .px-panel.px-surface::before,
+:root[data-theme='sports'] .card-face::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 6px;
+  pointer-events: none;
+  background: linear-gradient(90deg, #b8860b, #ffb703, #fff3c4, #ffb703, #b8860b);
+}
+/* a running track with a sprinter */
+:root[data-theme='sports'] .px-progress {
+  background: linear-gradient(transparent 46%, #ffffff 46% 54%, transparent 54%), #b5543c;
+}
+:root[data-theme='sports'] .px-progress .cell {
+  position: relative;
+  background: transparent;
+}
+:root[data-theme='sports'] .px-progress .cell.on {
+  background: rgb(255 183 3 / 0.75);
+  box-shadow: none;
+}
+:root[data-theme='sports'] .px-progress .cell.on:not(:has(+ .cell.on))::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: -10px;
+  width: 2px;
+  height: 2px;
+  background: #1d3557;
+  box-shadow:
+    0 2px #e63946, 2px 2px #e63946, 0 4px #e63946, -2px 6px #1d3557, 2px 6px #1d3557, 2px 4px #e63946;
+}

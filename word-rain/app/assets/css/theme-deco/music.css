@@ -1,0 +1,37 @@
+/* Theme decoration: music (patterns, card frames, progress skin). Colors are the theme's own; text roles never change here. */
+:root[data-theme='music'] {
+  --pattern-stars: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128' shape-rendering='crispEdges'%3E%3Cg fill-opacity='0.45'%3E%3Crect x='12' y='12' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='14' y='12' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='12' y='14' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='10' y='16' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='12' y='16' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='72' y='30' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='74' y='30' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='72' y='32' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='70' y='34' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='72' y='34' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='42' y='70' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='44' y='70' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='42' y='72' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='40' y='74' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='42' y='74' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='102' y='96' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='104' y='96' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='102' y='98' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='100' y='100' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='102' y='100' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='22' y='100' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='24' y='100' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='22' y='102' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='20' y='104' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='22' y='104' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='90' y='60' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='92' y='60' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='90' y='62' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='88' y='64' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='90' y='64' width='2' height='2' fill='%23ff2e93'/%3E%3Crect x='50' y='14' width='2' height='2' fill='%2300f5d4'/%3E%3Crect x='14' y='52' width='2' height='2' fill='%2300f5d4'/%3E%3Crect x='110' y='10' width='2' height='2' fill='%2300f5d4'/%3E%3Crect x='64' y='104' width='2' height='2' fill='%2300f5d4'/%3E%3C/g%3E%3C/svg%3E");
+}
+/* LED stage screen: a soft neon glow that never blurs the text */
+:root[data-theme='music'] .px-panel.px-surface {
+  box-shadow:
+    inset 0 0 0 var(--border) var(--color-shadow),
+    0 0 0 2px #ff2e93,
+    0 0 14px rgb(255 46 147 / 0.45),
+    var(--shadow-lg);
+}
+/* an equalizer */
+:root[data-theme='music'] .px-progress .cell.on {
+  background: linear-gradient(#ffe600 0 25%, #00f5d4 25%);
+  box-shadow: none;
+  transform-origin: bottom;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-theme='music']:not(.fx-off) .px-progress .cell.on {
+    animation: eq-bounce 0.5s steps(3) infinite alternate;
+  }
+  :root[data-theme='music']:not(.fx-off) .px-progress .cell.on:nth-child(3n) {
+    animation-delay: -0.2s;
+  }
+  :root[data-theme='music']:not(.fx-off) .px-progress .cell.on:nth-child(3n + 1) {
+    animation-delay: -0.35s;
+  }
+}
+@keyframes eq-bounce {
+  from {
+    transform: scaleY(0.5);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}

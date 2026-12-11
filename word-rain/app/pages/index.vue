@@ -49,6 +49,8 @@ async function handleDelete() {
   }
 }
 
+const { def: themeDef, pickerOpen } = useTheme();
+
 // streak and badge count (this browser only), read when the page opens
 const streak = ref(0);
 const badgeCount = ref(0);
@@ -64,25 +66,32 @@ onMounted(load);
 <template>
   <main class="page">
     <header class="page-header">
-      <h1 class="logo font-arcade">
-        <span class="logo-word">WORD</span>
-        <span class="logo-word rain">RAIN</span>
-      </h1>
+      <div class="logo-row">
+        <h1 class="logo font-arcade">
+          <span class="logo-word">WORD</span>
+          <span class="logo-word rain">RAIN</span>
+        </h1>
+        <span v-if="themeDef.icons.length" class="theme-icons" aria-hidden="true">
+          <ThemeIcon v-for="ic in themeDef.icons" :key="ic.name" :art="ic.art" :size="36" />
+        </span>
+      </div>
       <p class="tagline">Gõ đúng từ tiếng Anh trước khi nó rơi chạm đất!</p>
       <div class="header-actions">
         <PixelButton to="/create" variant="success" size="lg">+ Bài học mới</PixelButton>
-        <NuxtLink to="/badges" class="streak-chip" :title="`Chuỗi ${streak} ngày, ${badgeCount} huy hiệu`">
-          <PixelMedal flame :size="22" :locked="streak === 0" />
+        <NuxtLink to="/badges" class="streak-chip px-sunken" :title="`Chuỗi ${streak} ngày, ${badgeCount} huy hiệu`">
+          <StreakIcon :size="22" :locked="streak === 0" />
           <span class="font-arcade">{{ streak }}</span>
           <PixelMedal :size="22" :locked="badgeCount === 0" />
           <span class="font-arcade">{{ badgeCount }}/{{ BADGES.length }}</span>
           <span class="chip-label">Huy hiệu</span>
         </NuxtLink>
         <PixelButton to="/battle" variant="danger" size="lg">⚔ Thi đấu</PixelButton>
+        <PixelButton variant="info" size="lg" @click="pickerOpen = true">🎨 Theme</PixelButton>
         <InstallApp />
       </div>
     </header>
 
+    <SeasonBanner />
     <StudentClassPanel />
 
     <p v-if="loading" class="status" role="status">Đang tải<span class="blink">_</span></p>
@@ -127,7 +136,17 @@ onMounted(load);
   text-shadow: 4px 4px 0 var(--color-shadow);
 }
 .logo .rain {
-  color: var(--color-accent);
+  color: var(--color-highlight);
+}
+.logo-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
+}
+.theme-icons {
+  display: inline-flex;
+  gap: var(--sp-2);
 }
 .header-actions {
   display: flex;
@@ -142,7 +161,7 @@ onMounted(load);
   min-height: 48px;
   padding: var(--sp-1) var(--sp-3);
   background: var(--color-surface-sunken);
-  color: var(--color-accent);
+  color: var(--color-highlight);
   border: var(--border) solid var(--color-border-dim);
   box-shadow: var(--shadow);
   font-size: var(--fs-arcade-sm);
@@ -163,7 +182,7 @@ onMounted(load);
 .section-title {
   margin: var(--sp-6) 0 var(--sp-4);
   font-size: var(--fs-arcade-md);
-  color: var(--color-accent);
+  color: var(--color-highlight);
 }
 .alert {
   margin-bottom: var(--sp-4);

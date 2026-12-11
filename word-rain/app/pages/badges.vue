@@ -27,7 +27,7 @@ const STAT_ROWS = [
     <h1 class="page-title">Huy hiệu</h1>
 
     <PixelPanel class="streak" tone="accent">
-      <PixelMedal flame :size="56" :locked="current === 0" />
+      <StreakIcon :size="56" :locked="current === 0" />
       <div>
         <p class="streak-num font-arcade">{{ current }} <span class="unit">DAY</span></p>
         <p v-if="current > 0">Chuỗi {{ current }} ngày học liên tiếp. Học hôm nay để giữ lửa!</p>
@@ -37,7 +37,7 @@ const STAT_ROWS = [
     </PixelPanel>
 
     <dl class="stats">
-      <div v-for="r in STAT_ROWS" :key="r.k" class="stat">
+      <div v-for="r in STAT_ROWS" :key="r.k" class="stat px-sunken">
         <dt><span class="font-arcade k" aria-hidden="true">{{ r.k }}</span><span class="vi">{{ r.vi }}</span></dt>
         <dd class="font-arcade">{{ r.v }}</dd>
       </div>
@@ -45,7 +45,7 @@ const STAT_ROWS = [
 
     <h2 class="section-title font-arcade">BADGES {{ got }}/{{ BADGES.length }}</h2>
     <ul class="badges">
-      <li v-for="b in BADGES" :key="b.id" class="badge" :class="{ locked: !unlocked.has(b.id) }">
+      <li v-for="b in BADGES" :key="b.id" class="badge" :class="unlocked.has(b.id) ? 'px-surface' : ['locked', 'px-sunken']">
         <PixelMedal :tone="b.tone" :locked="!unlocked.has(b.id)" :size="48" />
         <span class="name">{{ b.name }}</span>
         <span class="desc">{{ b.desc }}</span>
@@ -64,7 +64,7 @@ const STAT_ROWS = [
   margin-bottom: var(--sp-6);
 }
 .streak-num {
-  color: var(--px-orange);
+  color: var(--color-warm);
   font-size: var(--fs-arcade-xl);
   text-shadow: 3px 3px 0 var(--color-shadow);
 }
@@ -109,12 +109,12 @@ const STAT_ROWS = [
 }
 .stat dd {
   margin: 0;
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-lg);
 }
 .section-title {
   margin: var(--sp-4) 0;
-  color: var(--color-accent);
+  color: var(--color-highlight);
   font-size: var(--fs-arcade-md);
 }
 .badges {
@@ -132,7 +132,7 @@ const STAT_ROWS = [
   gap: var(--sp-1);
   padding: var(--sp-4) var(--sp-2);
   background: var(--color-surface);
-  border: var(--border) solid var(--px-yellow);
+  border: var(--border) solid var(--color-accent);
   box-shadow: var(--shadow);
   text-align: center;
 }

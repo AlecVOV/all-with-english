@@ -1,0 +1,50 @@
+/* Theme decoration: tet (patterns, card frames, progress skin). Colors are the theme's own; text roles never change here. */
+:root[data-theme='tet'] {
+  --pattern-stars: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128' shape-rendering='crispEdges'%3E%3Cg fill-opacity='0.4'%3E%3Crect x='12' y='12' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='10' y='14' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='12' y='14' width='2' height='2' fill='%23e02424'/%3E%3Crect x='14' y='14' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='12' y='16' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='72' y='30' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='70' y='32' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='72' y='32' width='2' height='2' fill='%23e02424'/%3E%3Crect x='74' y='32' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='72' y='34' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='42' y='70' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='40' y='72' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='42' y='72' width='2' height='2' fill='%23e02424'/%3E%3Crect x='44' y='72' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='42' y='74' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='102' y='96' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='100' y='98' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='102' y='98' width='2' height='2' fill='%23e02424'/%3E%3Crect x='104' y='98' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='102' y='100' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='22' y='100' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='20' y='102' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='22' y='102' width='2' height='2' fill='%23e02424'/%3E%3Crect x='24' y='102' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='22' y='104' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='90' y='60' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='88' y='62' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='90' y='62' width='2' height='2' fill='%23e02424'/%3E%3Crect x='92' y='62' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='90' y='64' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='52' y='14' width='2' height='2' fill='%23ff8fab'/%3E%3Crect x='50' y='16' width='2' height='2' fill='%23ff8fab'/%3E%3Crect x='52' y='16' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='54' y='16' width='2' height='2' fill='%23ff8fab'/%3E%3Crect x='52' y='18' width='2' height='2' fill='%23ff8fab'/%3E%3Crect x='16' y='52' width='2' height='2' fill='%23ff8fab'/%3E%3Crect x='14' y='54' width='2' height='2' fill='%23ff8fab'/%3E%3Crect x='16' y='54' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='18' y='54' width='2' height='2' fill='%23ff8fab'/%3E%3Crect x='16' y='56' width='2' height='2' fill='%23ff8fab'/%3E%3Crect x='112' y='10' width='2' height='2' fill='%23ff8fab'/%3E%3Crect x='110' y='12' width='2' height='2' fill='%23ff8fab'/%3E%3Crect x='112' y='12' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='114' y='12' width='2' height='2' fill='%23ff8fab'/%3E%3Crect x='112' y='14' width='2' height='2' fill='%23ff8fab'/%3E%3Crect x='66' y='104' width='2' height='2' fill='%23ff8fab'/%3E%3Crect x='64' y='106' width='2' height='2' fill='%23ff8fab'/%3E%3Crect x='66' y='106' width='2' height='2' fill='%23f5b700'/%3E%3Crect x='68' y='106' width='2' height='2' fill='%23ff8fab'/%3E%3Crect x='66' y='108' width='2' height='2' fill='%23ff8fab'/%3E%3C/g%3E%3C/svg%3E");
+}
+/* lucky-envelope corners: square gold brackets */
+:root[data-theme='tet'] .px-panel.px-surface::before,
+:root[data-theme='tet'] .px-panel.px-surface::after,
+:root[data-theme='tet'] .card-face::after {
+  content: '';
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  border: 3px solid #f5b700;
+  outline: 2px solid #e02424;
+  outline-offset: 2px;
+}
+:root[data-theme='tet'] .px-panel.px-surface::before {
+  top: 8px;
+  right: 8px;
+  border-left: 0;
+  border-bottom: 0;
+}
+:root[data-theme='tet'] .px-panel.px-surface::after,
+:root[data-theme='tet'] .card-face::after {
+  bottom: 8px;
+  left: 8px;
+  border-right: 0;
+  border-top: 0;
+}
+/* a string of firecrackers burning down */
+:root[data-theme='tet'] .px-progress .cell {
+  position: relative;
+  background: #5c1414;
+}
+:root[data-theme='tet'] .px-progress .cell.on {
+  background: linear-gradient(#f5b700 0 3px, #e02424 3px);
+  box-shadow: none;
+}
+:root[data-theme='tet'] .px-progress .cell.on:not(:has(+ .cell.on))::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -7px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  background: #f5b700;
+  box-shadow: 4px -2px 0 #fff5dc, -4px -2px 0 #ff8fab;
+}
