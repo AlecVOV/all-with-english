@@ -162,6 +162,10 @@ select {
   /* top padding clears the sound and volume buttons in the corner */
   padding: var(--sp-16) var(--sp-4) var(--sp-12);
 }
+/* the play page: a wider playground */
+.page.page-wide {
+  max-width: 1120px;
+}
 
 .font-arcade {
   font-family: var(--font-arcade);

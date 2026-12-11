@@ -82,7 +82,7 @@ onMounted(load);
 </script>
 
 <template>
-  <main class="page">
+  <main class="page page-wide">
     <NuxtLink to="/" class="back-link">◄ Danh sách bài học</NuxtLink>
 
     <p v-if="loading" class="status" role="status">Đang tải<span class="blink">_</span></p>

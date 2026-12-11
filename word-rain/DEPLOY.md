@@ -31,10 +31,14 @@ Một tài khoản không thuộc nhóm nào thì đăng nhập được nhưng 
 
 ```bash
 cd word-rain
-npx ampx generate outputs --app-id d2eu1mn2ux8xtn --branch main
+AWS_REGION=ap-southeast-1 npx ampx generate outputs --app-id d2eu1mn2ux8xtn --branch main
 POOL=$(node -p "require('./amplify_outputs.json').auth.user_pool_id")
-echo $POOL   # dạng ap-southeast-1_XXXXXXXXX
+echo $POOL   # hiện tại: ap-southeast-1_78jY93CyE
 ```
+
+> **Nhớ `AWS_REGION=ap-southeast-1`.** AWS CLI trên máy đang để region mặc định `us-east-1` (`aws configure get region`). `ampx` không có tuỳ chọn `--region`, nó đọc region từ biến môi trường hoặc cấu hình CLI. Thiếu biến này, lệnh báo `Stack with id amplify-d2eu1mn2ux8xtn-main-branch-a76328653a does not exist`, nhưng stack vẫn còn, chỉ là đang tìm nhầm region. Các lệnh `aws ...` bên dưới đã ghi sẵn `--region ap-southeast-1`.
+>
+> Sau lệnh này, `amplify_outputs.json` ở máy trỏ vào **backend thật**: `npm run dev` sẽ đọc và ghi dữ liệu thật của học sinh.
 
 **2. Tạo tài khoản và cho vào nhóm.** Cognito sẽ gửi mật khẩu tạm qua email; lần đăng nhập đầu, app bắt giáo viên đặt mật khẩu mới.
 

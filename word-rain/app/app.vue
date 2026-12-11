@@ -1,13 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount } from 'vue';
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 
-const { soundOn, volume } = useSettings();
+const { soundOn, musicOn, volume } = useSettings();
 /** The slider works in whole percent, the setting in 0–1. */
 const volumePct = computed({
   get: () => Math.round(volume.value * 100),
   set: (v: number) => (volume.value = Math.min(100, Math.max(0, v)) / 100),
 });
 const sound = useSound();
+const route = useRoute();
+
+// Arcade boot screen once per page load. It asks "student or teacher?" only
+// when the visit starts on the home page: a shared lesson link is a student's.
+const booting = ref(true);
+const askRole = ref(false);
+function bootDone(role: 'student' | 'teacher' | null) {
+  booting.value = false;
+  if (role === 'teacher') void navigateTo('/teacher');
+}
 
 // Browsers allow audio only after a user gesture: create the AudioContext on
 // the first tap or key press anywhere.
@@ -18,6 +28,7 @@ function unlockAudio() {
 }
 
 onMounted(() => {
+  askRole.value = route.path === '/';
   window.addEventListener('pointerdown', unlockAudio);
   window.addEventListener('keydown', unlockAudio);
 });
@@ -27,18 +38,37 @@ function toggleSound() {
   soundOn.value = !soundOn.value;
   sound.blip();
 }
+
+function toggleMusic() {
+  musicOn.value = !musicOn.value;
+  sound.blip();
+}
 </script>
 
 <template>
   <div>
     <NuxtRouteAnnouncer />
-    <div class="audio-controls">
+    <BootScreen v-if="booting" :ask-role="askRole" @done="bootDone" />
+    <div class="audio-controls" :inert="booting">
       <!-- native popover: Esc and a click outside close it, focus returns to the button -->
       <button type="button" class="corner-btn" popovertarget="volume-popover" title="Âm lượng">
         <svg viewBox="0 0 16 16" width="24" height="24" aria-hidden="true" shape-rendering="crispEdges">
           <path fill="currentColor" d="M1 3h14v2H1zM1 11h14v2H1zM4 1h3v6H4zM9 9h3v6H9z" />
         </svg>
         <span class="sr-only">Âm lượng</span>
+      </button>
+      <button
+        type="button"
+        class="corner-btn sound-toggle"
+        :aria-pressed="musicOn"
+        :title="musicOn ? 'Đang bật nhạc nền — bấm để tắt' : 'Đang tắt nhạc nền — bấm để bật'"
+        @click="toggleMusic"
+      >
+        <svg viewBox="0 0 16 16" width="24" height="24" aria-hidden="true" shape-rendering="crispEdges">
+          <path fill="currentColor" d="M6 1h9v2H8v9H7v2H6v1H2v-1H1v-3h1v-1h4V3zM13 3h2v8h-1v2h-1v1H9v-1H8v-3h1V9h4z" />
+          <path v-if="!musicOn" fill="currentColor" d="M1 1h2v2h2v2h2v2h2v2h2v2h2v2h2v2h-2v-2h-2v-2H9V9H7V7H5V5H3V3H1z" />
+        </svg>
+        <span class="sr-only">Nhạc nền</span>
       </button>
       <button
         type="button"
@@ -75,7 +105,9 @@ function toggleSound() {
       />
       <p v-if="!soundOn" class="volume-off">Đang tắt tiếng — bấm nút loa để bật.</p>
     </div>
-    <NuxtPage />
+    <div :inert="booting">
+      <NuxtPage />
+    </div>
   </div>
 </template>
 

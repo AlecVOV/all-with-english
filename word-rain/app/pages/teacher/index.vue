@@ -25,7 +25,9 @@ const classError = ref('');
 const newClassName = ref('');
 const pendingDelete = ref<Classroom | null>(null);
 
-const roleLabel = computed(() => (isAdmin.value ? 'ADMIN' : 'TEACHER'));
+const roleLabel = computed(() => (isAdmin.value ? 'Quản trị viên' : 'Giáo viên'));
+/** Before sign-in the page is for both roles; after, it names the one signed in. */
+const pageTitle = computed(() => (isTeacher.value ? roleLabel.value : 'Đăng nhập cho quản trị viên và giáo viên'));
 
 function authMessage(e: unknown): string {
   const name = (e as { name?: string })?.name ?? '';
@@ -44,7 +46,7 @@ async function submitLogin() {
   try {
     const next = await teacher.login(email.value, password.value);
     if (next === 'new-password') step.value = 'new-password';
-    else if (next === 'unsupported') authError.value = 'Tài khoản cần thêm một bước đăng nhập chưa hỗ trợ. Liên hệ admin.';
+    else if (next === 'unsupported') authError.value = 'Tài khoản cần thêm một bước đăng nhập chưa hỗ trợ. Liên hệ quản trị viên.';
     else await afterLogin();
   } catch (e) {
     authError.value = authMessage(e);
@@ -63,7 +65,7 @@ async function submitNewPassword() {
     if (next === 'done') {
       step.value = 'login';
       await afterLogin();
-    } else authError.value = 'Tài khoản cần thêm một bước đăng nhập chưa hỗ trợ. Liên hệ admin.';
+    } else authError.value = 'Tài khoản cần thêm một bước đăng nhập chưa hỗ trợ. Liên hệ quản trị viên.';
   } catch (e) {
     authError.value = authMessage(e);
   } finally {
@@ -131,7 +133,7 @@ onMounted(async () => {
 <template>
   <main class="page">
     <NuxtLink to="/" class="back-link">◄ Danh sách bài học</NuxtLink>
-    <h1 class="page-title">Giáo viên</h1>
+    <h1 class="page-title">{{ ready ? pageTitle : 'Đăng nhập' }}</h1>
 
     <p v-if="!ready" class="status" role="status">Đang tải<span class="blink">_</span></p>
 
@@ -141,7 +143,7 @@ onMounted(async () => {
         <PixelInput v-model="email" label="Email" type="email" autocomplete="username" required />
         <PixelInput v-model="password" label="Mật khẩu" type="password" autocomplete="current-password" required />
         <PixelButton type="submit" variant="primary" :disabled="busy">{{ busy ? 'Đang đăng nhập…' : 'Đăng nhập' }}</PixelButton>
-        <p class="note">Tài khoản giáo viên do admin tạo. Học sinh không cần đăng nhập.</p>
+        <p class="note">Tài khoản do quản trị viên tạo. Học sinh không cần đăng nhập.</p>
       </form>
       <form v-else class="form" @submit.prevent="submitNewPassword">
         <p>Lần đầu đăng nhập: đặt mật khẩu mới thay cho mật khẩu tạm.</p>
@@ -160,7 +162,7 @@ onMounted(async () => {
 
     <!-- ===== signed in, but not a teacher ===== -->
     <PixelPanel v-else-if="!isTeacher" class="auth">
-      <p>Đã đăng nhập bằng {{ session.email }}, nhưng tài khoản này chưa được thêm vào nhóm giáo viên. Nhờ admin thêm vào nhóm <strong>teachers</strong>.</p>
+      <p>Đã đăng nhập bằng {{ session.email }}, nhưng tài khoản này chưa được thêm vào nhóm giáo viên. Nhờ quản trị viên thêm vào nhóm <strong>teachers</strong>.</p>
       <PixelButton @click="logout">Đăng xuất</PixelButton>
     </PixelPanel>
 
@@ -168,7 +170,7 @@ onMounted(async () => {
     <template v-else>
       <PixelPanel class="who">
         <p>
-          <span class="role font-arcade">{{ roleLabel }}</span>
+          <span class="role" :class="{ admin: isAdmin }">{{ roleLabel }}</span>
           {{ session.email }}
         </p>
         <div class="who-actions">
@@ -180,7 +182,7 @@ onMounted(async () => {
       <h2 class="section-title font-arcade">CLASSES</h2>
       <p class="note">
         Học sinh nhập <strong>mã lớp</strong> và tên ở màn PRESS START; kết quả các lượt chơi sẽ hiện ở trang tiến độ.
-        <template v-if="isAdmin"> Admin thấy lớp của mọi giáo viên.</template>
+        <template v-if="isAdmin"> Quản trị viên thấy lớp của mọi giáo viên.</template>
       </p>
 
       <form class="new-class" @submit.prevent="addClass">
@@ -252,10 +254,14 @@ onMounted(async () => {
 }
 .role {
   margin-right: var(--sp-2);
-  padding: 2px var(--sp-1);
-  background: var(--color-accent);
+  padding: 0 var(--sp-2);
+  background: var(--color-success);
   color: var(--color-text-on-light);
-  font-size: var(--fs-arcade-sm);
+  font-size: var(--fs-md);
+}
+/* admin badge in yellow, teacher in green */
+.role.admin {
+  background: var(--color-accent);
 }
 .section-title {
   margin: var(--sp-8) 0 var(--sp-2);

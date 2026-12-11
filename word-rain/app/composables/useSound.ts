@@ -29,6 +29,11 @@ function unlock() {
   if (ctx.state === 'suspended') void ctx.resume();
 }
 
+/** The shared audio graph for the background music (null until unlock()). */
+export function audioGraph(): { ctx: AudioContext; master: GainNode } | null {
+  return ctx && master ? { ctx, master } : null;
+}
+
 interface Note {
   freq: number;
   /** seconds after the effect starts */
@@ -115,6 +120,61 @@ const sounds = {
     ]),
   /** small UI blip (toggles, flips) */
   blip: () => play([{ freq: 990, at: 0, dur: 0.04, vol: 0.3 }]),
+  /** PRESS START on the loading screen: arcade coin */
+  coin: () =>
+    play([
+      { freq: 988, at: 0, dur: 0.07, vol: 0.45 },
+      { freq: 1319, at: 0.07, dur: 0.3, vol: 0.45 },
+    ]),
+  /** one cell of the loading bar; the pitch climbs with the cell number */
+  load: (cell = 0) => play([{ freq: 330 + cell * 33, at: 0, dur: 0.03, vol: 0.22 }]),
+  /** loading done */
+  ready: () =>
+    play([
+      { freq: 784, at: 0, dur: 0.07, vol: 0.4 },
+      { freq: 988, at: 0.07, dur: 0.07, vol: 0.4 },
+      { freq: 1175, at: 0.14, dur: 0.07, vol: 0.4 },
+      { freq: 1568, at: 0.21, dur: 0.25, vol: 0.4 },
+      { freq: 392, at: 0.21, dur: 0.25, type: 'triangle', vol: 0.8 },
+    ]),
+  /** the boss drops in: low growl sliding down, then a warning siren */
+  bossAppear: () =>
+    play([
+      { freq: 220, at: 0, dur: 0.5, type: 'triangle', vol: 0.9, slideTo: 55 },
+      { freq: 110, at: 0, dur: 0.5, vol: 0.25, slideTo: 40 },
+      { freq: 880, at: 0.55, dur: 0.12, vol: 0.3 },
+      { freq: 660, at: 0.68, dur: 0.12, vol: 0.3 },
+      { freq: 880, at: 0.81, dur: 0.12, vol: 0.3 },
+      { freq: 660, at: 0.94, dur: 0.12, vol: 0.3 },
+    ]),
+  /** the boss takes a hit */
+  bossHit: () =>
+    play([
+      { freq: 150, at: 0, dur: 0.12, type: 'triangle', vol: 0.9, slideTo: 60 },
+      { freq: 1800, at: 0, dur: 0.08, vol: 0.25, slideTo: 400 },
+    ]),
+  /** last seconds on the boss clock */
+  tick: () => play([{ freq: 1760, at: 0, dur: 0.03, vol: 0.25 }]),
+  /** time ran out: the boss strikes back and escapes */
+  bossLose: () =>
+    play([
+      { freq: 392, at: 0, dur: 0.18, vol: 0.4 },
+      { freq: 330, at: 0.2, dur: 0.18, vol: 0.4 },
+      { freq: 262, at: 0.4, dur: 0.18, vol: 0.4 },
+      { freq: 196, at: 0.6, dur: 0.5, type: 'triangle', vol: 0.9, slideTo: 80 },
+    ]),
+  /** boss defeated */
+  bossWin: () =>
+    play([
+      { freq: 523, at: 0, dur: 0.08, vol: 0.45 },
+      { freq: 523, at: 0.09, dur: 0.08, vol: 0.45 },
+      { freq: 523, at: 0.18, dur: 0.08, vol: 0.45 },
+      { freq: 784, at: 0.28, dur: 0.24, vol: 0.45 },
+      { freq: 698, at: 0.54, dur: 0.1, vol: 0.45 },
+      { freq: 784, at: 0.66, dur: 0.1, vol: 0.45 },
+      { freq: 1047, at: 0.78, dur: 0.5, vol: 0.45 },
+      { freq: 262, at: 0.78, dur: 0.5, type: 'triangle', vol: 0.8 },
+    ]),
 };
 
 export type SoundName = keyof typeof sounds;

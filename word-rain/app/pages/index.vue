@@ -77,9 +77,6 @@ onMounted(load);
         @delete="askDelete"
       />
     </template>
-    <p class="teacher-link">
-      <NuxtLink to="/teacher">Dành cho giáo viên ►</NuxtLink>
-    </p>
     <ConfirmDeleteDialog
       :title="pendingDelete?.title ?? null"
       @confirm="handleDelete"
@@ -122,15 +119,6 @@ onMounted(load);
 }
 .empty {
   font-size: var(--fs-md);
-}
-.teacher-link {
-  margin-top: var(--sp-10);
-  text-align: right;
-  font-size: var(--fs-sm);
-}
-.teacher-link a {
-  color: var(--color-text-muted);
-  text-underline-offset: 4px;
 }
 @media (max-width: 480px) {
   .logo {
