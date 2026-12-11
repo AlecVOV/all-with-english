@@ -134,6 +134,12 @@ describe('checking the other device’s move', () => {
     expect(reconcile(penalty, prev, dict, lesson).state).toEqual(penalty);
   });
 
+  it('never writes a null winner (AppSync refused it for guests on the sandbox)', () => {
+    const s = playWord(start(), 'email', dict, lesson).state;
+    expect('winner' in statePatch(s)).toBe(false);
+    expect(statePatch({ ...s, winner: 'A' })).toMatchObject({ winner: 'A', status: 'ended' });
+  });
+
   it('round-trips a state through the row fields', () => {
     const s = playWord(start(), 'email', dict, lesson).state;
     const row = { id: 'm', code: 'X', nameA: 'A', status: 'playing', turnNo: 0, seconds: 15, ...statePatch(s) } as never;

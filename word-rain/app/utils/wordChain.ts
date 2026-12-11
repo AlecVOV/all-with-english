@@ -278,8 +278,8 @@ export function statePatch(s: ChainState) {
     heartsB: s.hearts.B,
     scoreA: s.scores.A,
     scoreB: s.scores.B,
-    winner: s.winner,
-    ...(s.winner ? { status: 'ended' } : {}),
+    // winner is only ever written once there is one: AppSync refuses a guest's null there
+    ...(s.winner ? { winner: s.winner, status: 'ended' } : {}),
   };
 }
 
