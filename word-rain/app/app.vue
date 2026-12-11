@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
+import { usingOfflineCopy } from './composables/useWordSets';
 
 const { soundOn, musicOn, volume } = useSettings();
 /** The slider works in whole percent, the setting in 0–1. */
@@ -108,10 +109,24 @@ function toggleMusic() {
     <div :inert="booting">
       <NuxtPage />
     </div>
+    <BadgeToast />
+    <p v-if="usingOfflineCopy" class="offline-bar" role="status">Đang offline: dùng bài đã lưu trên máy. Kết quả chưa gửi được cho giáo viên.</p>
   </div>
 </template>
 
 <style scoped>
+.offline-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 60;
+  padding: var(--sp-1) var(--sp-4);
+  background: var(--px-orange);
+  color: var(--color-text-on-light);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
 /* absolute, not fixed: scrolls away with the page header instead of
    covering the game HUD ("Kết thúc") when the page is scrolled */
 .audio-controls {

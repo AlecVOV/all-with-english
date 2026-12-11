@@ -1,6 +1,8 @@
 <script setup lang="ts">
 /** Every way to practise one lesson. */
-import { computed, onMounted } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import { dueWords, loadSrs } from '../../utils/srs';
+import { browserStore, dayKey } from '../../utils/localStore';
 
 const route = useRoute();
 const wordSetId = computed(() => String(route.params.id));
@@ -10,10 +12,21 @@ const GAMES = computed(() => [
   { to: `/play/${wordSetId.value}`, name: 'WORD RAIN', vi: 'Từ rơi', desc: 'Gõ từ trước khi nó chạm đất, cuối bài đánh boss.', tone: 'rain' },
   { to: `/match/${wordSetId.value}`, name: 'MATCH', vi: 'Ghép cặp', desc: 'Lật thẻ, ghép từ tiếng Anh với nghĩa của nó.', tone: 'match' },
   { to: `/spell/${wordSetId.value}`, name: 'SPELL', vi: 'Điền chữ', desc: 'Từ bị che mất vài chữ cái, gõ lại cả từ.', tone: 'spell' },
-  { to: `/review/${wordSetId.value}`, name: 'CARDS', vi: 'Flashcard', desc: 'Lật thẻ ôn từ và nghĩa.', tone: 'cards' },
+  { to: `/review/${wordSetId.value}`, name: 'CARDS', vi: 'Flashcard', desc: 'Lật thẻ ôn từ và nghĩa, nghe phát âm.', tone: 'cards' },
+  {
+    to: `/review/${wordSetId.value}?due=1`,
+    name: 'TODAY',
+    vi: 'Ôn hôm nay',
+    desc: due.value ? `${due.value} từ đến hạn. Nhớ rồi thì vài ngày sau mới gặp lại.` : 'Hôm nay đã ôn xong, mai quay lại nhé.',
+    tone: 'today',
+  },
 ]);
 
-onMounted(load);
+const due = ref(0);
+onMounted(async () => {
+  await load();
+  due.value = dueWords(words.value, loadSrs(browserStore(), wordSetId.value), dayKey()).length;
+});
 </script>
 
 <template>
@@ -93,6 +106,9 @@ onMounted(load);
 }
 .cards .name {
   color: var(--px-orange);
+}
+.today .name {
+  color: var(--px-red);
 }
 .vi {
   font-size: var(--fs-lg);

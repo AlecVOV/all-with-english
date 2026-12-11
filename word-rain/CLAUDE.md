@@ -58,6 +58,12 @@ Luồng sử dụng chính:
 > - **5 loại boss** (`BossSprite.vue`, `bossKindFor`): mỗi bài luôn gặp đúng một loại boss, chọn theo id các từ trong bài.
 > - **Trò khác** (`/games/[id]`): Ghép cặp (`/match/[id]`, kỷ lục ít lượt nhất lưu ở `wordrain:match:<id>`) và Điền chữ (`/spell/[id]`, 10 câu, kỷ lục ở biến thể `spell`). Logic ở `utils/miniGames.ts`. Hai trò này không lưu kết quả lên AWS.
 
+> **Cập nhật round 4, đợt 2 (học tập), tất cả lưu trên trình duyệt, không đụng AWS:**
+> - **Chuỗi ngày, thống kê, huy hiệu** (`utils/achievements.ts`, trang `/badges`, `BadgeToast`): mỗi hoạt động hoàn thành (lượt Word Rain, Ghép cặp, Điền chữ, phiên "Ôn hôm nay") gọi `useAchievements().record()`. Có 15 huy hiệu.
+> - **Ôn ngắt quãng** (`utils/srs.ts`): Leitner 5 hộp (0/1/3/7/14 ngày), theo từng bài, ở `/review/[id]?due=1`. `FlashcardDeck` có prop `grading`.
+> - **Phát âm, IPA, ví dụ** (`utils/dictionary.ts`, `WordInfo.vue`): gọi `api.dictionaryapi.dev` (miễn phí, chỉ gửi từ tiếng Anh), cache kết quả trong localStorage.
+> - **PWA**: `public/manifest.json` (không dùng `.webmanifest` vì rewrite SPA của Amplify chỉ chừa một số đuôi file), `public/sw.js`, `plugins/pwa.client.ts` (service worker chỉ đăng ký ở bản build), nút `InstallApp`. Bản lưu offline (`utils/lessonCache.ts`) chỉ dùng khi `navigator.onLine === false` và chỉ ở các trang chỉ đọc (`{ offlineCopy: true }`); **trang Sửa không bao giờ dùng bản lưu**, để không ghi đè bài bằng dữ liệu cũ. Khi đổi chiến lược cache trong `sw.js`, tăng `CACHE` (`wordrain-v2`…).
+
 ### 3.3 Flashcard Review
 - Chọn 1 bài đã lưu → vào chế độ flashcard.
 - Hiển thị từng thẻ: mặt trước là từ, bấm/chạm để lật sang mặt sau là nghĩa (hoặc ngược lại).

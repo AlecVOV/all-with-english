@@ -22,6 +22,7 @@ const savedClass = ref<string | null>(null);
 let roundNo = 0;
 const { saveRound } = useGameResults();
 const gameKey = ref(0); // bump to force-remount the game component on replay
+const achievements = useAchievements();
 
 const wordSetId = computed(() => String(route.params.id));
 
@@ -29,7 +30,7 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    const { wordSet, words: fetched } = await getWordSetWithWords(wordSetId.value);
+    const { wordSet, words: fetched } = await getWordSetWithWords(wordSetId.value, { offlineCopy: true });
     title.value = wordSet.title;
     words.value = fetched.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning }));
     handoff.remember({ id: wordSetId.value, title: title.value, words: words.value });
@@ -43,6 +44,16 @@ async function load() {
 function handleFinished(r: GameResult) {
   record.value = recordScore(wordSetId.value, scoreVariant(r.speed, r.rule, r.style), r.points);
   result.value = r;
+  achievements.record({
+    kind: 'round',
+    cleared: r.cleared,
+    maxCombo: r.maxCombo,
+    completed: r.completed,
+    misses: r.misses,
+    rule: r.rule,
+    style: r.style,
+    bossWon: !!r.boss?.won,
+  });
   void saveForTeacher(r);
 }
 

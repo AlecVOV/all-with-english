@@ -10,6 +10,7 @@ const { title, words, loading, error, load } = useLessonWords(() => wordSetId.va
 const sound = useSound();
 const music = useMusic();
 const speech = useSpeech();
+const achievements = useAchievements();
 
 const questions = ref<SpellQuestion[]>([]);
 const index = ref(0);
@@ -64,6 +65,7 @@ function next() {
     const r = recordScore(wordSetId.value, 'spell', score.value);
     best.value = r.best;
     isNewBest.value = r.isNew;
+    achievements.record({ kind: 'spell', score: score.value, total: total.value });
     if (score.value === total.value) sound.clear();
     else sound.combo();
     return;

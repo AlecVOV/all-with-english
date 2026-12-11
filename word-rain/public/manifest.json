@@ -1,0 +1,17 @@
+{
+  "name": "Word Rain – học từ vựng tiếng Anh",
+  "short_name": "Word Rain",
+  "description": "Game từ vựng tiếng Anh: từ rơi, đánh boss, ghép cặp, điền chữ, flashcard.",
+  "lang": "vi",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b0d1a",
+  "theme_color": "#171b36",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
