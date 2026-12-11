@@ -101,6 +101,11 @@ describe('components use roles, not the raw palette', () => {
     );
   }
 
+  it('never uses :global() in a scoped style (Vue drops what follows it: once it hid the whole page)', () => {
+    const offenders = vueFiles(join(__dirname, '../app')).filter((f) => /:global\(/.test(readFileSync(f, 'utf8')));
+    expect(offenders).toEqual([]);
+  });
+
   it('keeps --px-* to sprites and QR codes', () => {
     const offenders: string[] = [];
     for (const f of vueFiles(join(__dirname, '../app'))) {

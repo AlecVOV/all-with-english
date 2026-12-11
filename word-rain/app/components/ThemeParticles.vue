@@ -264,10 +264,7 @@ const px = (art: PixelArt, scale: number) => artSize(art).w * scale;
     opacity: 0;
   }
 }
-/* FX toggle off or reduced motion: nothing moves (the component also renders nothing) */
-:global(html.fx-off) .fx {
-  display: none;
-}
+/* reduced motion: nothing moves (the component also renders nothing; the FX switch is handled in script) */
 @media (prefers-reduced-motion: reduce) {
   .fx {
     display: none;
