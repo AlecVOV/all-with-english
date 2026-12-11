@@ -76,6 +76,8 @@ aws cognito-idp list-users-in-group --region ap-southeast-1 --user-pool-id $POOL
 - Xoá lớp thì học sinh không vào lớp bằng mã đó được nữa, nhưng kết quả cũ vẫn nằm ở trang tiến độ, ghi "(lớp đã xoá)".
 - Mỗi lượt chơi ghi 1 dòng vào bảng `GameResult`, tốn 1 lần ghi DynamoDB on-demand.
 - Lượt chơi không có mã lớp vẫn được lưu, nhưng chỉ `admins` thấy.
+- **Bài giao** (bảng `Assignment`, có từ round 4 đợt 3): giáo viên giao bài cho lớp ở `/teacher`. Học sinh nhập mã lớp sẽ thấy bài được giao ở trang chủ. Bảng này có bật PITR như các bảng khác.
+- **Bảng xếp hạng** mặc định tắt cho mọi lớp. Khi bật, lớp lưu thêm bản top 10 gồm tên do học sinh tự ghi và tổng điểm 7 ngày. Lưu ý: khách (học sinh) đọc được bảng `Classroom`, nên ai gọi thẳng API cũng xem được top 10 của các lớp đang bật, giống như mã lớp hiện nay.
 
 ## Khôi phục dữ liệu bị xoá / sửa nhầm (Point-in-time recovery)
 

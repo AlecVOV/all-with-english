@@ -6,10 +6,20 @@
  */
 import { computed, onMounted, ref } from 'vue';
 import type { Classroom } from '../../composables/useClassrooms';
+import { sortAssignments, type Assignment } from '../../composables/useAssignments';
+import type { GameResultRow } from '../../composables/useGameResults';
+import { leaderboardOf, parseBoard, sameBoard } from '../../utils/classroom';
 
 const teacher = useTeacher();
 const { session, isTeacher, isAdmin } = teacher;
-const { listClassrooms, createClassroom, deleteClassroom } = useClassrooms();
+const { listClassrooms, createClassroom, deleteClassroom, updateLeaderboard } = useClassrooms();
+const { listAssignments } = useAssignments();
+const { listResults } = useGameResults();
+const { listWordSets } = useWordSets();
+const assignments = ref<Assignment[]>([]);
+const results = ref<GameResultRow[]>([]);
+const lessons = ref<Array<{ id: string; title: string }>>([]);
+const extrasError = ref('');
 
 const ready = ref(false);
 const email = ref('');
@@ -93,6 +103,47 @@ async function loadClasses() {
   } finally {
     classesLoading.value = false;
   }
+  await loadExtras();
+}
+
+/** Assignments, results (for who-did-what and the leaderboard) and the lesson list. */
+async function loadExtras() {
+  extrasError.value = '';
+  try {
+    const [a, r, l] = await Promise.all([listAssignments(), listResults(), listWordSets()]);
+    assignments.value = a;
+    results.value = r;
+    lessons.value = l.map((x) => ({ id: x.id, title: x.title }));
+  } catch (e) {
+    extrasError.value = (e as Error).message;
+    return;
+  }
+  void refreshBoards();
+}
+
+/** Publish a new top 10 for classes showing one, when it changed (one write per class at most). */
+async function refreshBoards() {
+  for (const c of classes.value) {
+    if (!c.showLeaderboard || !canEdit(c)) continue;
+    const fresh = leaderboardOf(results.value, c.id);
+    if (sameBoard(fresh, parseBoard(c.leaderboard))) continue;
+    try {
+      await updateLeaderboard(c.id, { board: fresh });
+      patchClass(c.id, { leaderboard: fresh, leaderboardAt: new Date().toISOString() });
+    } catch {
+      // the next visit tries again
+    }
+  }
+}
+
+/** A teacher edits their own classes; an admin every class. */
+const canEdit = (c: Classroom) => isAdmin.value || c.owner === session.value?.sub;
+const canManage = (a: Assignment) => isAdmin.value || a.owner === session.value?.sub;
+const assignmentsOf = (classId: string) => assignments.value.filter((a) => a.classId === classId);
+const resultsOf = (classId: string) => results.value.filter((r) => r.classId === classId);
+
+function patchClass(id: string, patch: Partial<Classroom>) {
+  classes.value = classes.value.map((c) => (c.id === id ? { ...c, ...patch } : c));
 }
 
 async function addClass() {
@@ -195,22 +246,21 @@ onMounted(async () => {
       <PixelPanel v-else-if="classes.length === 0" tone="sunken">
         <p>Chưa có lớp nào. Tạo một lớp để lấy mã cho học sinh.</p>
       </PixelPanel>
-      <ul v-else class="classes">
+      <p v-if="extrasError" class="alert" role="alert">{{ extrasError }}</p>
+      <ul v-if="!classesLoading && classes.length" class="classes">
         <li v-for="c in classes" :key="c.id">
-          <PixelPanel class="class">
-            <div class="class-info">
-              <h3 class="class-name">{{ c.name }}</h3>
-              <p class="meta">
-                <template v-if="c.createdAt">Tạo ngày {{ new Date(c.createdAt).toLocaleDateString('vi-VN') }}</template>
-                <template v-if="isAdmin && c.owner !== session.sub"> · lớp của giáo viên khác</template>
-              </p>
-            </div>
-            <p class="code">
-              <span class="code-label">Mã lớp</span>
-              <span class="code-value font-arcade">{{ c.code }}</span>
-            </p>
-            <PixelButton variant="danger" size="sm" :aria-label="`Xoá lớp ${c.name}`" @click="pendingDelete = c">Xoá</PixelButton>
-          </PixelPanel>
+          <TeacherClassCard
+            :classroom="c"
+            :assignments="assignmentsOf(c.id)"
+            :results="resultsOf(c.id)"
+            :lessons="lessons"
+            :others-class="isAdmin && c.owner !== session.sub"
+            :can-manage="canManage"
+            @delete="pendingDelete = c"
+            @assigned="(a) => (assignments = sortAssignments([a, ...assignments]))"
+            @unassigned="(id) => (assignments = assignments.filter((x) => x.id !== id))"
+            @updated="(patch) => patchClass(c.id, patch)"
+          />
         </li>
       </ul>
 
