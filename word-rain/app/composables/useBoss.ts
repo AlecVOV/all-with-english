@@ -46,6 +46,8 @@ export interface BossOutcome {
   won: boolean;
   /** points added to the score (0 unless won) */
   bonus: number;
+  /** which boss it was (badge: defeat every kind) */
+  kind?: BossKind;
 }
 
 function shuffle<T>(items: T[], rand: () => number): T[] {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** Streak, lifetime stats and badges: all kept in this browser. */
 import { computed } from 'vue';
-import { BADGES, liveStreak, loadStats, loadStreak, loadUnlocked } from '../utils/achievements';
+import { BADGE_GROUPS, BADGES, badgeTitle, liveStreak, loadStats, loadStreak, loadUnlocked, type BadgeGroup } from '../utils/achievements';
 import { browserStore } from '../utils/localStore';
 
 const store = browserStore();
@@ -10,6 +10,10 @@ const stats = loadStats(store);
 const unlocked = new Set(loadUnlocked(store));
 const current = liveStreak(streak);
 const got = computed(() => BADGES.filter((b) => unlocked.has(b.id)).length);
+const groups = (Object.keys(BADGE_GROUPS) as BadgeGroup[])
+  .map((g) => ({ id: g, name: BADGE_GROUPS[g], badges: BADGES.filter((b) => b.group === g) }))
+  .filter((g) => g.badges.length);
+const progressOf = (b: (typeof BADGES)[number]) => b.progress?.(stats, streak) ?? null;
 
 const STAT_ROWS = [
   { k: 'WORDS', vi: 'từ gõ đúng', v: stats.wordsCleared },
@@ -44,14 +48,23 @@ const STAT_ROWS = [
     </dl>
 
     <h2 class="section-title font-arcade">BADGES {{ got }}/{{ BADGES.length }}</h2>
-    <ul class="badges">
-      <li v-for="b in BADGES" :key="b.id" class="badge" :class="unlocked.has(b.id) ? 'px-surface' : ['locked', 'px-sunken']">
-        <PixelMedal :tone="b.tone" :locked="!unlocked.has(b.id)" :size="48" />
-        <span class="name">{{ b.name }}</span>
-        <span class="desc">{{ b.desc }}</span>
-        <span class="sr-only">{{ unlocked.has(b.id) ? 'đã có' : 'chưa có' }}</span>
-      </li>
-    </ul>
+    <section v-for="g in groups" :key="g.id" class="group" :aria-labelledby="`g-${g.id}`">
+      <h3 :id="`g-${g.id}`" class="group-title">
+        {{ g.name }} <span class="muted">{{ g.badges.filter((b) => unlocked.has(b.id)).length }}/{{ g.badges.length }}</span>
+      </h3>
+      <ul class="badges">
+        <li v-for="b in g.badges" :key="b.id" class="badge" :class="unlocked.has(b.id) ? 'px-surface' : ['locked', 'px-sunken']">
+          <PixelMedal :tone="b.tone" :symbol="b.symbol" :locked="!unlocked.has(b.id)" :size="48" />
+          <span class="name">{{ unlocked.has(b.id) ? badgeTitle(b, stats) : b.name }}</span>
+          <span class="desc">{{ b.desc }}</span>
+          <template v-if="!unlocked.has(b.id) && progressOf(b)">
+            <span class="bar" aria-hidden="true"><span class="bar-fill" :style="{ width: `${(progressOf(b)![0] / progressOf(b)![1]) * 100}%` }" /></span>
+            <span class="count font-arcade">{{ progressOf(b)![0] }}/{{ progressOf(b)![1] }}</span>
+          </template>
+          <span class="sr-only">{{ unlocked.has(b.id) ? 'đã có' : progressOf(b) ? `chưa có, ${progressOf(b)![0]} trên ${progressOf(b)![1]}` : 'chưa có' }}</span>
+        </li>
+      </ul>
+    </section>
     <p class="muted note">Huy hiệu và chuỗi ngày lưu trên máy này, đổi máy hay xoá dữ liệu trình duyệt sẽ mất.</p>
   </main>
 </template>
@@ -116,6 +129,30 @@ const STAT_ROWS = [
   margin: var(--sp-4) 0;
   color: var(--color-highlight);
   font-size: var(--fs-arcade-md);
+}
+.group {
+  margin-bottom: var(--sp-6);
+}
+.group-title {
+  margin-bottom: var(--sp-3);
+  font-size: var(--fs-lg);
+}
+.bar {
+  display: block;
+  width: 100%;
+  height: 10px;
+  margin-top: var(--sp-1);
+  padding: 2px;
+  background: var(--color-shadow);
+}
+.bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--color-fill-info);
+}
+.count {
+  color: var(--color-text-muted);
+  font-size: var(--fs-arcade-xs);
 }
 .badges {
   list-style: none;

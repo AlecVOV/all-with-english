@@ -8,7 +8,10 @@ const queue = ref<Badge[]>([]);
 export function useAchievements() {
   /** Record a finished activity; new badges are queued for the toast. */
   function record(a: Activity): ActivityOutcome {
-    const out = recordActivity(browserStore(), a);
+    // the theme in use (seasonal badges) and how many themes were tried (collector badge)
+    const { theme, tried } = useTheme();
+    const holidayThemes = tried.value.filter((t) => t !== 'arcade').length;
+    const out = recordActivity(browserStore(), a, undefined, { theme: theme.value, themesTried: holidayThemes });
     if (out.newBadges.length) queue.value = [...queue.value, ...out.newBadges];
     return out;
   }
