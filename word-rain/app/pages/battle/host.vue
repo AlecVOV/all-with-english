@@ -10,16 +10,22 @@ import type { Battle, BattlePlayer } from '../../composables/useBattle';
 import type { Classroom } from '../../composables/useClassrooms';
 import { newRecordId } from '../../utils/mutationBatch';
 import { makeQr, type QrCode } from '../../utils/qr';
-import { bossKindFor, BOSS_NAMES } from '../../composables/useBoss';
+import { bossKindFor } from '../../composables/useBoss';
 import {
   answeredCount,
+  AUTO_NEXT_SECONDS,
   bossHpFor,
+  createAutoAdvance,
+  KIND_LABELS,
   makeQuestions,
   parseQuestions,
   QUESTION_CHOICES,
+  QUESTION_KINDS,
   rankPlayers,
   SECONDS_CHOICES,
   totalHits,
+  type QuestionKey,
+  type QuestionKind,
 } from '../../utils/battle';
 
 const route = useRoute();
@@ -31,22 +37,37 @@ const { listWordSets, getWordSetWithWords } = useWordSets();
 const { listClassrooms } = useClassrooms();
 const sound = useSound();
 const music = useMusic();
+const speech = useSpeech();
+/** the projector reads "listen" questions aloud: without text-to-speech that kind is left out */
+const canSpeak = speech.supported();
 
 const ready = ref(false);
 const lessons = ref<Array<{ id: string; title: string }>>([]);
 const classes = ref<Classroom[]>([]);
-const form = ref({ wordSetId: '', classId: String(route.query.class ?? ''), count: 10, seconds: 20 });
+const form = ref({ wordSetId: '', classId: String(route.query.class ?? ''), count: 10, seconds: 20, mix: true, kinds: ['type'] as QuestionKind[] });
+const usableKinds = computed(() => QUESTION_KINDS.filter((k) => k !== 'listen' || canSpeak));
 const busy = ref(false);
 const error = ref('');
 
 const battle = ref<Battle | null>(null);
 const players = ref<BattlePlayer[]>([]);
-const answers = ref<string[]>([]);
+/** answers for this screen only (sessionStorage), never sent to phones */
+const keys = ref<QuestionKey[]>([]);
 const qr = ref<QrCode | null>(null);
 let stopBattle: (() => void) | null = null;
 let stopPlayers: (() => void) | null = null;
 
 const ANSWERS_KEY = (id: string) => `wordrain:battle-answers:${id}`;
+
+/** saved keys; round-4 saved plain English words */
+function loadKeys(id: string): QuestionKey[] {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(ANSWERS_KEY(id)) ?? '[]') as unknown[];
+    return v.map((k) => (typeof k === 'string' ? { term: k, meaning: '' } : (k as QuestionKey)));
+  } catch {
+    return [];
+  }
+}
 
 const questions = computed(() => parseQuestions(battle.value?.questions));
 const status = computed(() => battle.value?.status ?? null);
@@ -87,8 +108,13 @@ function stopClock() {
 watch(answered, (n) => {
   if (status.value === 'question' && players.value.length > 0 && n >= players.value.length) void reveal();
 });
+const hurt = ref(false);
 watch(hits, (now, before) => {
-  if (now > before && status.value === 'question') sound.bossHit();
+  if (now > before && status.value === 'question') {
+    sound.bossHit();
+    hurt.value = true;
+    setTimeout(() => (hurt.value = false), 300);
+  }
 });
 watch(status, (s) => music.setScene(s === 'question' ? 'boss' : 'menu'));
 
@@ -103,7 +129,9 @@ async function create() {
     if (!words.length) throw new Error('Bài này chưa có từ nào.');
     const id = newRecordId();
     const plain = words.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning }));
-    const made = await makeQuestions(plain, form.value.count, id);
+    const kinds = form.value.mix ? usableKinds.value : form.value.kinds.filter((k) => usableKinds.value.includes(k));
+    if (!kinds.length) throw new Error('Chọn ít nhất một kiểu câu hỏi.');
+    const made = await makeQuestions(plain, form.value.count, id, { kinds });
     const b = await battleApi.createBattle({
       id,
       wordSetId: wordSet.id,
@@ -113,8 +141,8 @@ async function create() {
       seconds: form.value.seconds,
       questions: made.questions,
     });
-    answers.value = made.answers;
-    sessionStorage.setItem(ANSWERS_KEY(b.id), JSON.stringify(made.answers));
+    keys.value = made.keys;
+    sessionStorage.setItem(ANSWERS_KEY(b.id), JSON.stringify(made.keys));
     await router.replace({ query: { id: b.id } });
     attach(b);
   } catch (e) {
@@ -132,7 +160,60 @@ function attach(b: Battle) {
   stopPlayers = battleApi.watchPlayers(b.id, (list) => (players.value = list));
   qr.value = null;
   void makeQr(`${location.origin}/battle?code=${b.code}`).then((q) => (qr.value = q), () => {});
+  void keepAwake();
 }
+
+// ---------- keep the projector awake: this screen runs the battle ----------
+
+let wakeLock: { release: () => Promise<void> } | null = null;
+/** the tab was hidden during a battle (its timers slow down there) */
+const wasHidden = ref(false);
+async function keepAwake() {
+  try {
+    const wl = (navigator as unknown as { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock;
+    if (wl && !wakeLock) wakeLock = await wl.request('screen');
+  } catch {
+    wakeLock = null; // not allowed or not supported: the warning below still helps
+  }
+}
+function onVisibility() {
+  if (!battle.value || status.value === 'ended') return;
+  if (document.hidden) wasHidden.value = true;
+  else {
+    wakeLock = null; // the browser drops the lock when the tab is hidden
+    void keepAwake();
+  }
+}
+
+// ---------- after the answer: next question by itself ----------
+
+const autoLeft = ref(0);
+const autoPaused = ref(false);
+const auto = createAutoAdvance(AUTO_NEXT_SECONDS, (left) => (autoLeft.value = left), () => void next());
+function toggleAuto() {
+  if (auto.paused) auto.resume();
+  else auto.pause();
+  autoPaused.value = auto.paused;
+}
+
+// ---------- "listen" questions: the projector reads the word ----------
+
+function sayCurrent() {
+  const k = keys.value[index.value];
+  if (current.value?.kind === 'listen' && k) speech.speak(k.term, { force: true });
+}
+watch([status, index], ([s]) => {
+  if (s === 'question') setTimeout(sayCurrent, 600);
+});
+/** what the answer is, in words, for the reveal */
+const answerText = computed(() => {
+  const q = current.value;
+  const k = keys.value[index.value];
+  if (!q || !k) return '(không còn trên máy này)';
+  if (q.kind === 'truefalse') return k.truth ? 'ĐÚNG' : `SAI — ${q.term} = ${k.meaning || '…'}`;
+  if (q.kind === 'choice-meaning') return `${k.term} = ${k.meaning}`;
+  return k.term;
+});
 
 // ---------- running the battle ----------
 
@@ -162,16 +243,17 @@ async function reveal() {
   stopClock();
   await setStatus({ status: 'reveal' });
   revealing = false;
+  autoPaused.value = false;
+  auto.start();
 }
 
 async function next() {
-  if (!battle.value || busy.value) return;
+  if (!battle.value || busy.value || status.value !== 'reveal') return;
+  auto.stop();
   busy.value = true;
   const last = index.value + 1 >= battle.value.questionCount;
   if (last) {
     await setStatus({ status: 'ended' });
-    if (bossDown.value) sound.bossWin();
-    else sound.bossLose();
   } else {
     await setStatus({ status: 'question', questionIndex: index.value + 1 });
     startClock();
@@ -180,15 +262,20 @@ async function next() {
 }
 
 function newBattle() {
+  auto.stop();
+  wasHidden.value = false;
+  void wakeLock?.release().catch(() => {});
+  wakeLock = null;
   stopBattle?.();
   stopPlayers?.();
   battle.value = null;
   players.value = [];
-  answers.value = [];
+  keys.value = [];
   void router.replace({ query: {} });
 }
 
 onMounted(async () => {
+  document.addEventListener('visibilitychange', onVisibility);
   await teacher.ensureSession();
   ready.value = true;
   if (!isTeacher.value) return;
@@ -204,18 +291,18 @@ onMounted(async () => {
   if (id) {
     const b = await battleApi.getBattle(id).catch(() => null);
     if (b && b.status !== 'ended') {
-      try {
-        answers.value = JSON.parse(sessionStorage.getItem(ANSWERS_KEY(id)) ?? '[]');
-      } catch {
-        answers.value = [];
-      }
+      keys.value = loadKeys(id);
       attach(b);
       if (b.status === 'question') startClock();
+      if (b.status === 'reveal') auto.start();
     }
   }
 });
 
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onVisibility);
+  auto.stop();
+  void wakeLock?.release().catch(() => {});
   stopBattle?.();
   stopPlayers?.();
   stopClock();
@@ -265,6 +352,18 @@ onBeforeUnmount(() => {
               <PixelButton v-for="s in SECONDS_CHOICES" :key="s" :variant="form.seconds === s ? 'info' : 'secondary'" :aria-pressed="form.seconds === s" @click="form.seconds = s">{{ s }}</PixelButton>
             </div>
           </fieldset>
+          <fieldset class="field kinds">
+            <legend>Kiểu câu hỏi</legend>
+            <label class="check"><input v-model="form.mix" type="radio" :value="true" /> Trộn ngẫu nhiên</label>
+            <label class="check"><input v-model="form.mix" type="radio" :value="false" /> Chọn kiểu:</label>
+            <div class="kind-list" :class="{ off: form.mix }">
+              <label v-for="k in QUESTION_KINDS" :key="k" class="check">
+                <input v-model="form.kinds" type="checkbox" :value="k" :disabled="form.mix || !usableKinds.includes(k)" />
+                {{ KIND_LABELS[k] }}
+              </label>
+            </div>
+            <p v-if="!canSpeak" class="muted small">Trình duyệt này không đọc được tiếng Anh nên bỏ kiểu "Nghe gõ".</p>
+          </fieldset>
           <PixelButton type="submit" variant="success" size="lg" :disabled="busy || !form.wordSetId">{{ busy ? 'Đang tạo…' : '⚔ Tạo phòng' }}</PixelButton>
         </form>
       </PixelPanel>
@@ -295,45 +394,54 @@ onBeforeUnmount(() => {
 
     <!-- ===== question / reveal / ended ===== -->
     <template v-else>
-      <div class="arena">
+      <p v-if="wasHidden && status !== 'ended'" class="warn-bar" role="alert">
+        Giữ màn hình này mở để trận chạy tiếp: màn này điều khiển cả trận.
+        <button type="button" class="link" @click="wasHidden = false">Đã hiểu</button>
+      </p>
+
+      <PixelPanel v-if="status === 'ended'" tone="accent" class="final">
+        <BattleEnd :ranked="ranked" :boss-kind="bossKind" :boss-down="bossDown" :hp-left="hpLeft" :hp-max="hpMax" big />
+        <PixelButton variant="success" @click="newBattle">⚔ Trận mới</PixelButton>
+      </PixelPanel>
+
+      <div v-else class="arena">
         <div class="boss-side">
-          <p class="boss-name font-arcade">{{ BOSS_NAMES[bossKind] }}</p>
-          <div class="boss-sprite" :class="{ dead: status === 'ended' && bossDown }"><BossSprite :kind="bossKind" /></div>
-          <div class="hp" role="meter" :aria-valuenow="hpLeft" aria-valuemin="0" :aria-valuemax="hpMax" :aria-label="`Máu boss ${hpLeft}/${hpMax}`">
-            <span class="hp-fill" :style="{ width: `${(hpLeft / hpMax) * 100}%` }" />
-          </div>
-          <p class="hp-num font-arcade">HP {{ hpLeft }}/{{ hpMax }}</p>
+          <BattleBoss :kind="bossKind" :hp-left="hpLeft" :hp-max="hpMax" :hurt="hurt" />
         </div>
 
-        <PixelPanel v-if="status !== 'ended' && current" tone="accent" class="q">
+        <PixelPanel v-if="current" tone="accent" class="q">
           <p class="q-count font-arcade">Q{{ index + 1 }}/{{ battle.questionCount }}</p>
-          <p class="q-meaning">{{ current.meaning }}</p>
-          <p class="q-pattern font-arcade" aria-hidden="true">
-            <span v-for="(ch, i) in [...current.pattern]" :key="i" class="tile px-surface" :class="{ gap: ch === '_', space: ch === ' ' }">{{ ch === '_' || ch === ' ' ? '' : ch }}</span>
-          </p>
+          <BattlePrompt :q="current" big />
+          <ul v-if="current.options" class="opts" aria-label="Các lựa chọn">
+            <li
+              v-for="(o, i) in current.options"
+              :key="i"
+              class="opt px-sunken"
+              :class="{ right: status === 'reveal' && (o === keys[index]?.term || o === keys[index]?.meaning) }"
+            >
+              <span class="opt-k font-arcade">{{ 'ABCD'[i] }}</span> {{ o }}
+            </li>
+          </ul>
           <template v-if="status === 'question'">
             <p class="q-time font-arcade" :class="{ urgent: timeLeft <= 5 }" role="timer">{{ timeLeft }}</p>
             <p class="q-answered"><span class="font-arcade">{{ answered }}</span>/{{ players.length }} em đã trả lời</p>
-            <PixelButton @click="reveal">Hiện đáp án</PixelButton>
+            <div class="row">
+              <PixelButton v-if="current.kind === 'listen'" variant="info" @click="sayCurrent">🔊 Đọc lại</PixelButton>
+              <PixelButton @click="reveal">Hiện đáp án</PixelButton>
+            </div>
           </template>
           <template v-else>
-            <p class="q-answer">Đáp án: <strong class="font-arcade">{{ answers[index] ?? '(không còn trên máy này)' }}</strong></p>
+            <p class="q-answer">Đáp án: <strong>{{ answerText }}</strong></p>
             <p class="q-answered">{{ rightNow.length }}/{{ players.length }} em trả lời đúng<template v-if="rightNow.length">: {{ rightNow.map((p) => p.name).join(', ') }}</template></p>
-            <PixelButton variant="primary" size="lg" :disabled="busy" @click="next">{{ index + 1 >= battle.questionCount ? 'Kết thúc trận' : 'Câu tiếp ►' }}</PixelButton>
+            <p class="auto" role="timer">
+              <template v-if="autoPaused">Đã tạm dừng</template>
+              <template v-else>{{ index + 1 >= battle.questionCount ? 'Kết thúc trận' : 'Câu tiếp' }} sau <span class="font-arcade">{{ autoLeft }}</span>…</template>
+            </p>
+            <div class="row">
+              <PixelButton @click="toggleAuto">{{ autoPaused ? '▶ Chạy tiếp' : '❚❚ Tạm dừng' }}</PixelButton>
+              <PixelButton variant="primary" size="lg" :disabled="busy" @click="auto.skip()">{{ index + 1 >= battle.questionCount ? 'Kết thúc luôn' : 'Qua luôn ►' }}</PixelButton>
+            </div>
           </template>
-        </PixelPanel>
-
-        <PixelPanel v-else tone="accent" class="q final" role="status">
-          <p class="final-head font-arcade" :class="{ win: bossDown }">{{ bossDown ? 'BOSS DEFEATED!' : 'BOSS ESCAPED!' }}</p>
-          <p>{{ bossDown ? 'Cả lớp đã hạ boss! Tuyệt vời!' : `Còn ${hpLeft} máu nữa là hạ được boss. Lần sau cố lên!` }}</p>
-          <ol class="podium">
-            <li v-for="(p, i) in ranked.slice(0, 3)" :key="p.id" class="px-sunken" :class="`p${i + 1}`">
-              <span class="medal font-arcade">{{ i + 1 }}</span>
-              <span class="pname">{{ p.name }}</span>
-              <span class="pscore font-arcade">{{ p.score }}</span>
-            </li>
-          </ol>
-          <PixelButton variant="success" @click="newBattle">⚔ Trận mới</PixelButton>
         </PixelPanel>
 
         <PixelPanel class="ranking">
@@ -353,6 +461,105 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.kinds {
+  flex-basis: 100%;
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 40px;
+  margin-right: var(--sp-4);
+  font-size: var(--fs-md);
+}
+.check input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--color-accent);
+}
+.kind-list {
+  display: flex;
+  flex-wrap: wrap;
+  padding-left: var(--sp-6);
+}
+.kind-list.off {
+  opacity: 0.55;
+}
+.small {
+  font-size: var(--fs-sm);
+}
+.warn-bar {
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-2) var(--sp-4);
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+}
+.warn-bar .link {
+  margin-left: var(--sp-2);
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.final {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-5);
+  padding: var(--sp-8) var(--sp-4);
+}
+.opts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+  width: 100%;
+}
+.opt {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--color-surface-sunken);
+  border: 2px solid var(--color-border-dim);
+  font-size: var(--fs-lg);
+  text-align: left;
+}
+.opt.right {
+  border: var(--border) solid var(--color-success);
+}
+.opt.right::after {
+  content: '✓';
+  margin-left: auto;
+  color: var(--color-success);
+}
+.opt-k {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  background: var(--color-shadow);
+  color: var(--color-on-shadow);
+  font-size: var(--fs-arcade-sm);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-3);
+}
+.auto {
+  color: var(--color-text-muted);
+  font-size: var(--fs-lg);
+}
+.auto .font-arcade {
+  color: var(--color-highlight);
+}
 .lead {
   margin-bottom: var(--sp-5);
   color: var(--color-text-muted);
@@ -473,50 +680,6 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: var(--sp-2);
 }
-.boss-name {
-  color: var(--color-danger);
-  font-size: var(--fs-arcade-sm);
-}
-.boss-sprite {
-  width: 200px;
-  height: 150px;
-}
-@keyframes boss-bob {
-  50% {
-    transform: translateY(-6px);
-  }
-}
-@keyframes boss-die {
-  to {
-    transform: translateY(40px) scale(0.2);
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .boss-sprite {
-    animation: boss-bob 1s steps(2) infinite;
-  }
-  .boss-sprite.dead {
-    animation: boss-die 1.2s steps(8) forwards;
-  }
-}
-.hp {
-  width: 100%;
-  height: 20px;
-  padding: 2px;
-  background: var(--color-shadow);
-  border: 2px solid var(--color-outline);
-}
-.hp-fill {
-  display: block;
-  height: 100%;
-  background: var(--color-fill-danger);
-  transition: width 0.3s steps(4);
-}
-.hp-num {
-  color: var(--color-text-muted);
-  font-size: var(--fs-arcade-sm);
-}
 .q {
   display: flex;
   flex-direction: column;
@@ -529,37 +692,6 @@ onBeforeUnmount(() => {
   align-self: flex-start;
   color: var(--color-text-muted);
   font-size: var(--fs-arcade-sm);
-}
-.q-meaning {
-  font-size: clamp(36px, 5vw, 64px);
-  line-height: 1.1;
-  overflow-wrap: anywhere;
-}
-.q-pattern {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px;
-}
-.tile {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 48px;
-  background: var(--color-surface);
-  color: var(--color-text-on-surface);
-  border: 2px solid var(--color-shadow);
-  font-size: var(--fs-arcade-md);
-  text-transform: uppercase;
-}
-.tile.gap {
-  background: var(--color-surface-sunken);
-  border: 2px dashed var(--color-highlight);
-}
-.tile.space {
-  width: 16px;
-  background: none;
-  border: 0;
 }
 .q-time {
   color: var(--color-highlight);
@@ -581,59 +713,7 @@ onBeforeUnmount(() => {
 }
 .q-answer strong {
   color: var(--color-success);
-  font-size: var(--fs-arcade-lg);
-}
-.final-head {
-  color: var(--color-warm);
-  font-size: var(--fs-arcade-lg);
-  text-shadow: 3px 3px 0 var(--color-shadow);
-}
-.final-head.win {
-  color: var(--color-success);
-}
-.podium {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  width: min(100%, 420px);
-}
-.podium li {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  padding: var(--sp-2) var(--sp-3);
-  background: var(--color-surface-sunken);
-  border: 2px solid var(--color-border-dim);
-  font-size: var(--fs-lg);
-}
-.podium .p1 {
-  border-color: var(--color-accent);
-}
-.medal {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  background: var(--color-fill-info);
-  color: var(--color-text-on-accent);
-  font-size: var(--fs-arcade-sm);
-}
-.p1 .medal {
-  background: var(--color-accent);
-}
-.p3 .medal {
-  background: var(--color-fill-success);
-}
-.pname {
-  flex: 1;
-  text-align: left;
-}
-.pscore {
-  color: var(--color-highlight);
-  font-size: var(--fs-arcade-sm);
+  font-size: var(--fs-xl);
 }
 .ranking {
   display: flex;

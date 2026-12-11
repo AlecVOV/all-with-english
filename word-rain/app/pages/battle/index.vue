@@ -1,19 +1,22 @@
 <script setup lang="ts">
 /**
  * Live class battle, the student's phone: join with the room code and a name,
- * then answer each question (one try) while the teacher's screen shows the
- * boss. The answer is checked against a hash; the English word is never sent
- * to this device.
+ * then answer each question (one try) while the class's shared boss loses
+ * health. The answer is checked against a hash; the English word is never
+ * sent to this device. At the end: the winner, the podium and the boss's fate.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Battle, BattlePlayer } from '../../composables/useBattle';
 import { loadProfile } from '../../composables/useGameResults';
-import { answerHash, answerPoints, parseQuestions, rankOf, totalHits } from '../../utils/battle';
+import { bossKindFor } from '../../composables/useBoss';
+import { answerPoints, battleNeedsUpdate, checkAnswer, parseQuestions, rankOf, rankPlayers, totalHits } from '../../utils/battle';
 
 const route = useRoute();
 const api = useBattle();
 const sound = useSound();
 const music = useMusic();
+const themeFx = useThemeFx();
+const achievements = useAchievements();
 
 const SESSION_KEY = 'wordrain:battle';
 const code = ref(typeof route.query.code === 'string' ? route.query.code : '');
@@ -23,18 +26,31 @@ const error = ref('');
 
 const battle = ref<Battle | null>(null);
 const me = ref<BattlePlayer | null>(null);
-const typed = ref('');
-const inputRef = ref<{ focus: () => void } | null>(null);
+/** every player of the battle (shared boss health, ranking) */
+const players = ref<BattlePlayer[]>([]);
 /** the result of my answer to the current question */
 const verdict = ref<{ index: number; correct: boolean; points: number } | null>(null);
-const standing = ref<{ rank: number; of: number; hits: number } | null>(null);
-let stop: (() => void) | null = null;
+const sending = ref(false);
+const hurt = ref(false);
+/** my correct answer took the boss's last health */
+const finalBlow = ref(false);
+let stopBattle: (() => void) | null = null;
+let stopPlayers: (() => void) | null = null;
 
+const needsUpdate = computed(() => !!battle.value && battleNeedsUpdate(battle.value.questions));
 const questions = computed(() => parseQuestions(battle.value?.questions));
 const status = computed(() => battle.value?.status ?? null);
 const index = computed(() => battle.value?.questionIndex ?? 0);
 const current = computed(() => questions.value[index.value] ?? null);
 const answeredThis = computed(() => (me.value?.answeredIndex ?? -1) >= index.value);
+const bossKind = computed(() => bossKindFor([{ id: battle.value?.wordSetId ?? '', term: '', meaning: '' }]));
+/** my own row may be ahead of the list (answered a moment ago) */
+const allPlayers = computed(() => (me.value ? [...players.value.filter((p) => p.id !== me.value!.id), me.value] : players.value));
+const hits = computed(() => totalHits(allPlayers.value));
+const hpMax = computed(() => battle.value?.bossHp ?? 1);
+const hpLeft = computed(() => Math.max(0, hpMax.value - hits.value));
+const ranked = computed(() => rankPlayers(allPlayers.value));
+const myRank = computed(() => (me.value ? rankOf(allPlayers.value, me.value.id) : 0));
 
 // ---------- local countdown, from when this device saw the question ----------
 
@@ -57,30 +73,20 @@ function startClock() {
 watch([status, index], ([s]) => {
   if (s === 'question') {
     if (verdict.value?.index !== index.value) verdict.value = null;
-    typed.value = '';
     startClock();
     music.setScene('boss');
-    nextTick(() => inputRef.value?.focus());
   } else music.setScene('menu');
-  if (s === 'reveal' || s === 'ended') void loadStanding();
+  if (s === 'ended') recordBattle();
 });
-
-async function loadStanding() {
-  if (!battle.value || !me.value) return;
-  try {
-    const list = await api.listPlayers(battle.value.id);
-    standing.value = { rank: rankOf(list, me.value.id), of: list.length, hits: totalHits(list) };
-  } catch {
-    // the teacher's screen has the ranking anyway
-  }
-}
 
 // ---------- joining ----------
 
 function follow(b: Battle) {
   battle.value = b;
-  stop?.();
-  stop = api.watchBattle(b.id, (fresh) => (battle.value = fresh));
+  stopBattle?.();
+  stopPlayers?.();
+  stopBattle = api.watchBattle(b.id, (fresh) => (battle.value = fresh));
+  stopPlayers = api.watchPlayers(b.id, (list) => (players.value = list));
 }
 
 async function join() {
@@ -105,13 +111,28 @@ async function join() {
   }
 }
 
+/** The app is older than this battle: get the new one past the offline cache. */
+async function updateApp() {
+  try {
+    const regs = (await navigator.serviceWorker?.getRegistrations()) ?? [];
+    await Promise.all(regs.map((r) => r.update().catch(() => {})));
+    const names = (await caches?.keys()) ?? [];
+    await Promise.all(names.map((n) => caches.delete(n)));
+  } catch {
+    // reload anyway
+  }
+  location.reload();
+}
+
 // ---------- answering (one try per question) ----------
 
-async function answer() {
+async function answer(value: string | boolean) {
   const q = current.value;
-  if (!q || !me.value || !battle.value || answeredThis.value || !typed.value.trim() || timeLeft.value <= 0) return;
-  const correct = (await answerHash(battle.value.id, typed.value)) === q.hash;
+  if (!q || !me.value || !battle.value || answeredThis.value || sending.value || timeLeft.value <= 0) return;
+  sending.value = true;
+  const correct = await checkAnswer(battle.value.id, index.value, q, value);
   const points = correct ? answerPoints(timeLeft.value, battle.value.seconds) : 0;
+  const hitsBefore = hits.value;
   const next = {
     id: me.value.id,
     score: me.value.score + points,
@@ -123,24 +144,49 @@ async function answer() {
   me.value = { ...me.value, ...next };
   verdict.value = { index: index.value, correct, points };
   if (correct) {
+    if (hitsBefore < hpMax.value && hitsBefore + 1 >= hpMax.value) finalBlow.value = true;
     sound.shoot();
     setTimeout(() => sound.bossHit(), 150);
+    hurt.value = true;
+    setTimeout(() => (hurt.value = false), 300);
+    themeFx.celebrate('correct');
   } else sound.wrong();
   sessionStorage.setItem(SESSION_KEY, JSON.stringify({ battleId: battle.value.id, player: me.value }));
   try {
     await api.saveAnswer(next);
   } catch {
     error.value = 'Chưa gửi được câu trả lời (mạng?). Điểm của em vẫn được giữ trên máy này.';
+  } finally {
+    sending.value = false;
   }
 }
 
+let recorded = false;
+function recordBattle() {
+  if (recorded || !me.value || !battle.value) return;
+  recorded = true;
+  achievements.record({
+    kind: 'battle',
+    rank: myRank.value,
+    players: allPlayers.value.length,
+    correct: me.value.hits,
+    questions: battle.value.questionCount,
+    bossDefeated: hpLeft.value === 0,
+    finalBlow: finalBlow.value,
+    bossKind: bossKind.value,
+  });
+}
+
 function leave() {
-  stop?.();
+  stopBattle?.();
+  stopPlayers?.();
   sessionStorage.removeItem(SESSION_KEY);
   battle.value = null;
   me.value = null;
+  players.value = [];
   verdict.value = null;
-  standing.value = null;
+  finalBlow.value = false;
+  recorded = false;
 }
 
 onMounted(async () => {
@@ -159,7 +205,8 @@ onMounted(async () => {
   }
 });
 onBeforeUnmount(() => {
-  stop?.();
+  stopBattle?.();
+  stopPlayers?.();
   if (clock) clearInterval(clock);
   music.setScene('menu');
 });
@@ -180,65 +227,58 @@ onBeforeUnmount(() => {
       </form>
     </PixelPanel>
 
+    <!-- ===== this app is too old for the battle ===== -->
+    <PixelPanel v-else-if="needsUpdate" tone="accent" class="card" role="alert">
+      <p class="title font-arcade">UPDATE!</p>
+      <p class="big">Cần cập nhật app để chơi trận này.</p>
+      <PixelButton variant="primary" size="lg" @click="updateApp">Bấm để tải lại</PixelButton>
+    </PixelPanel>
+
     <!-- ===== lobby ===== -->
     <PixelPanel v-else-if="status === 'lobby'" tone="accent" class="card">
       <p class="title font-arcade blink">READY?</p>
       <p class="big">Em đã vào phòng, <strong>{{ me?.name }}</strong>!</p>
       <p class="sub">Nhìn lên màn hình. Thầy cô bấm bắt đầu là có câu hỏi.</p>
+      <BattleBoss :kind="bossKind" :hp-left="1" :hp-max="1" size="sm" />
     </PixelPanel>
 
-    <!-- ===== question ===== -->
-    <PixelPanel v-else-if="status === 'question' && current" class="card q">
+    <!-- ===== ended ===== -->
+    <PixelPanel v-else-if="status === 'ended'" tone="accent" class="card">
+      <BattleEnd :ranked="ranked" :boss-kind="bossKind" :boss-down="hpLeft === 0" :hp-left="hpLeft" :hp-max="hpMax" :me-id="me?.id" />
+      <p class="big">Em đứng hạng <strong class="font-arcade">{{ myRank }}</strong>/{{ allPlayers.length }}</p>
+      <p class="big">Điểm: <strong class="font-arcade">{{ me?.score ?? 0 }}</strong> · đúng {{ me?.hits ?? 0 }}/{{ battle.questionCount }} câu</p>
+      <p v-if="finalBlow && hpLeft === 0" class="sub">Em là người tung đòn cuối hạ boss!</p>
+      <PixelButton variant="primary" @click="leave">Xong</PixelButton>
+    </PixelPanel>
+
+    <!-- ===== question / reveal ===== -->
+    <PixelPanel v-else class="card q">
       <div class="q-top">
         <span class="font-arcade muted">Q{{ index + 1 }}/{{ battle.questionCount }}</span>
         <span class="font-arcade score">★ {{ me?.score ?? 0 }}</span>
       </div>
-      <div class="timer" role="timer" :aria-label="`Còn ${Math.ceil(timeLeft)} giây`">
-        <span class="timer-fill" :class="{ urgent: timeLeft <= 5 }" :style="{ width: `${(timeLeft / battle.seconds) * 100}%` }" />
-      </div>
-      <p class="meaning">{{ current.meaning }}</p>
-      <p class="pattern font-arcade" aria-hidden="true">
-        <span v-for="(ch, i) in [...current.pattern]" :key="`${index}-${i}`" class="tile px-surface" :class="{ gap: ch === '_', space: ch === ' ' }">{{ ch === '_' || ch === ' ' ? '' : ch }}</span>
-      </p>
+      <BattleBoss :kind="bossKind" :hp-left="hpLeft" :hp-max="hpMax" :hurt="hurt" size="sm" />
 
-      <template v-if="verdict && verdict.index === index">
-        <p v-if="verdict.correct" class="verdict ok" role="status">ĐÚNG! <span class="font-arcade">+{{ verdict.points }}</span></p>
-        <p v-else class="verdict no" role="status">Sai rồi, chờ đáp án trên màn hình nhé.</p>
-      </template>
-      <p v-else-if="answeredThis" class="verdict" role="status">Đã trả lời câu này.</p>
-      <p v-else-if="timeLeft <= 0" class="verdict no" role="status">Hết giờ!</p>
-      <form v-else class="answer" @submit.prevent="answer">
-        <PixelInput
-          ref="inputRef"
-          v-model="typed"
-          size="lg"
-          class="answer-input"
-          autocomplete="off"
-          autocapitalize="off"
-          autocorrect="off"
-          spellcheck="false"
-          enterkeyhint="send"
-          aria-label="Gõ từ tiếng Anh"
-          placeholder="Gõ từ tiếng Anh..."
-        />
-        <PixelButton type="submit" variant="primary" size="lg">Bắn!</PixelButton>
-      </form>
-      <p class="muted small">Mỗi câu chỉ được trả lời một lần. Càng nhanh càng nhiều điểm.</p>
-    </PixelPanel>
+      <template v-if="status === 'question' && current">
+        <div class="timer" role="timer" :aria-label="`Còn ${Math.ceil(timeLeft)} giây`">
+          <span class="timer-fill" :class="{ urgent: timeLeft <= 5 }" :style="{ width: `${(timeLeft / battle.seconds) * 100}%` }" />
+        </div>
+        <BattlePrompt :q="current" />
 
-    <!-- ===== reveal / ended ===== -->
-    <PixelPanel v-else tone="accent" class="card">
-      <template v-if="status === 'ended'">
-        <p class="title font-arcade">GAME OVER</p>
-        <p v-if="standing" class="big">Em đứng hạng <strong class="font-arcade">{{ standing.rank }}</strong>/{{ standing.of }}</p>
-        <p class="big">Điểm: <strong class="font-arcade">{{ me?.score ?? 0 }}</strong> · đúng {{ me?.hits ?? 0 }}/{{ battle.questionCount }} câu</p>
-        <p v-if="standing && battle.bossHp" class="sub">{{ standing.hits >= battle.bossHp ? 'Cả lớp đã hạ được boss!' : 'Boss đã trốn thoát, lần sau cố lên!' }}</p>
-        <PixelButton variant="primary" @click="leave">Xong</PixelButton>
+        <template v-if="verdict && verdict.index === index">
+          <p v-if="verdict.correct" class="verdict ok" role="status">✓ ĐÚNG! <span class="font-arcade">+{{ verdict.points }}</span></p>
+          <p v-else class="verdict no" role="status">✗ Sai rồi, chờ đáp án trên màn hình nhé.</p>
+        </template>
+        <p v-else-if="answeredThis" class="verdict" role="status">Đã trả lời câu này.</p>
+        <p v-else-if="timeLeft <= 0" class="verdict no" role="status">Hết giờ!</p>
+        <BattleAnswer v-else :key="index" :q="current" :disabled="sending" @answer="answer" />
+        <p class="muted small">Mỗi câu chỉ được trả lời một lần. Càng nhanh càng nhiều điểm.</p>
       </template>
+
       <template v-else>
         <p class="title font-arcade">{{ verdict?.index === index && verdict.correct ? 'NICE!' : 'LOOK UP!' }}</p>
         <p class="sub">Đáp án đang hiện trên màn hình của thầy cô.</p>
-        <p v-if="standing" class="big">Hạng hiện tại: <strong class="font-arcade">{{ standing.rank }}</strong>/{{ standing.of }} · ★ {{ me?.score ?? 0 }}</p>
+        <p class="big">Hạng hiện tại: <strong class="font-arcade">{{ myRank }}</strong>/{{ allPlayers.length }} · ★ {{ me?.score ?? 0 }}</p>
         <p class="sub">Chờ câu tiếp<span class="blink">_</span></p>
       </template>
     </PixelPanel>
@@ -286,6 +326,10 @@ onBeforeUnmount(() => {
   letter-spacing: 6px;
   text-transform: uppercase;
 }
+.q {
+  gap: var(--sp-3);
+  padding-top: var(--sp-5);
+}
 .q-top {
   display: flex;
   justify-content: space-between;
@@ -308,45 +352,7 @@ onBeforeUnmount(() => {
   background: var(--color-fill-success);
 }
 .timer-fill.urgent {
-  background: var(--color-fill-danger);
-}
-.meaning {
-  font-size: var(--fs-xl);
-  overflow-wrap: anywhere;
-}
-.pattern {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px;
-}
-.tile {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 38px;
-  background: var(--color-surface);
-  color: var(--color-text-on-surface);
-  border: 2px solid var(--color-shadow);
-  font-size: var(--fs-arcade-sm);
-  text-transform: uppercase;
-}
-.tile.gap {
-  background: var(--color-surface-sunken);
-  border: 2px dashed var(--color-highlight);
-}
-.tile.space {
-  width: 12px;
-  background: none;
-  border: 0;
-}
-.answer {
-  display: flex;
-  gap: var(--sp-2);
-  align-self: stretch;
-}
-.answer-input {
-  flex: 1;
+  background: var(--color-bar-danger);
 }
 .verdict {
   font-size: var(--fs-lg);

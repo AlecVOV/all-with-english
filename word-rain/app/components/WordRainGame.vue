@@ -640,7 +640,7 @@ function emitFinished() {
     completed: game.isCompleted.value,
     left: game.leftAtEnd.value,
     missedIds: [...game.missedIds.value],
-    boss: boss.outcome(),
+    boss: boss.outcome() && { ...boss.outcome()!, kind: bossKind.value },
   });
 }
 
@@ -1493,7 +1493,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   z-index: 3;
 }
 .ground.flash {
-  background: var(--color-fill-danger);
+  background: var(--color-bar-danger);
 }
 
 /* hit: pixel burst + "+1" */
@@ -1692,7 +1692,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   background: var(--color-bg);
 }
 .hp-cell.on {
-  background: var(--color-fill-danger);
+  background: var(--color-bar-danger);
   box-shadow: inset 0 -3px 0 var(--color-danger-bg);
 }
 .boss-sprite {
@@ -1856,7 +1856,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   background: var(--color-fill-success);
 }
 .urgent .timer-fill {
-  background: var(--color-fill-danger);
+  background: var(--color-bar-danger);
 }
 .timer-num {
   min-width: 2ch;

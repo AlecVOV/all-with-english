@@ -1,0 +1,110 @@
+<script setup lang="ts">
+/**
+ * The phone's answer area for one battle question: type the word, pick one
+ * of four (big buttons), or Đúng / Sai. One answer per question: the parent
+ * disables it once sent.
+ */
+import { nextTick, onMounted, ref } from 'vue';
+import type { BattleQuestion } from '../utils/battle';
+
+const props = defineProps<{ q: BattleQuestion; disabled?: boolean }>();
+const emit = defineEmits<{ answer: [value: string | boolean] }>();
+
+const typed = ref('');
+const inputRef = ref<{ focus: () => void } | null>(null);
+const typing = ['type', 'scramble', 'listen'].includes(props.q.kind);
+
+function sendTyped() {
+  if (props.disabled || !typed.value.trim()) return;
+  emit('answer', typed.value);
+}
+
+onMounted(() => typing && nextTick(() => inputRef.value?.focus()));
+</script>
+
+<template>
+  <form v-if="typing" class="type" @submit.prevent="sendTyped">
+    <PixelInput
+      ref="inputRef"
+      v-model="typed"
+      size="lg"
+      class="type-input"
+      autocomplete="off"
+      autocapitalize="off"
+      autocorrect="off"
+      spellcheck="false"
+      enterkeyhint="send"
+      :disabled="disabled"
+      aria-label="Gõ từ tiếng Anh"
+      placeholder="Gõ từ tiếng Anh..."
+    />
+    <PixelButton type="submit" variant="primary" size="lg" :disabled="disabled">Bắn!</PixelButton>
+  </form>
+
+  <div v-else-if="q.kind === 'truefalse'" class="tf" role="group" aria-label="Đúng hay sai">
+    <PixelButton variant="success" size="lg" class="big-btn" :disabled="disabled" @click="emit('answer', true)">✓ Đúng</PixelButton>
+    <PixelButton variant="danger" size="lg" class="big-btn" :disabled="disabled" @click="emit('answer', false)">✗ Sai</PixelButton>
+  </div>
+
+  <div v-else class="choices" role="group" aria-label="Chọn một đáp án">
+    <PixelButton
+      v-for="(opt, i) in q.options"
+      :key="i"
+      variant="secondary"
+      size="lg"
+      class="big-btn choice"
+      :disabled="disabled"
+      @click="emit('answer', opt)"
+    >
+      <span class="key font-arcade" aria-hidden="true">{{ 'ABCD'[i] }}</span>
+      <span class="opt" :class="{ en: q.kind === 'choice-word' }">{{ opt }}</span>
+    </PixelButton>
+  </div>
+</template>
+
+<style scoped>
+.type {
+  display: flex;
+  gap: var(--sp-2);
+  align-self: stretch;
+}
+.type-input {
+  flex: 1;
+}
+.tf,
+.choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3);
+  align-self: stretch;
+}
+.big-btn {
+  min-height: 64px;
+}
+.choices .choice {
+  justify-content: flex-start;
+  gap: var(--sp-3);
+  text-align: left;
+}
+.key {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  background: var(--color-shadow);
+  color: var(--color-on-shadow);
+  font-size: var(--fs-arcade-sm);
+}
+.opt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.1;
+}
+@media (max-width: 420px) {
+  .choices {
+    grid-template-columns: 1fr;
+  }
+}
+</style>
