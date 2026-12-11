@@ -86,6 +86,7 @@ onMounted(load);
           <span class="chip-label">Huy hiệu</span>
         </NuxtLink>
         <PixelButton to="/battle" variant="danger" size="lg">⚔ Thi đấu</PixelButton>
+        <PixelButton to="/chain" variant="success" size="lg">🔗 Nối từ</PixelButton>
         <PixelButton variant="info" size="lg" @click="pickerOpen = true">🎨 Theme</PixelButton>
         <InstallApp />
       </div>
