@@ -88,6 +88,7 @@ describe('components use roles, not the raw palette', () => {
     'BossSprite.vue': Infinity,
     'PixelMedal.vue': Infinity,
     'ThemeIcon.vue': Infinity,
+    'PixelAvatar.vue': Infinity, // the student's avatar sprite
     'BootScreen.vue': 17, // the cloud and the two player sprites
     'WordRainGame.vue': 4, // the cannon sprite
     'ShareLesson.vue': 1, // QR code

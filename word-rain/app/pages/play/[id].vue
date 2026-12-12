@@ -6,6 +6,8 @@ import { recordScore, scoreVariant, type HighScoreResult } from '../../utils/hig
 import { loadProfile, type SaveOutcome } from '../../composables/useGameResults';
 import { markCleared } from '../../utils/classroom';
 import { browserStore } from '../../utils/localStore';
+import { activeClass } from '../../utils/profile';
+import { addHistory } from '../../utils/history';
 
 const route = useRoute();
 const { getWordSetWithWords } = useWordSets();
@@ -52,6 +54,20 @@ function handleFinished(r: GameResult) {
   record.value = recordScore(wordSetId.value, scoreVariant(r.speed, r.rule, r.style), r.points);
   result.value = r;
   if (r.completed) markCleared(browserStore(), wordSetId.value);
+  // the student's own log of recent rounds (profile page); guests cannot read GameResult
+  addHistory(browserStore(), {
+    at: new Date().toISOString(),
+    wordSetId: wordSetId.value,
+    title: title.value,
+    style: r.style,
+    speed: r.speed,
+    rule: r.rule,
+    points: r.points,
+    cleared: r.cleared,
+    misses: r.misses + (r.wrong ?? 0),
+    completed: r.completed,
+    className: activeClass(loadProfile())?.className ?? null,
+  });
   achievements.record({
     kind: 'round',
     cleared: r.cleared,
@@ -73,7 +89,8 @@ async function saveForTeacher(r: GameResult) {
   const mine = ++roundNo;
   saveStatus.value = 'saving';
   const profile = loadProfile();
-  savedClass.value = profile.classId ? profile.className : null;
+  const cls = activeClass(profile);
+  savedClass.value = cls ? cls.className || cls.code : null;
   const outcome = await saveRound(
     {
       wordSetId: wordSetId.value,
