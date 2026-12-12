@@ -13,6 +13,26 @@ import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { LANDING_META, LANDING_PATH, absoluteUrl } from '../utils/landing';
 import { THEME_IDS, THEMES } from '../themes';
 import type { ThemeId } from '../themes/types';
+import type { GameWord } from '../composables/useGameState';
+import type { GameResult } from '../components/WordRainGame.vue';
+
+// ---------- playable demo ----------
+const DEMO_WORDS: GameWord[] = [
+  ['apple', 'quả táo'],
+  ['family', 'gia đình'],
+  ['school', 'trường học'],
+  ['friend', 'bạn bè'],
+  ['teacher', 'giáo viên'],
+  ['happy', 'vui vẻ'],
+  ['rain', 'mưa'],
+  ['book', 'quyển sách'],
+].map(([term, meaning], i) => ({ id: `demo-${i}`, term: term!, meaning: meaning! }));
+const demoResult = ref<GameResult | null>(null);
+const demoKey = ref(0);
+function replayDemo() {
+  demoResult.value = null;
+  demoKey.value++;
+}
 
 const config = useRuntimeConfig();
 const site = String(config.public.siteUrl || '');
@@ -137,6 +157,7 @@ const FAQ = [
           <PixelButton to="/" variant="primary" size="lg">▶ Chơi ngay</PixelButton>
           <PixelButton to="/teacher" variant="info" size="lg">Dành cho giáo viên</PixelButton>
         </div>
+        <a href="#choi-thu" class="try-link">▼ Hoặc chơi thử ngay bên dưới</a>
       </div>
       <div class="hero-art" aria-hidden="true">
         <div class="fall f1 px-surface">quả táo</div>
@@ -150,7 +171,26 @@ const FAQ = [
         </div>
       </div>
     </header>
-    <img class="hero-shot" src="/landing/rain-desktop.webp" width="1280" height="800" alt="Word Rain trên máy tính: các từ rơi trong khung chơi pixel, điểm và combo ở trên, ô gõ ở dưới" fetchpriority="high" />
+    <!-- ===== playable demo: the real game, a few sample words, in the theme on screen ===== -->
+    <section id="choi-thu" class="demo" aria-labelledby="demo-title">
+      <h2 id="demo-title" class="h2"><span class="font-arcade tag">DEMO</span> Chơi thử ngay tại đây</h2>
+      <PixelPanel v-if="demoResult" tone="accent" class="demo-result" role="status">
+        <p class="demo-big font-arcade">{{ demoResult.completed ? 'STAGE CLEAR!' : 'GAME OVER' }}</p>
+        <p class="read">
+          Em gõ đúng <strong>{{ demoResult.cleared }}</strong>/{{ DEMO_WORDS.length }} từ, được <strong>{{ demoResult.points }}</strong> điểm.
+          Bài thật có thêm Gõ theo, Nghe chép, Ghép cặp, Nối từ… và lưu kết quả cho giáo viên.
+        </p>
+        <div class="cta">
+          <PixelButton variant="primary" size="lg" @click="replayDemo">▶ Chơi thử lại</PixelButton>
+          <PixelButton to="/" variant="info" size="lg">Vào app chọn bài thật</PixelButton>
+        </div>
+      </PixelPanel>
+      <WordRainGame v-else :key="demoKey" :words="DEMO_WORDS" class="demo-game" @finished="(r) => (demoResult = r)">
+        <template #before>
+          <p class="read demo-note">Bản chơi thử với {{ DEMO_WORDS.length }} từ mẫu. Không cần tên hay mã lớp, không lưu gì lên mạng.</p>
+        </template>
+      </WordRainGame>
+    </section>
 
     <!-- ===== games ===== -->
     <section class="section" aria-labelledby="games-title">
@@ -266,7 +306,7 @@ const FAQ = [
     </section>
 
     <footer class="footer read">
-      <p>Word Rain · làm bởi: TODO-LIEN-HE · liên hệ: TODO-LIEN-HE</p>
+      <p>Word Rain · làm bởi: Chi Lon Thon · liên hệ: <a href="https://chilonthon.com" target="_blank" rel="noopener">chilonthon.com</a></p>
       <p class="muted">Danh sách từ cho trò Nối từ lấy từ SCOWL. Phát âm và ví dụ từ dictionaryapi.dev.</p>
     </footer>
   </main>
@@ -331,6 +371,12 @@ const FAQ = [
 .h1-vi {
   font-size: var(--fs-xl);
   line-height: 1.1;
+}
+.try-link {
+  display: inline-block;
+  margin-top: var(--sp-4);
+  color: var(--color-info);
+  font-size: var(--fs-md);
 }
 .value {
   max-width: 56ch;
@@ -405,13 +451,25 @@ const FAQ = [
   gap: var(--sp-3);
   padding-bottom: var(--sp-1);
 }
-.hero-shot {
-  display: block;
-  width: 100%;
-  height: auto;
-  margin-top: var(--sp-6);
-  border: var(--border) solid var(--color-border);
-  box-shadow: var(--shadow-lg);
+.demo {
+  margin-top: var(--sp-8);
+  scroll-margin-top: var(--sp-4);
+}
+.demo-note {
+  color: var(--color-text-muted);
+}
+.demo-result {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-8) var(--sp-4);
+  text-align: center;
+}
+.demo-big {
+  color: var(--color-highlight);
+  font-size: var(--fs-arcade-lg);
+  text-shadow: 3px 3px 0 var(--color-shadow);
 }
 @media (max-width: 760px) {
   .hero {
