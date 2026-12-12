@@ -1,8 +1,4 @@
-# Word Rain: the landing page is for search engines; the app pages are
-# students' and teachers' own and are not worth indexing.
-User-agent: *
-Allow: /gioi-thieu
-Disallow: /
-Allow: /$
+User-Agent: *
+Disallow:
 
 Sitemap: https://main.d2eu1mn2ux8xtn.amplifyapp.com/sitemap.xml
