@@ -3,6 +3,18 @@ export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   devtools: { enabled: true },
   ssr: false,
+  runtimeConfig: {
+    public: {
+      // absolute links in the landing page's share tags (og:url, og:image);
+      // NUXT_PUBLIC_SITE_URL overrides it (e.g. a custom domain later)
+      siteUrl: 'https://main.d2eu1mn2ux8xtn.amplifyapp.com',
+    },
+  },
+  nitro: {
+    // /gioi-thieu gets its own static HTML with the share tags
+    // (server/plugins/landing-meta.ts); Amplify must serve it (custom-rules.json)
+    prerender: { routes: ['/gioi-thieu'] },
+  },
   // Fonts are self-hosted from @fontsource (no Google Fonts CDN at runtime).
   // VT323 ships latin + latin-ext + vietnamese faces split by unicode-range,
   // so a browser only downloads the subsets a page actually uses.

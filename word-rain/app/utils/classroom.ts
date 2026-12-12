@@ -137,3 +137,27 @@ export function markCleared(store: Pick<Storage, 'getItem' | 'setItem'> | null, 
     // ignore
   }
 }
+
+export interface ClassSummary {
+  id: string;
+  name: string;
+  code: string;
+  /** different student names that saved a round for the class */
+  students: number;
+  assignments: number;
+}
+
+/** For the teacher's profile: each class with how many students played and how many lessons were given. */
+export function classSummaries(
+  classes: ReadonlyArray<{ id: string; name: string; code: string }>,
+  assignments: ReadonlyArray<{ classId: string }>,
+  results: ReadonlyArray<{ classId?: string | null; studentName: string }>,
+): ClassSummary[] {
+  return classes.map((c) => ({
+    id: c.id,
+    name: c.name,
+    code: c.code,
+    students: new Set(results.filter((r) => r.classId === c.id).map((r) => r.studentName.normalize('NFC').replace(/\s+/g, ' ').trim().toLocaleLowerCase('vi'))).size,
+    assignments: assignments.filter((a) => a.classId === c.id).length,
+  }));
+}

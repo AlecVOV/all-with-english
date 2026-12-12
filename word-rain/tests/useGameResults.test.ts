@@ -50,7 +50,16 @@ const round = (over: Partial<Record<string, unknown>> = {}) => ({
   missedIds: ['w2'],
   ...over,
 });
-const profile = { name: '  Minh   Anh ', code: 'K7B2QX', classId: 'c-1', className: '7A', teacher: 'sub-teacher' };
+const profile = {
+  v: 2 as const,
+  name: '  Minh   Anh ',
+  avatar: { kind: 'cat' as const, color: 'cyan' as const },
+  classes: [
+    { code: 'AAAAAA', classId: 'c-0', className: '6B', teacher: 'sub-other', joinedAt: '2026-11-01T00:00:00Z' },
+    { code: 'K7B2QX', classId: 'c-1', className: '7A', teacher: 'sub-teacher', joinedAt: '2026-12-01T00:00:00Z' },
+  ],
+  activeClassId: 'c-1',
+};
 
 beforeEach(() => {
   vi.resetModules(); // the teacher session is module state
@@ -101,8 +110,9 @@ describe('saveRound', () => {
   });
 
   it('saves without a class: no teacher, a placeholder name', async () => {
-    const { useGameResults, EMPTY_PROFILE } = await load();
-    await useGameResults().saveRound(round(), EMPTY_PROFILE);
+    const { useGameResults } = await load();
+    const { emptyProfile } = await import('../app/utils/profile');
+    await useGameResults().saveRound(round(), emptyProfile());
     expect(api.rows[0]).toMatchObject({ classId: null, teacher: null, studentName: '(không tên)' });
   });
 });
@@ -128,6 +138,26 @@ describe('student profile', () => {
     store.set('wordrain:student', '{oops');
     expect(loadProfile(fake).name).toBe('');
     store.set('wordrain:student', '{"name": 5, "code": "K7B2QX"}');
-    expect(loadProfile(fake)).toMatchObject({ name: '', code: 'K7B2QX', classId: null });
+    expect(loadProfile(fake)).toMatchObject({ name: '', classes: [], activeClassId: null });
+  });
+
+  it('a version 1 profile on a student’s phone becomes version 2 with its class active', async () => {
+    const { loadProfile } = await load();
+    const old = JSON.stringify({ name: 'Lan', code: 'K7B2QX', classId: 'c-1', className: '7A', teacher: 'sub-t' });
+    const fake = { getItem: () => old, setItem: () => {} } as unknown as Storage;
+    expect(loadProfile(fake)).toEqual({
+      v: 2,
+      name: 'Lan',
+      avatar: { kind: 'cat', color: 'cyan' },
+      classes: [{ code: 'K7B2QX', classId: 'c-1', className: '7A', teacher: 'sub-t', joinedAt: '' }],
+      activeClassId: 'c-1',
+    });
+  });
+
+  it('saves a round for the active class only', async () => {
+    const { resultInput } = await load();
+    const row = resultInput(round() as never, profile, 'id-1');
+    expect(row).toMatchObject({ classId: 'c-1', teacher: 'sub-teacher', studentName: 'Minh Anh' });
+    expect(resultInput(round() as never, { ...profile, activeClassId: null }, 'id-2')).toMatchObject({ classId: null, teacher: null });
   });
 });

@@ -1,0 +1,572 @@
+<script setup lang="ts">
+/**
+ * Landing page for teachers, parents and students arriving from a shared
+ * link (Zalo, Facebook). The app stays at /. Its share tags are also written
+ * into the static HTML at build time (server/plugins/landing-meta.ts), since
+ * the app is ssr: false. Screenshots in public/landing/ are real screens of
+ * the app with made-up lessons (Playwright, mocked data).
+ *
+ * Shown in Arcade (the brand look) whatever theme the visitor saved; the
+ * "try a theme" buttons preview others without saving anything.
+ */
+import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { LANDING_META, LANDING_PATH, absoluteUrl } from '../utils/landing';
+import { THEME_IDS, THEMES } from '../themes';
+import type { ThemeId } from '../themes/types';
+
+const config = useRuntimeConfig();
+const site = String(config.public.siteUrl || '');
+useSeoMeta({
+  title: LANDING_META.title,
+  description: LANDING_META.description,
+  ogTitle: LANDING_META.title,
+  ogDescription: LANDING_META.description,
+  ogUrl: absoluteUrl(site, LANDING_PATH),
+  ogImage: absoluteUrl(site, LANDING_META.image),
+});
+
+const { preview } = useTheme();
+const trying = ref<ThemeId>('arcade');
+function tryTheme(id: ThemeId) {
+  trying.value = id;
+  preview(id);
+}
+onMounted(() => preview('arcade'));
+onBeforeUnmount(() => preview(null));
+
+interface Shot {
+  src: string;
+  alt: string;
+  w: number;
+  h: number;
+}
+const phone = (name: string, alt: string): Shot => ({ src: `/landing/${name}.webp`, alt, w: 390, h: 760 });
+
+const GAMES: Array<{ name: string; vi: string; text: string; shot: Shot }> = [
+  {
+    name: 'WORD RAIN',
+    vi: 'Từ rơi',
+    text: 'Nghĩa tiếng Việt rơi xuống, gõ đúng từ tiếng Anh để khẩu pháo bắn hạ. Có vật phẩm, combo, chế độ 3 mạng, 4 tốc độ và boss cuối bài.',
+    shot: phone('rain', 'Màn chơi Từ rơi trên điện thoại: các khối nghĩa tiếng Việt đang rơi, ô gõ ở dưới'),
+  },
+  {
+    name: 'COPY',
+    vi: 'Gõ theo',
+    text: 'Khối rơi hiện sẵn từ tiếng Anh, gõ theo từng chữ. Vỡ khối thì hiện nghĩa, phiên âm và đọc to từ. Hợp cho bạn mới học.',
+    shot: phone('copy', 'Gõ theo: các chữ cái đã gõ đúng sáng màu xanh trên khối đang rơi'),
+  },
+  {
+    name: 'LISTEN',
+    vi: 'Nghe chép',
+    text: 'Máy đọc từ, em gõ lại đúng chính tả. Luyện nghe và viết cùng lúc.',
+    shot: phone('listen', 'Nghe chép: khối chỉ hiện các ô trống và biểu tượng loa'),
+  },
+  {
+    name: 'MATCH',
+    vi: 'Ghép cặp',
+    text: 'Lật thẻ, ghép từ tiếng Anh với nghĩa của nó, càng ít lượt càng giỏi.',
+    shot: phone('match', 'Ghép cặp: lưới thẻ, vài thẻ đã lật hiện từ và nghĩa'),
+  },
+  {
+    name: 'SPELL',
+    vi: 'Điền chữ',
+    text: 'Từ bị che vài chữ cái kèm nghĩa, gõ lại cả từ cho đúng.',
+    shot: phone('spell', 'Điền chữ: các ô chữ cái, vài ô để trống, kèm nghĩa tiếng Việt'),
+  },
+  {
+    name: 'CHAIN',
+    vi: 'Nối từ',
+    text: 'Từ sau bắt đầu bằng chữ cuối của từ trước. Chơi với máy 3 mức hoặc PK với bạn qua mã phòng. Cuối ván tải được danh sách từ.',
+    shot: phone('chain', 'Nối từ: chuỗi từ của hai bên, điểm và tim ở trên, ô gõ ở dưới'),
+  },
+  {
+    name: 'CARDS',
+    vi: 'Flashcard và ôn ngắt quãng',
+    text: 'Lật thẻ, nghe phát âm, xem ví dụ. "Ôn hôm nay" nhắc đúng những từ sắp quên (5 hộp Leitner).',
+    shot: phone('cards', 'Flashcard: một thẻ lớn hiện từ tiếng Anh'),
+  },
+];
+
+const FAQ = [
+  {
+    q: 'Học sinh có cần tạo tài khoản không?',
+    a: 'Không. Học sinh mở trang là chơi được. Muốn giáo viên thấy kết quả thì nhập tên và mã lớp giáo viên đưa. Một học sinh có thể vào nhiều lớp.',
+  },
+  {
+    q: 'Giáo viên lấy tài khoản ở đâu?',
+    a: 'Tài khoản giáo viên do quản trị viên tạo, không tự đăng ký được. Liên hệ: TODO-LIEN-HE.',
+  },
+  {
+    q: 'Có tốn phí không?',
+    a: 'TODO-LIEN-HE (chưa có thông tin giá).',
+  },
+  {
+    q: 'Dùng trên điện thoại được không? Có cần cài app?',
+    a: 'Chạy ngay trên trình duyệt điện thoại, máy tính bảng và máy tính. Muốn có biểu tượng như app thì bấm "Cài app" trên trang chủ (hoặc "Thêm vào màn hình chính").',
+  },
+  {
+    q: 'Không có mạng thì sao?',
+    a: 'Bài học đã mở trước đó vẫn chơi được khi mất mạng. Kết quả chỉ gửi cho giáo viên khi có mạng.',
+  },
+  {
+    q: 'Dữ liệu của học sinh lưu ở đâu?',
+    a: 'Chuỗi ngày, huy hiệu, kỷ lục và profile lưu ngay trên máy của học sinh. Kết quả từng lượt (tên tự ghi, điểm, số từ) gửi cho giáo viên của lớp; học sinh khác không đọc được. Phát âm và ví dụ lấy từ từ điển miễn phí dictionaryapi.dev, chỉ gửi từ tiếng Anh.',
+  },
+  {
+    q: 'Ai cũng thêm được bài học?',
+    a: 'Có: bấm "Bài học mới", dán danh sách "từ - nghĩa". Chỉ giáo viên mới xoá được bài.',
+  },
+];
+</script>
+
+<template>
+  <main class="landing">
+    <!-- ===== hero ===== -->
+    <header class="hero px-sunken">
+      <div class="hero-text">
+        <p class="kicker font-arcade" aria-hidden="true">INSERT COIN</p>
+        <h1 class="h1">
+          <span class="logo font-arcade"><span>WORD</span> <span class="rain">RAIN</span></span>
+          <span class="h1-vi">Học từ vựng tiếng Anh bằng game pixel</span>
+        </h1>
+        <p class="value read">
+          Từ rơi, gõ theo, nghe chép, nối từ, đánh boss và thi đấu cả lớp: mỗi bài từ vựng thành một màn chơi. Học sinh không cần tài khoản, giáo viên giao bài và
+          xem tiến độ.
+        </p>
+        <div class="cta">
+          <PixelButton to="/" variant="primary" size="lg">▶ Chơi ngay</PixelButton>
+          <PixelButton to="/teacher" variant="info" size="lg">Dành cho giáo viên</PixelButton>
+        </div>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="fall f1 px-surface">quả táo</div>
+        <div class="fall f2 px-surface">trách nhiệm</div>
+        <div class="fall f3 px-surface">gia đình</div>
+        <div class="boss"><BossSprite kind="slime" /></div>
+        <div class="avatars">
+          <PixelAvatar :avatar="{ kind: 'cat', color: 'cyan' }" :size="56" />
+          <PixelAvatar :avatar="{ kind: 'knight', color: 'yellow' }" :size="56" />
+          <PixelAvatar :avatar="{ kind: 'frog', color: 'lime' }" :size="56" />
+        </div>
+      </div>
+    </header>
+    <img class="hero-shot" src="/landing/rain-desktop.webp" width="1280" height="800" alt="Word Rain trên máy tính: các từ rơi trong khung chơi pixel, điểm và combo ở trên, ô gõ ở dưới" fetchpriority="high" />
+
+    <!-- ===== games ===== -->
+    <section class="section" aria-labelledby="games-title">
+      <h2 id="games-title" class="h2"><span class="font-arcade tag">GAMES</span> Bảy cách luyện một bài từ vựng</h2>
+      <ul class="games">
+        <li v-for="g in GAMES" :key="g.name" class="game px-surface">
+          <img :src="g.shot.src" :alt="g.shot.alt" :width="g.shot.w" :height="g.shot.h" loading="lazy" decoding="async" class="shot" />
+          <div class="game-text">
+            <h3 class="h3"><span class="font-arcade tag">{{ g.name }}</span> {{ g.vi }}</h3>
+            <p class="read">{{ g.text }}</p>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <!-- ===== battle ===== -->
+    <section class="section split" aria-labelledby="battle-title">
+      <div>
+        <h2 id="battle-title" class="h2"><span class="font-arcade tag">BATTLE</span> Thi đấu cả lớp trên điện thoại</h2>
+        <p class="read">
+          Giáo viên chiếu câu hỏi lên bảng, học sinh vào phòng bằng mã hoặc quét QR rồi trả lời trên điện thoại. Trả lời nhanh được nhiều điểm hơn, cả lớp cùng
+          đánh một con boss chung. Có 6 kiểu câu (gõ từ, chọn từ, chọn nghĩa, đảo chữ, nghe, đúng/sai), tự qua câu, bảng vinh danh cuối trận.
+        </p>
+      </div>
+      <img src="/landing/battle.webp" width="1280" height="800" alt="Màn hình chiếu của giáo viên trong trận thi đấu: câu hỏi, đồng hồ, boss chung và số người đã trả lời" loading="lazy" decoding="async" class="wide-shot" />
+    </section>
+
+    <!-- ===== teachers ===== -->
+    <section class="section split reverse" aria-labelledby="teach-title">
+      <div>
+        <h2 id="teach-title" class="h2"><span class="font-arcade tag">TEACHER</span> Công cụ cho giáo viên</h2>
+        <ul class="ticks read">
+          <li>Tạo lớp, học sinh vào bằng mã 6 chữ.</li>
+          <li>Giao bài cho lớp kèm hạn nộp; học sinh thấy ngay ở trang chủ.</li>
+          <li>Trang tiến độ: lượt chơi mỗi ngày, từ hay trượt, điểm từng lượt, tải về file CSV.</li>
+          <li>Bảng xếp hạng top 10 của lớp (mặc định tắt, giáo viên tự bật).</li>
+          <li>Thư mục bài học, ví dụ "Từ vựng lớp 9" gồm Unit 1, Unit 2…</li>
+        </ul>
+      </div>
+      <img src="/landing/teacher.webp" width="1280" height="800" alt="Trang tiến độ của giáo viên: biểu đồ cột lượt chơi mỗi ngày và các từ hay trượt" loading="lazy" decoding="async" class="wide-shot" />
+    </section>
+
+    <!-- ===== themes, badges, app ===== -->
+    <section class="section" aria-labelledby="fun-title">
+      <h2 id="fun-title" class="h2"><span class="font-arcade tag">EXTRA</span> Theme lễ hội, huy hiệu, cài như app</h2>
+      <div class="extras">
+        <div class="extra px-surface">
+          <h3 class="h3">11 theme lễ hội</h3>
+          <p class="read">Tết, Trung Thu, Giáng sinh, Halloween, Valentine, hoa anh đào, mùa hè, tựu trường, âm nhạc, thể thao, thần thoại. Mỗi theme có màu, hình trang trí và hiệu ứng riêng.</p>
+        </div>
+        <div class="extra px-surface">
+          <h3 class="h3">47 huy hiệu và chuỗi ngày</h3>
+          <p class="read">Chơi mỗi ngày giữ chuỗi, mở huy hiệu theo từng nhóm: từ vựng, boss, thi đấu, nối từ, theo mùa…</p>
+        </div>
+        <div class="extra px-surface">
+          <h3 class="h3">Cài như app, chơi offline</h3>
+          <p class="read">Thêm vào màn hình chính để mở như một app. Bài đã mở vẫn chơi được khi mất mạng.</p>
+        </div>
+      </div>
+
+      <div class="try px-sunken">
+        <h3 class="h3">Đổi theme thử ngay trên trang này</h3>
+        <p class="muted">Chỉ xem thử, không lưu gì. Trong app, chọn theme ở nút 🎨.</p>
+        <div class="theme-btns" role="group" aria-label="Xem thử theme">
+          <PixelButton v-for="id in THEME_IDS" :key="id" size="sm" :variant="trying === id ? 'primary' : 'secondary'" :aria-pressed="trying === id" @click="tryTheme(id)">
+            {{ THEMES[id].name }}
+          </PixelButton>
+        </div>
+      </div>
+      <img src="/landing/themes.webp" width="1280" height="800" alt="Trang chủ Word Rain trong theme Giáng sinh: tuyết rơi và đồ trang trí pixel" loading="lazy" decoding="async" class="wide-shot" />
+    </section>
+
+    <!-- ===== start ===== -->
+    <section class="section" aria-labelledby="start-title">
+      <h2 id="start-title" class="h2"><span class="font-arcade tag">START</span> Cách bắt đầu</h2>
+      <div class="steps">
+        <div class="step-col px-surface">
+          <h3 class="h3">Học sinh</h3>
+          <ol class="read">
+            <li>Mở trang, bấm <strong>Chơi ngay</strong>, chọn "Học sinh".</li>
+            <li>Chọn một bài (hoặc bấm "Bài học mới" và dán danh sách từ).</li>
+            <li>Ở màn PRESS START, nhập tên và mã lớp thầy cô đưa, chọn tốc độ rồi chơi.</li>
+          </ol>
+        </div>
+        <div class="step-col px-surface">
+          <h3 class="h3">Giáo viên</h3>
+          <ol class="read">
+            <li>Xin tài khoản giáo viên (liên hệ: TODO-LIEN-HE), đăng nhập ở <NuxtLink to="/teacher">trang giáo viên</NuxtLink>.</li>
+            <li>Tạo lớp, đưa mã lớp cho học sinh; giao bài kèm hạn nộp.</li>
+            <li>Xem tiến độ cả lớp, mở thi đấu trên máy chiếu khi muốn.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== FAQ ===== -->
+    <section class="section" aria-labelledby="faq-title">
+      <h2 id="faq-title" class="h2"><span class="font-arcade tag">FAQ</span> Câu hỏi thường gặp</h2>
+      <div class="faq">
+        <details v-for="f in FAQ" :key="f.q" class="qa px-surface">
+          <summary>{{ f.q }}</summary>
+          <p class="read">{{ f.a }}</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="final px-sunken">
+      <p class="final-big font-arcade">PRESS START</p>
+      <div class="cta">
+        <PixelButton to="/" variant="primary" size="lg">▶ Chơi ngay</PixelButton>
+        <PixelButton to="/teacher" variant="info" size="lg">Dành cho giáo viên</PixelButton>
+      </div>
+    </section>
+
+    <footer class="footer read">
+      <p>Word Rain · làm bởi: TODO-LIEN-HE · liên hệ: TODO-LIEN-HE</p>
+      <p class="muted">Danh sách từ cho trò Nối từ lấy từ SCOWL. Phát âm và ví dụ từ dictionaryapi.dev.</p>
+    </footer>
+  </main>
+</template>
+
+<style scoped>
+.landing {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: var(--sp-16) var(--sp-4) var(--sp-12);
+}
+/* long text in the reading font; headings stay in VT323 / Press Start 2P */
+.read {
+  font-family: var(--font-read);
+  font-size: var(--fs-read);
+  line-height: 1.55;
+}
+.muted {
+  color: var(--color-text-muted);
+}
+.tag {
+  display: inline-block;
+  margin-right: var(--sp-2);
+  padding: 2px var(--sp-2);
+  background: var(--color-shadow);
+  color: var(--color-on-shadow);
+  font-size: var(--fs-arcade-xs);
+  vertical-align: middle;
+}
+
+/* ---------- hero ---------- */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--sp-6);
+  align-items: center;
+  padding: var(--sp-8) var(--sp-6);
+  background-color: var(--color-surface-sunken);
+  background-image: var(--pattern-stars);
+  border: var(--border) solid var(--color-border);
+  box-shadow: var(--shadow-lg);
+}
+.kicker {
+  color: var(--color-danger);
+  font-size: var(--fs-arcade-sm);
+}
+.h1 {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin: var(--sp-3) 0;
+}
+.logo {
+  color: var(--color-info);
+  font-size: clamp(28px, 6vw, 56px);
+  line-height: 1.15;
+  text-shadow: 4px 4px 0 var(--color-shadow);
+}
+.logo .rain {
+  color: var(--color-highlight);
+}
+.h1-vi {
+  font-size: var(--fs-xl);
+  line-height: 1.1;
+}
+.value {
+  max-width: 56ch;
+  margin-bottom: var(--sp-5);
+}
+.cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+.hero-art {
+  position: relative;
+  height: 280px;
+  overflow: hidden;
+  background: var(--color-field);
+  border: var(--border) solid var(--color-border);
+}
+.fall {
+  position: absolute;
+  padding: var(--sp-1) var(--sp-3);
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: var(--border) solid var(--color-border);
+  font-size: var(--fs-md);
+}
+.f1 {
+  left: 8%;
+  top: 12%;
+}
+.f2 {
+  right: 8%;
+  top: 22%;
+  background: var(--color-accent);
+  color: var(--color-text-on-light);
+}
+.f3 {
+  left: 18%;
+  top: 58%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.fx-off) .fall {
+    animation: drift 6s steps(24) infinite;
+  }
+  html:not(.fx-off) .f2 {
+    animation-delay: -2s;
+  }
+  html:not(.fx-off) .f3 {
+    animation-delay: -4s;
+  }
+}
+@keyframes drift {
+  from {
+    transform: translateY(-24px);
+  }
+  to {
+    transform: translateY(48px);
+  }
+}
+.boss {
+  position: absolute;
+  right: 6%;
+  bottom: 64px;
+  width: 72px;
+}
+.avatars {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  justify-content: center;
+  gap: var(--sp-3);
+  padding-bottom: var(--sp-1);
+}
+.hero-shot {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: var(--sp-6);
+  border: var(--border) solid var(--color-border);
+  box-shadow: var(--shadow-lg);
+}
+@media (max-width: 760px) {
+  .hero {
+    grid-template-columns: 1fr;
+    padding: var(--sp-6) var(--sp-4);
+  }
+  .hero-art {
+    height: 220px;
+  }
+}
+
+/* ---------- sections ---------- */
+.section {
+  margin-top: var(--sp-16);
+}
+.h2 {
+  margin-bottom: var(--sp-5);
+  font-size: var(--fs-xl);
+  line-height: 1.1;
+  text-shadow: 3px 3px 0 var(--color-shadow);
+}
+.h3 {
+  margin-bottom: var(--sp-2);
+  font-size: var(--fs-lg);
+  line-height: 1.1;
+}
+.games {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--sp-5);
+}
+.game {
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface);
+  border: var(--border) solid var(--color-border);
+  box-shadow: var(--shadow);
+}
+.shot {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 390 / 760;
+  object-fit: cover;
+  object-position: top;
+  border-bottom: var(--border) solid var(--color-border);
+}
+.game-text {
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+}
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--sp-6);
+  align-items: center;
+}
+.split.reverse > div {
+  order: 2;
+}
+@media (max-width: 760px) {
+  .split {
+    grid-template-columns: 1fr;
+  }
+  .split.reverse > div {
+    order: 0;
+  }
+}
+.wide-shot {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: var(--sp-5);
+  border: var(--border) solid var(--color-border);
+  box-shadow: var(--shadow-lg);
+}
+.split .wide-shot {
+  margin-top: 0;
+}
+.ticks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-left: var(--sp-5);
+}
+.extras {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--sp-4);
+}
+.extra,
+.step-col,
+.qa {
+  padding: var(--sp-4);
+  background: var(--color-surface);
+  border: var(--border) solid var(--color-border);
+}
+.try {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-6);
+  padding: var(--sp-4);
+  background: var(--color-surface-sunken);
+  border: var(--border) solid var(--color-accent);
+}
+.theme-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+.steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--sp-5);
+}
+.steps ol {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-left: var(--sp-5);
+}
+.faq {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.qa summary {
+  font-size: var(--fs-lg);
+  cursor: pointer;
+}
+.qa p {
+  margin-top: var(--sp-2);
+}
+.final {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-4);
+  margin-top: var(--sp-16);
+  padding: var(--sp-8) var(--sp-4);
+  background-color: var(--color-surface-sunken);
+  background-image: var(--pattern-stars);
+  border: var(--border) solid var(--color-border);
+}
+.final-big {
+  color: var(--color-highlight);
+  font-size: var(--fs-arcade-xl);
+  text-align: center;
+}
+.footer {
+  margin-top: var(--sp-10);
+  text-align: center;
+}
+</style>

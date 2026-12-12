@@ -1,81 +1,28 @@
 <script setup lang="ts">
 /**
- * PRESS START: who is playing. Name + class code, remembered on this device
- * (wordrain:student). A full code is looked up at once so the student sees
- * which class they joined. Both are optional: without a code the round is
- * still saved, but only admins see it. A signed-in teacher's rounds are not
- * saved at all, so the card just says so.
+ * PRESS START: who is playing, and for which class. Name + classes are
+ * remembered on this device (useProfile, wordrain:student). Joining a class
+ * adds it to the list (older classes stay); the result of this round is
+ * saved for the active class, shown in big letters. Without a class the
+ * round is still saved, but only admins see it. A signed-in teacher's
+ * rounds are not saved at all, so the card just says so.
  */
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { CODE_LENGTH, normalizeClassCode } from '../composables/useClassrooms';
-import { EMPTY_PROFILE, NAME_MAX, loadProfile, saveProfile, type StudentProfile } from '../composables/useGameResults';
+import { computed, onMounted, ref } from 'vue';
+import { NAME_MAX } from '../composables/useGameResults';
 
 const { session, ensureSession } = useTeacher();
-const { findClassByCode } = useClassrooms();
-
-const profile = ref<StudentProfile>({ ...EMPTY_PROFILE });
-const name = ref('');
-const code = ref('');
-const lookup = ref<'idle' | 'checking' | 'found' | 'not-found' | 'error'>('idle');
+const { profile, update, active } = useProfile();
 const ready = ref(false);
-let timer: ReturnType<typeof setTimeout> | null = null;
-let seq = 0;
 
-function persist(patch: Partial<StudentProfile>) {
-  profile.value = { ...profile.value, ...patch };
-  saveProfile(profile.value);
-}
-
-async function check(normalized: string) {
-  const mine = ++seq;
-  lookup.value = 'checking';
-  try {
-    const found = await findClassByCode(normalized);
-    if (mine !== seq) return; // a newer code was typed meanwhile
-    if (found) {
-      persist({ code: normalized, classId: found.id, className: found.name, teacher: found.owner ?? null });
-      lookup.value = 'found';
-    } else {
-      persist({ code: normalized, classId: null, className: null, teacher: null });
-      lookup.value = 'not-found';
-    }
-  } catch {
-    if (mine === seq) lookup.value = 'error';
-  }
-}
-
-watch(name, (v) => persist({ name: v }));
-watch(code, (typed) => {
-  if (!ready.value) return;
-  if (timer) clearTimeout(timer);
-  const normalized = normalizeClassCode(typed);
-  if (!typed.trim()) {
-    seq++;
-    persist({ code: '', classId: null, className: null, teacher: null });
-    lookup.value = 'idle';
-    return;
-  }
-  if (!normalized) {
-    lookup.value = typed.replace(/[\s-]/g, '').length >= CODE_LENGTH ? 'not-found' : 'idle';
-    return;
-  }
-  if (normalized === profile.value.code && profile.value.classId) {
-    lookup.value = 'found';
-    return;
-  }
-  timer = setTimeout(() => check(normalized), 300);
+const name = computed({
+  get: () => profile.value.name,
+  set: (v: string) => update({ name: v }),
 });
+const current = computed(() => active());
 
 onMounted(async () => {
-  profile.value = loadProfile();
-  name.value = profile.value.name;
-  code.value = profile.value.code;
-  lookup.value = profile.value.classId ? 'found' : 'idle';
   await ensureSession();
   ready.value = true;
-});
-onBeforeUnmount(() => {
-  if (timer) clearTimeout(timer);
 });
 </script>
 
@@ -84,61 +31,69 @@ onBeforeUnmount(() => {
     <p>Bạn đang đăng nhập tài khoản giáo viên: lượt chơi này không được lưu vào trang tiến độ.</p>
   </div>
   <div v-else class="student">
-    <div class="fields">
+    <div class="who">
+      <NuxtLink to="/profile" class="avatar-link" title="Profile của em">
+        <PixelAvatar :avatar="profile.avatar" :size="48" />
+      </NuxtLink>
       <PixelInput v-model="name" label="Tên của em" :maxlength="NAME_MAX" autocomplete="off" class="f-name" />
-      <PixelInput
-        v-model="code"
-        label="Mã lớp"
-        :maxlength="CODE_LENGTH + 2"
-        autocomplete="off"
-        autocapitalize="characters"
-        spellcheck="false"
-        placeholder="K7B2QX"
-        class="f-code"
-        aria-describedby="class-status"
-      />
     </div>
-    <p id="class-status" class="status-line" :class="lookup" role="status">
-      <template v-if="lookup === 'found'">✓ Lớp {{ profile.className }}</template>
-      <template v-else-if="lookup === 'checking'">Đang tìm lớp…</template>
-      <template v-else-if="lookup === 'not-found'">Không có lớp nào mã này. Hỏi lại giáo viên nhé.</template>
-      <template v-else-if="lookup === 'error'">Chưa kiểm tra được mã lớp (mạng?). Vẫn chơi được bình thường.</template>
-      <template v-else>Nhập mã lớp để giáo viên thấy kết quả của em. Tên do em tự ghi.</template>
+    <p class="playing-for" :class="{ none: !current }" role="status">
+      <template v-if="current">Đang chơi cho lớp: <strong>{{ current.className || current.code }}</strong></template>
+      <template v-else>Chưa chọn lớp: điểm lượt này không vào lớp nào.</template>
     </p>
+    <ClassManager compact />
+    <NuxtLink v-if="profile.classes.length" to="/profile" class="manage">Quản lý các lớp ►</NuxtLink>
   </div>
 </template>
 
 <style scoped>
 .student {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
   width: min(100%, 520px);
   text-align: left;
 }
-.fields {
+.who {
   display: flex;
-  flex-wrap: wrap;
+  align-items: flex-end;
   gap: var(--sp-3);
 }
+.avatar-link {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  background: var(--color-surface-sunken);
+  border: var(--border) solid var(--color-border-dim);
+}
+.avatar-link:hover,
+.avatar-link:focus-visible {
+  border-color: var(--color-accent);
+}
 .f-name {
-  flex: 2 1 200px;
+  flex: 1 1 200px;
 }
-.f-code {
-  flex: 1 1 140px;
+.playing-for {
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--color-surface-sunken);
+  border: 2px solid var(--color-accent);
+  font-size: var(--fs-lg);
 }
-.f-code :deep(input) {
-  text-transform: uppercase;
-  letter-spacing: 2px;
+.playing-for strong {
+  color: var(--color-highlight);
+  font-weight: 400;
 }
-.status-line {
-  margin-top: var(--sp-2);
-  font-size: var(--fs-sm);
+.playing-for.none {
+  border-color: var(--color-border-dim);
   color: var(--color-text-muted);
+  font-size: var(--fs-md);
 }
-.status-line.found {
-  color: var(--color-success);
-}
-.status-line.not-found,
-.status-line.error {
-  color: var(--color-warm);
+.manage {
+  align-self: flex-end;
+  color: var(--color-info);
+  font-size: var(--fs-sm);
 }
 .teacher-note {
   font-size: var(--fs-sm);

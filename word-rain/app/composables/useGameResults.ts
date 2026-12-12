@@ -2,6 +2,7 @@ import { generateClient } from 'aws-amplify/data';
 import type { Schema } from '../../amplify/data/resource';
 import { newRecordId, runOne, type MutationResult } from '../utils/mutationBatch';
 import { dataAuth, ensureSession, useTeacher } from './useTeacher';
+import { activeClass, emptyProfile, parseProfile, PROFILE_KEY, type StudentProfile } from '../utils/profile';
 
 /**
  * One saved row per finished round, for the teacher's progress page. Guests
@@ -46,36 +47,17 @@ const LIST = /* GraphQL */ `
   }
 `;
 
-// ---------- the student's name and class, remembered on this device ----------
+// ---------- the student's name and classes, remembered on this device ----------
 
-const PROFILE_KEY = 'wordrain:student';
+export type { StudentProfile } from '../utils/profile';
 
-export interface StudentProfile {
-  name: string;
-  /** the code as typed (normalized) */
-  code: string;
-  /** filled once the code was found */
-  classId: string | null;
-  className: string | null;
-  teacher: string | null;
-}
-
-export const EMPTY_PROFILE: StudentProfile = { name: '', code: '', classId: null, className: null, teacher: null };
-
+/** The profile on this device, converted to the current version (utils/profile.ts). */
 export function loadProfile(store: Storage | null = safeStorage()): StudentProfile {
   try {
     const raw = store?.getItem(PROFILE_KEY);
-    const p = raw ? (JSON.parse(raw) as Partial<StudentProfile>) : {};
-    const str = (v: unknown) => (typeof v === 'string' ? v : null);
-    return {
-      name: str(p.name) ?? '',
-      code: str(p.code) ?? '',
-      classId: str(p.classId),
-      className: str(p.className),
-      teacher: str(p.teacher),
-    };
+    return parseProfile(raw ? JSON.parse(raw) : null);
   } catch {
-    return { ...EMPTY_PROFILE };
+    return emptyProfile();
   }
 }
 
@@ -113,14 +95,15 @@ export interface RoundSummary {
 /** Longest name kept: enough for a full Vietnamese name, short enough for the table. */
 export const NAME_MAX = 40;
 
-/** What goes into the row; "(không tên)" when the student left the name empty. */
+/** What goes into the row, for the active class; "(không tên)" when the student left the name empty. */
 export function resultInput(round: RoundSummary, profile: StudentProfile, id = newRecordId()) {
   const name = profile.name.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX);
+  const cls = activeClass(profile);
   return {
     id,
     wordSetId: round.wordSetId,
-    classId: profile.classId,
-    teacher: profile.teacher,
+    classId: cls?.classId ?? null,
+    teacher: cls?.teacher ?? null,
     studentName: name || '(không tên)',
     rule: round.rule,
     style: round.style,
