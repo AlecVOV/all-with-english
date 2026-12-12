@@ -8,6 +8,7 @@ import {
   LIVES,
   pickChoices,
   SPEED_LABELS,
+  WRONG_POINTS,
   type FallingWord,
   type GameRule,
   type GameStyle,
@@ -36,6 +37,8 @@ export interface GameResult {
   /** the round ended on the last life (lives rule) */
   outOfLives: boolean;
   misses: number;
+  /** wrong answers (picked meaning or typed word matching nothing on screen) */
+  wrong: number;
   seconds: number;
   /** false when the player ended the round early */
   completed: boolean;
@@ -301,6 +304,9 @@ const targetId = computed(() => {
 const choices = ref<string[]>([]);
 const choiceRefs = ref<Array<{ focus: () => void } | null>>([]);
 const choiceShake = ref(false);
+/** the meaning button just pressed wrongly (red + ✗ for a moment) */
+const wrongChoice = ref<number | null>(null);
+let wrongChoiceTimer: ReturnType<typeof setTimeout> | null = null;
 // New buttons only when the lowest word changes, so they never reshuffle
 // while the student is reading them.
 watch(
@@ -343,7 +349,7 @@ watch(
   },
 );
 
-function handleChoice(meaning: string | undefined) {
+function handleChoice(meaning: string | undefined, index = -1) {
   if (meaning === undefined || !lowest.value) return;
   const before = game.multiplier.value;
   const hit = game.submitMeaning(meaning);
@@ -352,11 +358,31 @@ function handleChoice(meaning: string | undefined) {
     speech.speak(hit.term);
     if (game.multiplier.value > before) sound.combo();
   } else {
-    sound.wrong();
+    wrongChoice.value = index >= 0 ? index : choices.value.indexOf(meaning);
+    if (wrongChoiceTimer) clearTimeout(wrongChoiceTimer);
+    wrongChoiceTimer = setTimeout(() => (wrongChoice.value = null), 600);
     choiceShake.value = true;
     setTimeout(() => (choiceShake.value = false), 250);
   }
 }
+
+// Every wrong answer (button or typed): the same buzz, field shake and a
+// "-1" / heart-lost flash, whatever the style (useGameState.penalizeWrong).
+const wrongFlash = ref<{ id: number; text: string } | null>(null);
+watch(
+  () => game.lastWrong.value?.id,
+  () => {
+    const w = game.lastWrong.value;
+    if (!w) return;
+    sound.wrong();
+    fieldShake.value = true;
+    setTimeout(() => (fieldShake.value = false), 300);
+    wrongFlash.value = { id: w.id, text: w.penalty === 'life' ? '-1 ♥' : `-${WRONG_POINTS}` };
+    setTimeout(() => {
+      if (wrongFlash.value?.id === w.id) wrongFlash.value = null;
+    }, 900);
+  },
+);
 
 /** Where the keyboard goes while playing: the answer box, or the first meaning button. */
 function focusAnswer() {
@@ -673,6 +699,7 @@ function emitFinished() {
     style: selectedStyle.value,
     outOfLives: game.outOfLives.value,
     misses: game.misses.value,
+    wrong: game.wrong.value,
     seconds: game.elapsedSeconds.value,
     completed: game.isCompleted.value,
     left: game.leftAtEnd.value,
@@ -738,7 +765,7 @@ function handleKeydown(e: KeyboardEvent) {
   const n = Number(e.key);
   if (Number.isInteger(n) && n >= 1 && n <= choices.value.length) {
     e.preventDefault();
-    handleChoice(choices.value[n - 1]);
+    handleChoice(choices.value[n - 1], n - 1);
   }
 }
 
@@ -791,7 +818,7 @@ function handleSubmit() {
     speech.speak(hit.term);
     if (game.multiplier.value > before) sound.combo();
   } else if (answer.trim()) {
-    sound.wrong();
+    // sound and field shake come from the lastWrong watcher
     shake.value = true;
     setTimeout(() => (shake.value = false), 250);
   }
@@ -1061,6 +1088,8 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           <span v-if="b.gain > 0" class="plus font-arcade" :class="{ combo: b.gain > 1 }">+{{ b.gain }}</span>
         </div>
 
+        <p v-if="wrongFlash" :key="`wrong-${wrongFlash.id}`" class="wrong-flash font-arcade" aria-hidden="true">{{ wrongFlash.text }}</p>
+        <p class="sr-only" aria-live="assertive">{{ wrongFlash ? (wrongFlash.text.includes('♥') ? 'Sai, mất 1 mạng' : 'Sai, bị trừ điểm') : '' }}</p>
         <p v-if="powerToast" :key="powerToast.id" class="power-toast font-arcade" :class="powerToast.type" aria-hidden="true">
           {{ powerToast.text }}
         </p>
@@ -1150,11 +1179,12 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           :key="i"
           :ref="(el) => (choiceRefs[i] = el as { focus: () => void } | null)"
           class="choice"
+          :class="{ wrong: wrongChoice === i }"
           variant="secondary"
           :disabled="!lowest"
-          @click="handleChoice(c)"
+          @click="handleChoice(c, i)"
         >
-          <span class="choice-key font-arcade" aria-hidden="true">{{ i + 1 }}</span>
+          <span class="choice-key font-arcade" aria-hidden="true">{{ wrongChoice === i ? '✗' : i + 1 }}</span>
           <span class="choice-text">{{ c }}</span>
         </PixelButton>
       </div>
@@ -2134,6 +2164,23 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   .choices {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
+}
+/* a wrong pick: red with ✗ for a moment */
+.choices .choice.wrong {
+  --btn-bg: var(--color-fill-danger);
+  --btn-fg: var(--color-text-on-danger);
+}
+.wrong-flash {
+  position: absolute;
+  left: 50%;
+  bottom: 72px;
+  z-index: 5;
+  transform: translateX(-50%);
+  color: var(--color-danger);
+  font-size: var(--fs-arcade-lg);
+  text-shadow: 3px 3px 0 var(--color-shadow);
+  pointer-events: none;
+  animation: fade-out 0.9s steps(6) forwards;
 }
 /* two classes: beat PixelButton's own centring */
 .choices .choice {

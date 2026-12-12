@@ -52,7 +52,8 @@ function handleFinished(r: GameResult) {
     cleared: r.cleared,
     maxCombo: r.maxCombo,
     completed: r.completed,
-    misses: r.misses,
+    // a "flawless" round has no word on the ground and no wrong answer
+    misses: r.misses + (r.wrong ?? 0),
     rule: r.rule,
     style: r.style,
     bossWon: !!r.boss?.won,
@@ -76,7 +77,8 @@ async function saveForTeacher(r: GameResult) {
       speed: r.speed,
       points: r.points,
       cleared: r.cleared,
-      misses: r.misses,
+      // the teacher's "lần sai": words that hit the ground plus wrong answers
+      misses: r.misses + (r.wrong ?? 0),
       seconds: r.seconds,
       completed: r.completed,
       missedIds: r.missedIds,

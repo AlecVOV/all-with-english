@@ -114,6 +114,13 @@ onBeforeUnmount(() => {
         </dd>
       </div>
       <div class="row">
+        <dt class="font-arcade">WRONG</dt>
+        <dd class="font-arcade miss">
+          <span class="sr-only">{{ result.wrong ?? 0 }} lần {{ result.style === 'reverse' ? 'chọn' : 'gõ' }} sai</span>
+          <span aria-hidden="true">{{ pad(result.wrong ?? 0, 2) }}</span>
+        </dd>
+      </div>
+      <div class="row">
         <dt class="font-arcade">TIME</dt>
         <dd class="font-arcade">
           <span class="sr-only">{{ result.seconds }} giây</span>

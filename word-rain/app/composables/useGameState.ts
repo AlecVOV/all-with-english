@@ -37,6 +37,16 @@ export type GameSpeed = 'slow' | 'medium' | 'fast';
 export type GameRule = 'practice' | 'lives';
 export const LIVES = 3;
 
+/**
+ * A wrong answer (a meaning button no falling word has, or a typed answer
+ * that matches no falling word) costs the same in every style: the combo,
+ * plus one life with the lives rule, or WRONG_POINTS points in practice
+ * (never below 0). Without it, pressing all four buttons always won.
+ */
+export const WRONG_POINTS = 1;
+export const WRONG_LIVES = 1;
+export type WrongPenalty = 'life' | 'points';
+
 export interface StartOptions {
   rule?: GameRule;
   /** golden power-up words (off unless asked for) */
@@ -205,6 +215,11 @@ export function useGameState() {
   const lastGain = ref(0);
   const multiplier = computed(() => comboMultiplier(combo.value));
   const misses = ref(0);
+  /** Wrong answers this round (see WRONG_POINTS); empty answers do not count. */
+  const wrong = ref(0);
+  /** What the last wrong answer cost, and a counter that changes each time (for effects). */
+  const lastWrong = ref<{ penalty: WrongPenalty; id: number } | null>(null);
+  let wrongCounter = 0;
   /** Ids of every word that reached the ground at least once this round, in first-miss order. */
   const missedIds = ref<string[]>([]);
   const startedAt = ref<number | null>(null);
@@ -314,6 +329,8 @@ export function useGameState() {
     cleared.value = 0;
     misses.value = 0;
     missedIds.value = [];
+    wrong.value = 0;
+    lastWrong.value = null;
     points.value = 0;
     combo.value = 0;
     maxCombo.value = 0;
@@ -414,7 +431,7 @@ export function useGameState() {
   /**
    * Try to match typed text against currently falling words (closest to
    * bottom wins). Returns the word that was hit, or null. A non-empty answer
-   * that hits nothing breaks the combo; an empty one is ignored.
+   * that hits nothing is a wrong answer (penalizeWrong); an empty one is ignored.
    */
   function submit(typed: string): FallingWord | null {
     if (!isRunning.value || isPaused.value) return null;
@@ -425,11 +442,28 @@ export function useGameState() {
 
   /**
    * Reverse mode: a meaning button was pressed. Hits the lowest falling word
-   * with that meaning; a meaning no falling word has breaks the combo.
+   * with that meaning; a meaning no falling word has is a wrong answer.
    */
   function submitMeaning(meaning: string): FallingWord | null {
     if (!isRunning.value || isPaused.value) return null;
     return hitLowest((w) => sameMeaning(w.meaning, meaning));
+  }
+
+  /** A wrong answer: combo lost, then a life (lives rule, the last one ends the round) or points. */
+  function penalizeWrong() {
+    combo.value = 0;
+    wrong.value += 1;
+    const penalty: WrongPenalty = lives.value !== null ? 'life' : 'points';
+    lastWrong.value = { penalty, id: ++wrongCounter };
+    if (lives.value !== null) {
+      lives.value = Math.max(0, lives.value - WRONG_LIVES);
+      if (lives.value === 0) {
+        outOfLives.value = true;
+        finish(false);
+      }
+    } else {
+      points.value = Math.max(0, points.value - WRONG_POINTS);
+    }
   }
 
   function hitLowest(matches: (w: FallingWord) => boolean): FallingWord | null {
@@ -437,7 +471,9 @@ export function useGameState() {
 
     const hit = candidates[0];
     if (!hit) {
-      combo.value = 0;
+      // nothing on screen to answer (between two words): not the player's fault
+      if (falling.value.length > 0) penalizeWrong();
+      else combo.value = 0;
       return null;
     }
 
@@ -481,6 +517,8 @@ export function useGameState() {
     cleared.value = 0;
     misses.value = 0;
     missedIds.value = [];
+    wrong.value = 0;
+    lastWrong.value = null;
     points.value = 0;
     combo.value = 0;
     maxCombo.value = 0;
@@ -513,6 +551,8 @@ export function useGameState() {
     lastGain,
     misses,
     missedIds,
+    wrong,
+    lastWrong,
     isRunning,
     isPaused,
     isCompleted,
