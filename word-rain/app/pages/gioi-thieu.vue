@@ -13,6 +13,26 @@ import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { LANDING_META, LANDING_PATH, absoluteUrl } from '../utils/landing';
 import { THEME_IDS, THEMES } from '../themes';
 import type { ThemeId } from '../themes/types';
+import type { GameWord } from '../composables/useGameState';
+import type { GameResult } from '../components/WordRainGame.vue';
+
+// ---------- playable demo ----------
+const DEMO_WORDS: GameWord[] = [
+  ['apple', 'quả táo'],
+  ['family', 'gia đình'],
+  ['school', 'trường học'],
+  ['friend', 'bạn bè'],
+  ['teacher', 'giáo viên'],
+  ['happy', 'vui vẻ'],
+  ['rain', 'mưa'],
+  ['book', 'quyển sách'],
+].map(([term, meaning], i) => ({ id: `demo-${i}`, term: term!, meaning: meaning! }));
+const demoResult = ref<GameResult | null>(null);
+const demoKey = ref(0);
+function replayDemo() {
+  demoResult.value = null;
+  demoKey.value++;
+}
 
 const config = useRuntimeConfig();
 const site = String(config.public.siteUrl || '');
@@ -94,11 +114,11 @@ const FAQ = [
   },
   {
     q: 'Giáo viên lấy tài khoản ở đâu?',
-    a: 'Tài khoản giáo viên do quản trị viên tạo, không tự đăng ký được. Liên hệ: TODO-LIEN-HE.',
+    a: 'Word Rain đang chạy thử (beta) nên chưa mở tài khoản giáo viên; tính năng này sẽ có ở bản sau. Muốn dùng cho lớp của mình thì nhắn tác giả qua chilonthon.com.',
   },
   {
     q: 'Có tốn phí không?',
-    a: 'TODO-LIEN-HE (chưa có thông tin giá).',
+    a: 'Bản beta hiện miễn phí, đang dùng cho một nhóm học sinh cố định. Giá cho các bản sau (nếu có) sẽ báo sau; cần hỏi thêm thì nhắn tác giả qua chilonthon.com.',
   },
   {
     q: 'Dùng trên điện thoại được không? Có cần cài app?',
@@ -135,8 +155,9 @@ const FAQ = [
         </p>
         <div class="cta">
           <PixelButton to="/" variant="primary" size="lg">▶ Chơi ngay</PixelButton>
-          <PixelButton to="/teacher" variant="info" size="lg">Dành cho giáo viên</PixelButton>
+          <PixelButton to="#giao-vien" variant="info" size="lg">Dành cho giáo viên</PixelButton>
         </div>
+        <a href="#choi-thu" class="try-link">▼ Hoặc chơi thử ngay bên dưới</a>
       </div>
       <div class="hero-art" aria-hidden="true">
         <div class="fall f1 px-surface">quả táo</div>
@@ -150,7 +171,26 @@ const FAQ = [
         </div>
       </div>
     </header>
-    <img class="hero-shot" src="/landing/rain-desktop.webp" width="1280" height="800" alt="Word Rain trên máy tính: các từ rơi trong khung chơi pixel, điểm và combo ở trên, ô gõ ở dưới" fetchpriority="high" />
+    <!-- ===== playable demo: the real game, a few sample words, in the theme on screen ===== -->
+    <section id="choi-thu" class="demo" aria-labelledby="demo-title">
+      <h2 id="demo-title" class="h2"><span class="font-arcade tag">DEMO</span> Chơi thử ngay tại đây</h2>
+      <PixelPanel v-if="demoResult" tone="accent" class="demo-result" role="status">
+        <p class="demo-big font-arcade">{{ demoResult.completed ? 'STAGE CLEAR!' : 'GAME OVER' }}</p>
+        <p class="read">
+          Em gõ đúng <strong>{{ demoResult.cleared }}</strong>/{{ DEMO_WORDS.length }} từ, được <strong>{{ demoResult.points }}</strong> điểm.
+          Bài thật có thêm Gõ theo, Nghe chép, Ghép cặp, Nối từ… và lưu kết quả cho giáo viên.
+        </p>
+        <div class="cta">
+          <PixelButton variant="primary" size="lg" @click="replayDemo">▶ Chơi thử lại</PixelButton>
+          <PixelButton to="/" variant="info" size="lg">Vào app chọn bài thật</PixelButton>
+        </div>
+      </PixelPanel>
+      <WordRainGame v-else :key="demoKey" :words="DEMO_WORDS" class="demo-game" @finished="(r) => (demoResult = r)">
+        <template #before>
+          <p class="read demo-note">Bản chơi thử với {{ DEMO_WORDS.length }} từ mẫu. Không cần tên hay mã lớp, không lưu gì lên mạng.</p>
+        </template>
+      </WordRainGame>
+    </section>
 
     <!-- ===== games ===== -->
     <section class="section" aria-labelledby="games-title">
@@ -179,9 +219,13 @@ const FAQ = [
     </section>
 
     <!-- ===== teachers ===== -->
-    <section class="section split reverse" aria-labelledby="teach-title">
+    <section id="giao-vien" class="section split reverse" aria-labelledby="teach-title">
       <div>
         <h2 id="teach-title" class="h2"><span class="font-arcade tag">TEACHER</span> Công cụ cho giáo viên</h2>
+        <p class="beta-note read">
+          Đang beta: tài khoản giáo viên chưa mở, các công cụ dưới đây sẽ dùng được ở bản sau. Muốn thử cho lớp của mình thì nhắn tác giả qua
+          <a href="https://chilonthon.com" target="_blank" rel="noopener">chilonthon.com</a>.
+        </p>
         <ul class="ticks read">
           <li>Tạo lớp, học sinh vào bằng mã 6 chữ.</li>
           <li>Giao bài cho lớp kèm hạn nộp; học sinh thấy ngay ở trang chủ.</li>
@@ -236,12 +280,11 @@ const FAQ = [
           </ol>
         </div>
         <div class="step-col px-surface">
-          <h3 class="h3">Giáo viên</h3>
-          <ol class="read">
-            <li>Xin tài khoản giáo viên (liên hệ: TODO-LIEN-HE), đăng nhập ở <NuxtLink to="/teacher">trang giáo viên</NuxtLink>.</li>
-            <li>Tạo lớp, đưa mã lớp cho học sinh; giao bài kèm hạn nộp.</li>
-            <li>Xem tiến độ cả lớp, mở thi đấu trên máy chiếu khi muốn.</li>
-          </ol>
+          <h3 class="h3">Giáo viên <span class="soon font-arcade">SOON</span></h3>
+          <p class="read">
+            Bản beta chưa mở tài khoản giáo viên, sẽ nâng cấp ở bản sau. Muốn dùng cho lớp của mình thì nhắn tác giả qua
+            <a href="https://chilonthon.com" target="_blank" rel="noopener">chilonthon.com</a>.
+          </p>
         </div>
       </div>
     </section>
@@ -261,12 +304,12 @@ const FAQ = [
       <p class="final-big font-arcade">PRESS START</p>
       <div class="cta">
         <PixelButton to="/" variant="primary" size="lg">▶ Chơi ngay</PixelButton>
-        <PixelButton to="/teacher" variant="info" size="lg">Dành cho giáo viên</PixelButton>
+        <PixelButton to="#giao-vien" variant="info" size="lg">Dành cho giáo viên</PixelButton>
       </div>
     </section>
 
     <footer class="footer read">
-      <p>Word Rain · làm bởi: TODO-LIEN-HE · liên hệ: TODO-LIEN-HE</p>
+      <p>Word Rain · làm bởi: Chi Lon Thon · liên hệ: <a href="https://chilonthon.com" target="_blank" rel="noopener">chilonthon.com</a></p>
       <p class="muted">Danh sách từ cho trò Nối từ lấy từ SCOWL. Phát âm và ví dụ từ dictionaryapi.dev.</p>
     </footer>
   </main>
@@ -331,6 +374,12 @@ const FAQ = [
 .h1-vi {
   font-size: var(--fs-xl);
   line-height: 1.1;
+}
+.try-link {
+  display: inline-block;
+  margin-top: var(--sp-4);
+  color: var(--color-info);
+  font-size: var(--fs-md);
 }
 .value {
   max-width: 56ch;
@@ -405,13 +454,25 @@ const FAQ = [
   gap: var(--sp-3);
   padding-bottom: var(--sp-1);
 }
-.hero-shot {
-  display: block;
-  width: 100%;
-  height: auto;
-  margin-top: var(--sp-6);
-  border: var(--border) solid var(--color-border);
-  box-shadow: var(--shadow-lg);
+.demo {
+  margin-top: var(--sp-8);
+  scroll-margin-top: var(--sp-4);
+}
+.demo-note {
+  color: var(--color-text-muted);
+}
+.demo-result {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-8) var(--sp-4);
+  text-align: center;
+}
+.demo-big {
+  color: var(--color-highlight);
+  font-size: var(--fs-arcade-lg);
+  text-shadow: 3px 3px 0 var(--color-shadow);
 }
 @media (max-width: 760px) {
   .hero {
@@ -492,6 +553,23 @@ const FAQ = [
 }
 .split .wide-shot {
   margin-top: 0;
+}
+.beta-note {
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--color-surface-sunken);
+  border: 2px dashed var(--color-accent);
+}
+.soon {
+  margin-left: var(--sp-2);
+  padding: 2px var(--sp-1);
+  background: var(--color-accent);
+  color: var(--color-text-on-light);
+  font-size: var(--fs-arcade-xs);
+  vertical-align: middle;
+}
+#giao-vien {
+  scroll-margin-top: var(--sp-4);
 }
 .ticks {
   display: flex;
