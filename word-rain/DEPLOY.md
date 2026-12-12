@@ -89,6 +89,7 @@ aws cognito-idp list-users-in-group --region ap-southeast-1 --user-pool-id $POOL
   | **Một ván** | | **≈ $0.001 (0,1 cent)** |
 
   Tìm phòng theo mã là một lần quét bảng, nên chi phí tăng dần theo số phòng cũ. Vài trăm phòng (vài trăm KB) thì không đáng kể; khi nào nhiều thì xoá phòng `ended` trên DynamoDB Console, hoặc thêm TTL sau.
+- **Thư mục bài học** (bảng `Folder` + cột tuỳ chọn `WordSet.folderId`, có từ round 6): **chưa deploy**. Khi merge vào `main`, pipeline sẽ tạo bảng `Folder` (bật PITR) và thêm một GSI `gsi-Folder.wordSets` trên bảng `WordSet` thật (DynamoDB tự điền GSI cho dữ liệu cũ, bài cũ không có `folderId` nên không vào GSI). Không cần chuyển dữ liệu: bài cũ hiện ở nhóm "Chưa xếp thư mục". Chi phí: mỗi lần ghi bài có `folderId` tốn thêm 1 lần ghi GSI (vài bài một tuần, không đáng kể); số thư mục chỉ vài dòng.
 - **Bảng xếp hạng** mặc định tắt cho mọi lớp. Khi bật, lớp lưu thêm bản top 10 gồm tên do học sinh tự ghi và tổng điểm 7 ngày. Lưu ý: khách (học sinh) đọc được bảng `Classroom`, nên ai gọi thẳng API cũng xem được top 10 của các lớp đang bật, giống như mã lớp hiện nay.
 
 ## Khôi phục dữ liệu bị xoá / sửa nhầm (Point-in-time recovery)
