@@ -114,11 +114,11 @@ const FAQ = [
   },
   {
     q: 'Giáo viên lấy tài khoản ở đâu?',
-    a: 'Tài khoản giáo viên do quản trị viên tạo, không tự đăng ký được. Liên hệ: TODO-LIEN-HE.',
+    a: 'Word Rain đang chạy thử (beta) nên chưa mở tài khoản giáo viên; tính năng này sẽ có ở bản sau. Muốn dùng cho lớp của mình thì nhắn tác giả qua chilonthon.com.',
   },
   {
     q: 'Có tốn phí không?',
-    a: 'TODO-LIEN-HE (chưa có thông tin giá).',
+    a: 'Bản beta hiện miễn phí, đang dùng cho một nhóm học sinh cố định. Giá cho các bản sau (nếu có) sẽ báo sau; cần hỏi thêm thì nhắn tác giả qua chilonthon.com.',
   },
   {
     q: 'Dùng trên điện thoại được không? Có cần cài app?',
@@ -155,7 +155,7 @@ const FAQ = [
         </p>
         <div class="cta">
           <PixelButton to="/" variant="primary" size="lg">▶ Chơi ngay</PixelButton>
-          <PixelButton to="/teacher" variant="info" size="lg">Dành cho giáo viên</PixelButton>
+          <PixelButton to="#giao-vien" variant="info" size="lg">Dành cho giáo viên</PixelButton>
         </div>
         <a href="#choi-thu" class="try-link">▼ Hoặc chơi thử ngay bên dưới</a>
       </div>
@@ -219,9 +219,13 @@ const FAQ = [
     </section>
 
     <!-- ===== teachers ===== -->
-    <section class="section split reverse" aria-labelledby="teach-title">
+    <section id="giao-vien" class="section split reverse" aria-labelledby="teach-title">
       <div>
         <h2 id="teach-title" class="h2"><span class="font-arcade tag">TEACHER</span> Công cụ cho giáo viên</h2>
+        <p class="beta-note read">
+          Đang beta: tài khoản giáo viên chưa mở, các công cụ dưới đây sẽ dùng được ở bản sau. Muốn thử cho lớp của mình thì nhắn tác giả qua
+          <a href="https://chilonthon.com" target="_blank" rel="noopener">chilonthon.com</a>.
+        </p>
         <ul class="ticks read">
           <li>Tạo lớp, học sinh vào bằng mã 6 chữ.</li>
           <li>Giao bài cho lớp kèm hạn nộp; học sinh thấy ngay ở trang chủ.</li>
@@ -276,12 +280,11 @@ const FAQ = [
           </ol>
         </div>
         <div class="step-col px-surface">
-          <h3 class="h3">Giáo viên</h3>
-          <ol class="read">
-            <li>Xin tài khoản giáo viên (liên hệ: TODO-LIEN-HE), đăng nhập ở <NuxtLink to="/teacher">trang giáo viên</NuxtLink>.</li>
-            <li>Tạo lớp, đưa mã lớp cho học sinh; giao bài kèm hạn nộp.</li>
-            <li>Xem tiến độ cả lớp, mở thi đấu trên máy chiếu khi muốn.</li>
-          </ol>
+          <h3 class="h3">Giáo viên <span class="soon font-arcade">SOON</span></h3>
+          <p class="read">
+            Bản beta chưa mở tài khoản giáo viên, sẽ nâng cấp ở bản sau. Muốn dùng cho lớp của mình thì nhắn tác giả qua
+            <a href="https://chilonthon.com" target="_blank" rel="noopener">chilonthon.com</a>.
+          </p>
         </div>
       </div>
     </section>
@@ -301,7 +304,7 @@ const FAQ = [
       <p class="final-big font-arcade">PRESS START</p>
       <div class="cta">
         <PixelButton to="/" variant="primary" size="lg">▶ Chơi ngay</PixelButton>
-        <PixelButton to="/teacher" variant="info" size="lg">Dành cho giáo viên</PixelButton>
+        <PixelButton to="#giao-vien" variant="info" size="lg">Dành cho giáo viên</PixelButton>
       </div>
     </section>
 
@@ -550,6 +553,23 @@ const FAQ = [
 }
 .split .wide-shot {
   margin-top: 0;
+}
+.beta-note {
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--color-surface-sunken);
+  border: 2px dashed var(--color-accent);
+}
+.soon {
+  margin-left: var(--sp-2);
+  padding: 2px var(--sp-1);
+  background: var(--color-accent);
+  color: var(--color-text-on-light);
+  font-size: var(--fs-arcade-xs);
+  vertical-align: middle;
+}
+#giao-vien {
+  scroll-margin-top: var(--sp-4);
 }
 .ticks {
   display: flex;
