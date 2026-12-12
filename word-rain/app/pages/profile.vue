@@ -13,6 +13,7 @@ import { applyBackup, backupFileName, clearWordRainData, makeBackup, parseBackup
 import { AVATAR_COLORS, AVATAR_COLOR_NAMES, AVATAR_KINDS, AVATAR_NAMES } from '../utils/avatars';
 import { classSummaries, type ClassSummary } from '../utils/classroom';
 import { NAME_MAX } from '../composables/useGameResults';
+import { sameProfile, type RemoteProfile } from '../composables/useAccountProfile';
 import { SPEED_LABELS, type GameSpeed } from '../composables/useGameState';
 
 const { profile, update, reload } = useProfile();
@@ -50,6 +51,51 @@ async function loadTeaching() {
   } catch (e) {
     teacherError.value = (e as Error).message;
   }
+}
+
+// ---------- profile on an account (round 8) ----------
+const accountApi = useAccountProfile();
+const { signedIn } = teacher;
+const remote = ref<RemoteProfile | null>(null);
+const remoteChecked = ref(false);
+const accountBusy = ref(false);
+const accountMsg = ref<{ ok: boolean; text: string } | null>(null);
+/** on the account and on this device, and they differ: ask which to keep */
+const conflict = computed(() => !!remote.value && !sameProfile(remote.value.profile, profile.value));
+
+async function checkAccount() {
+  accountMsg.value = null;
+  try {
+    remote.value = await accountApi.load();
+  } catch (e) {
+    accountMsg.value = { ok: false, text: (e as Error).message };
+  } finally {
+    remoteChecked.value = true;
+  }
+}
+
+async function pushProfile() {
+  accountBusy.value = true;
+  accountMsg.value = null;
+  try {
+    await accountApi.save(profile.value, !!remote.value);
+    remote.value = { profile: JSON.parse(JSON.stringify(profile.value)), updatedAt: new Date().toISOString() };
+    accountMsg.value = { ok: true, text: 'Đã lưu profile lên tài khoản. Đăng nhập email này ở máy khác rồi bấm "Dùng bản trên tài khoản".' };
+  } catch (e) {
+    accountMsg.value = { ok: false, text: (e as Error).message };
+  } finally {
+    accountBusy.value = false;
+  }
+}
+
+function pullProfile() {
+  if (!remote.value) return;
+  update({ ...remote.value.profile });
+  accountMsg.value = { ok: true, text: 'Đã dùng profile trên tài khoản cho máy này.' };
+}
+
+async function onSignedIn() {
+  await checkAccount();
 }
 
 // ---------- backup ----------
@@ -184,6 +230,31 @@ onMounted(async () => {
     <PixelPanel v-else label="CLASSES" class="block">
       <h2 class="h2">Các lớp của em</h2>
       <ClassManager />
+    </PixelPanel>
+
+    <!-- ===== account (round 8) ===== -->
+    <PixelPanel label="ACCOUNT" class="block">
+      <h2 class="h2">Profile trên tài khoản</h2>
+      <p class="muted">Đăng nhập bằng email để mang profile (tên, avatar, các lớp) sang máy khác, và để thầy cô thấy em đã có tài khoản. Chơi game thì không cần đăng nhập.</p>
+      <EmailCodeLogin why="Đăng nhập bằng email, không cần mật khẩu: máy sẽ gửi mã vào hộp thư." @done="onSignedIn" />
+      <template v-if="signedIn && remoteChecked">
+        <div v-if="conflict" class="confirm px-sunken" role="alertdialog" aria-labelledby="acc-q">
+          <p id="acc-q">
+            <strong>Profile trên tài khoản khác với máy này.</strong>
+            Bản trên tài khoản: {{ remote!.profile.name || '(chưa có tên)' }}, {{ remote!.profile.classes.length }} lớp<template v-if="remote!.updatedAt">, lưu lúc {{ new Date(remote!.updatedAt).toLocaleString('vi-VN') }}</template>.
+            Bản trên máy: {{ profile.name || '(chưa có tên)' }}, {{ profile.classes.length }} lớp. Giữ bản nào?
+          </p>
+          <div class="links">
+            <PixelButton variant="info" :disabled="accountBusy" @click="pullProfile">Dùng bản trên tài khoản</PixelButton>
+            <PixelButton variant="success" :disabled="accountBusy" @click="pushProfile">Giữ bản trên máy (ghi lên tài khoản)</PixelButton>
+          </div>
+        </div>
+        <div v-else class="links">
+          <PixelButton variant="success" :disabled="accountBusy" @click="pushProfile">{{ remote ? 'Cập nhật profile lên tài khoản' : 'Lưu profile lên tài khoản' }}</PixelButton>
+          <span v-if="remote" class="muted">Tài khoản và máy này đang giống nhau.</span>
+        </div>
+      </template>
+      <p v-if="accountMsg" :class="accountMsg.ok ? 'ok' : 'alert'" role="status">{{ accountMsg.text }}</p>
     </PixelPanel>
 
     <!-- ===== stats ===== -->

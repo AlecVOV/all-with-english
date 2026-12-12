@@ -17,6 +17,8 @@ const props = defineProps<{
   lessons: Array<{ id: string; title: string; folderId?: string | null }>;
   /** to group the lesson picker by folder */
   folders?: Array<{ id: string; title: string; order?: number | null }>;
+  /** students of this class who signed in and saved their profile (round 8) */
+  members?: Array<{ id: string; name: string }>;
   /** the class belongs to another teacher (admins see every class) */
   othersClass: boolean;
   /** this account may delete the assignment (its own, or any for an admin) */
@@ -121,6 +123,9 @@ async function refreshBoard() {
         <p class="meta">
           <template v-if="classroom.createdAt">Tạo ngày {{ new Date(classroom.createdAt).toLocaleDateString('vi-VN') }}</template>
           <template v-if="othersClass"> · lớp của giáo viên khác</template>
+        </p>
+        <p v-if="members?.length" class="meta">
+          Có tài khoản ({{ members.length }}): {{ members.map((m) => m.name).join(', ') }}
         </p>
       </div>
       <p class="code">

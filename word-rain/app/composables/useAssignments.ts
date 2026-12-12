@@ -85,6 +85,8 @@ export function useAssignments() {
       title: input.title,
       dueDate: input.dueDate || null,
       note: input.note?.trim() || null,
+      // round 8: create comes from the teachers group, not the owner rule, so the owner is sent
+      owner: useTeacher().session.value?.sub ?? null,
     };
     try {
       await runOne(() => client.graphql({ query: CREATE, variables: { input: row }, ...auth }) as Promise<MutationResult>);

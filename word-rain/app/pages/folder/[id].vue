@@ -2,6 +2,7 @@
 /** One lesson folder: its lessons, as on the home page, with a way back. */
 import { computed, onMounted, ref } from 'vue';
 import type { Folder, FolderLesson } from '../../composables/useFolders';
+import { isApproved } from '../../utils/lessonDiff';
 
 const route = useRoute();
 const folderId = computed(() => String(route.params.id));
@@ -18,7 +19,8 @@ onMounted(async () => {
     if (!found) error.value = 'Không tìm thấy thư mục này (có thể đã bị xoá). Các bài trong đó vẫn ở trang chủ.';
     else {
       folder.value = found.folder;
-      lessons.value = found.lessons;
+      // only approved lessons (a filed lesson sent back for review waits on /cho-duyet)
+      lessons.value = found.lessons.filter(isApproved);
     }
   } catch (e) {
     error.value = (e as Error).message || 'Không tải được thư mục';

@@ -3,11 +3,14 @@ import { computed, ref, onMounted } from 'vue';
 import { BADGES, liveStreak, loadStreak, loadUnlocked } from '../utils/achievements';
 import { browserStore } from '../utils/localStore';
 import { groupByFolder, UNFILED_LABEL } from '../utils/folders';
+import { isApproved } from '../utils/lessonDiff';
 import type { Folder } from '../composables/useFolders';
 
 const { listWordSets, deleteWordSet } = useWordSets();
 const { listFolders } = useFolders();
 const { profile } = useProfile();
+/** lessons waiting for a teacher (or rejected), shown on /cho-duyet */
+const pendingCount = ref(0);
 const folders = ref<Folder[]>([]);
 /** folders first (with how many lessons each holds), then the lessons in none */
 const grouped = computed(() => groupByFolder(wordSets.value, folders.value));
@@ -26,8 +29,10 @@ async function load() {
   error.value = '';
   try {
     // folders are a nicety: if they cannot be read, every lesson is simply listed
-    const [sets, list] = await Promise.all([listWordSets({ offlineCopy: true }), listFolders().catch(() => [] as Folder[])]);
-    wordSets.value = sets;
+    const [sets, list] = await Promise.all([listWordSets({ offlineCopy: true, status: 'all' }), listFolders().catch(() => [] as Folder[])]);
+    // round 8: only approved lessons are on the main list; the rest wait on /cho-duyet
+    wordSets.value = sets.filter(isApproved);
+    pendingCount.value = sets.filter((l) => !isApproved(l)).length;
     folders.value = list;
   } catch (e: any) {
     error.value = e.message ?? 'Không tải được danh sách bài học';
@@ -92,6 +97,7 @@ onMounted(load);
       <p class="tagline">Gõ đúng từ tiếng Anh trước khi nó rơi chạm đất!</p>
       <div class="header-actions">
         <PixelButton to="/create" variant="success" size="lg">+ Bài học mới</PixelButton>
+        <PixelButton v-if="pendingCount" to="/cho-duyet" variant="secondary" size="lg">⏳ Chờ duyệt ({{ pendingCount }})</PixelButton>
         <NuxtLink to="/badges" class="streak-chip px-sunken" :title="`Chuỗi ${streak} ngày, ${badgeCount} huy hiệu`">
           <StreakIcon :size="22" :locked="streak === 0" />
           <span class="font-arcade">{{ streak }}</span>
@@ -129,6 +135,7 @@ onMounted(load);
           :word-sets="grouped.unfiled"
           :deleting-id="deletingId"
           :can-delete="isTeacher"
+          :can-history="isTeacher"
           @delete="askDelete"
         />
       </template>

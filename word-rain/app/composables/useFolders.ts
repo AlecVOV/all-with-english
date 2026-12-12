@@ -10,7 +10,7 @@ import { dataAuth } from './useTeacher';
  * GraphQL like the other newer models, so it does not depend on the model
  * introspection in amplify_outputs.json. Every list follows nextToken to the
  * end. Students read; teachers/admins create, rename, reorder and delete.
- * Filing a lesson is a WordSet update (anyone who may edit lessons).
+ * Filing a lesson goes through setLessonFolder (teachers/admins).
  */
 const client = generateClient<Schema>();
 
@@ -28,10 +28,12 @@ export interface FolderLesson {
   wordCount?: number | null;
   folderId?: string | null;
   createdAt?: string | null;
+  /** round 8: pending / approved / rejected; none = approved */
+  status?: string | null;
 }
 
 const FIELDS = 'id title order description color createdAt';
-const LESSON_FIELDS = 'id title wordCount folderId createdAt';
+const LESSON_FIELDS = 'id title wordCount folderId createdAt status';
 
 const LIST = /* GraphQL */ `
   query ListFolders($limit: Int, $nextToken: String) {
@@ -69,9 +71,10 @@ const DELETE = /* GraphQL */ `
     deleteFolder(input: $input) { id }
   }
 `;
+// round 8: lessons change only through server mutations (teachers/admins here)
 const FILE_LESSON = /* GraphQL */ `
-  mutation FileLesson($input: UpdateWordSetInput!) {
-    updateWordSet(input: $input) { id folderId }
+  mutation FileLesson($id: ID!, $folderId: ID) {
+    setLessonFolder(id: $id, folderId: $folderId) { id folderId }
   }
 `;
 
@@ -159,7 +162,7 @@ export function useFolders() {
 
   /** Put lessons in a folder (null: take them out). Throws with the lessons that failed. */
   async function fileLessons(lessonIds: readonly string[], folderId: string | null) {
-    const { failed } = await runInBatches([...lessonIds], (id) => mutation(FILE_LESSON, { input: { id, folderId } }));
+    const { failed } = await runInBatches([...lessonIds], (id) => mutation(FILE_LESSON, { id, folderId }));
     if (failed.length) throw new Error(`Không chuyển được ${failed.length}/${lessonIds.length} bài (${summarizeFailures(failed)}). Thử lại nhé.`);
   }
 

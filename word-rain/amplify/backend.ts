@@ -1,4 +1,6 @@
 import { defineBackend } from '@aws-amplify/backend';
+import { Stack } from 'aws-cdk-lib';
+import { CfnFunctionConfiguration } from 'aws-cdk-lib/aws-appsync';
 import { auth } from './auth/resource';
 import { data } from './data/resource';
 
@@ -12,10 +14,22 @@ const backend = defineBackend({
 const { cfnIdentityPool, cfnUserPool } = backend.auth.resources.cfnResources;
 cfnIdentityPool.allowUnauthenticatedIdentities = true;
 
-// Teacher accounts are created by an admin only (DEPLOY.md): nobody can sign
-// up from the app or by calling Cognito directly. Updated in place, the user
-// pool is not replaced.
-cfnUserPool.adminCreateUserConfig = { allowAdminCreateUserOnly: true };
+// Round 8: sign-up is open, so anyone can sign in with an email code to edit
+// lessons. A new account is in no group: teachers/admins are still given
+// their group by an admin (DEPLOY.md). Updated in place, the user pool is not
+// replaced.
+cfnUserPool.adminCreateUserConfig = { allowAdminCreateUserOnly: false };
+
+// Sign-in codes go out through Amazon SES (Cognito's own sender allows only a
+// few emails a day), from the chilonthon.com domain verified in this account
+// and region. Set here because Amplify's `senders.email` points SES at the
+// sender address, which is not a verified identity on its own.
+const authStack = Stack.of(cfnUserPool);
+cfnUserPool.emailConfiguration = {
+  emailSendingAccount: 'DEVELOPER',
+  from: 'Word Rain <no-reply@chilonthon.com>',
+  sourceArn: authStack.formatArn({ service: 'ses', resource: 'identity', resourceName: 'chilonthon.com' }),
+};
 
 // Point-in-time recovery: continuous backups for the last 35 days, so a bad
 // edit or delete by any guest can be undone (restore steps: DEPLOY.md). Billed
@@ -24,6 +38,19 @@ cfnUserPool.adminCreateUserConfig = { allowAdminCreateUserOnly: true };
 // CfnTables, hence amplifyDynamoDbTables (keyed by model name).
 const { amplifyDynamoDbTables } = backend.data.resources.cfnResources;
 // Battle / BattlePlayer / ChainMatch are throwaway game rooms: no PITR.
-for (const model of ['WordSet', 'Word', 'Folder', 'Classroom', 'GameResult', 'Assignment']) {
+for (const model of ['WordSet', 'Word', 'Folder', 'WordSetRevision', 'UserProfile', 'Classroom', 'GameResult', 'Assignment']) {
   amplifyDynamoDbTables[model].pointInTimeRecoveryEnabled = true;
+}
+
+// ---------- lesson writes (data/resource.ts, note L) ----------
+// One DynamoDB data source on the WordSet table that may also write the
+// WordSetRevision table, so a lesson and its revision are saved in a single
+// TransactWriteItems. The resolvers (data/lessons/*.js) name the tables from
+// the API id Amplify puts in ctx.stash (Gen 2 tables: <Model>-<apiId>-NONE).
+const { tables } = backend.data.resources;
+const lessonTx = backend.data.addDynamoDbDataSource('LessonTxDataSource', tables['WordSet']);
+tables['WordSetRevision'].grantReadWriteData(lessonTx);
+// the schema's functions refer to the data source by name only: create it first
+for (const child of backend.data.node.findAll()) {
+  if (child instanceof CfnFunctionConfiguration && child.dataSourceName === 'LessonTxDataSource') child.node.addDependency(lessonTx);
 }

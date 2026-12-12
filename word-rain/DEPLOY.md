@@ -92,6 +92,30 @@ aws cognito-idp list-users-in-group --region ap-southeast-1 --user-pool-id $POOL
 - **Thư mục bài học** (bảng `Folder` + cột tuỳ chọn `WordSet.folderId`, có từ round 6): **chưa deploy**. Khi merge vào `main`, pipeline sẽ tạo bảng `Folder` (bật PITR) và thêm một GSI `gsi-Folder.wordSets` trên bảng `WordSet` thật (DynamoDB tự điền GSI cho dữ liệu cũ, bài cũ không có `folderId` nên không vào GSI). Không cần chuyển dữ liệu: bài cũ hiện ở nhóm "Chưa xếp thư mục". Chi phí: mỗi lần ghi bài có `folderId` tốn thêm 1 lần ghi GSI (vài bài một tuần, không đáng kể); số thư mục chỉ vài dòng.
 - **Bảng xếp hạng** mặc định tắt cho mọi lớp. Khi bật, lớp lưu thêm bản top 10 gồm tên do học sinh tự ghi và tổng điểm 7 ngày. Lưu ý: khách (học sinh) đọc được bảng `Classroom`, nên ai gọi thẳng API cũng xem được top 10 của các lớp đang bật, giống như mã lớp hiện nay.
 
+## Đăng nhập email, duyệt bài, nhật ký sửa bài (round 8)
+
+**Deploy cùng lần merge `main`** (pipeline tự làm, không cần lệnh tay):
+- Cognito: bật đăng nhập bằng mã email (song song với mật khẩu của giáo viên), **mở tự đăng ký** (tài khoản mới không thuộc group nào), gửi email qua **Amazon SES** từ `Word Rain <no-reply@chilonthon.com>` (domain `chilonthon.com` đã xác minh trong account, region này). Lần đầu, Cognito tự tạo service-linked role `AWSServiceRoleForAmazonCognitoIdpEmailService` (role thực thi CloudFormation của CDK có quyền tạo).
+- Bảng mới: `WordSetRevision` (nhật ký, PITR bật), `UserProfile` (PITR bật), `ClassMember`. Bảng `WordSet` có thêm các cột tuỳ chọn (`items`, `version`, `status`…), không đổi khoá, không thêm GSI.
+- Data source AppSync `LessonTxDataSource` + 5 resolver JS (không Lambda).
+
+**Kiểm tra sau deploy:**
+```bash
+aws cognito-idp describe-user-pool --region ap-southeast-1 --user-pool-id ap-southeast-1_78jY93CyE \
+  --query "UserPool.{email:EmailConfiguration,adminOnly:AdminCreateUserConfig.AllowAdminCreateUserOnly,firstFactors:Policies.SignInPolicy.AllowedFirstAuthFactors}"
+```
+Phải thấy `EmailSendingAccount: DEVELOPER`, `adminOnly: false`, `["PASSWORD","EMAIL_OTP"]`. Rồi mở `/create`, đăng nhập bằng một email thật, tạo một bài thử: bài phải nằm ở `/cho-duyet`; giáo viên duyệt ở `/teacher/duyet`; lịch sử ở `/lich-su/<id>`.
+
+**Nếu email OTP không tới / deploy báo lỗi SES:** tạo trước service-linked role rồi chạy lại job:
+```bash
+aws iam create-service-linked-role --aws-service-name email.cognito-idp.amazonaws.com
+```
+Gửi email qua SES: khoảng $0,10 / 1.000 email. Cognito Essentials: miễn phí 10.000 người dùng hoạt động/tháng.
+
+**Bài cũ** (trước round 8) vẫn để từ ở bảng `Word`; app đọc được, và lần lưu đầu tiên qua trang Sửa sẽ chuyển sang `WordSet.items`. Không cần chạy gì. Nhật ký chỉ có từ lần sửa đầu tiên sau round 8; trước đó vẫn khôi phục bằng PITR (mục bên dưới).
+
+**Cho một tài khoản tự đăng ký làm giáo viên:** thêm vào group như cũ (`admin-add-user-to-group … --group-name teachers`). Tự đăng ký không cho thêm quyền gì ngoài tạo bài (chờ duyệt) và sửa bài (có nhật ký).
+
 ## Trang giới thiệu `/gioi-thieu` và rewrite rule (round 7)
 
 `/gioi-thieu` là trang giới thiệu tĩnh: `nuxt generate` xuất `gioi-thieu/index.html` có sẵn title, description và thẻ `og:*` (plugin `server/plugins/landing-meta.ts`), để Zalo/Facebook hiện ảnh xem trước. Ảnh chia sẻ: `public/landing/og.png` (1200×630).

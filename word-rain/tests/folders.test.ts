@@ -34,7 +34,7 @@ vi.mock('aws-amplify/data', () => ({
         return { data: { updateFolder: f } };
       }
       if (name === 'FileLesson') {
-        const { id, folderId } = req.variables.input;
+        const { id, folderId } = req.variables;
         if (api.failFile.has(id)) return { data: null, errors: [{ message: 'Unauthorized', errorType: 'Unauthorized' }] };
         api.sets.find((s) => s.id === id)!.folderId = folderId;
         return { data: { updateWordSet: { id, folderId } } };

@@ -114,7 +114,7 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    const [c, l, r] = await Promise.all([listClassrooms(), listWordSets(), listResults()]);
+    const [c, l, r] = await Promise.all([listClassrooms(), listWordSets({ status: 'all' }), listResults()]);
     classes.value = c;
     lessons.value = l.map((x) => ({ id: x.id, title: x.title }));
     rows.value = r;

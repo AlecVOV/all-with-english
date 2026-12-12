@@ -1,256 +1,159 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-type Result = { data?: unknown; errors?: { message: string; errorType?: string }[] };
+/** An in-memory WordSet/Word backend answering the plain GraphQL calls of useWordSets. */
+const api = vi.hoisted(() => ({
+  sets: new Map<string, Record<string, unknown>>(),
+  words: new Map<string, { id: string; wordSetId: string; term: string; meaning: string; order: number }>(),
+  calls: [] as Array<{ name: string; variables: any; authMode?: string }>,
+  signedIn: true,
+  groups: [] as string[],
+  pageSize: 2,
+}));
 
-const { client, store } = vi.hoisted(() => {
-  // A tiny in-memory stand-in for the two DynamoDB tables behind Amplify Data.
-  const store = {
-    sets: new Map<string, { id: string; title: string; wordCount: number; createdAt: string }>(),
-    words: new Map<string, { id: string; wordSetId: string; term: string; meaning: string; order: number }>(),
-    log: [] as string[],
-    inFlight: 0,
-    maxInFlight: 0,
-  };
-  const track = async <T>(label: string, fn: () => T): Promise<T> => {
-    store.inFlight++;
-    store.maxInFlight = Math.max(store.maxInFlight, store.inFlight);
-    await Promise.resolve();
-    store.log.push(label);
-    store.inFlight--;
-    return fn();
-  };
-  const ok = (data: unknown) => ({ data, errors: undefined });
-  const client = {
-    graphql: vi.fn(async ({ variables }: { variables: { id: string } }) => ({
-      data: {
-        getWordSet: {
-          id: variables.id,
-          words: {
-            items: [...store.words.values()].filter((w) => w.wordSetId === variables.id),
-            nextToken: null,
-          },
-        },
-      },
-    })),
-    models: {
-      WordSet: {
-        create: vi.fn(async (input: { id: string; title: string; wordCount: number }) =>
-          track(`set.create ${input.id}`, () => {
-            const row = { ...input, createdAt: new Date().toISOString() };
-            store.sets.set(input.id, row);
-            return ok(row);
-          }),
-        ),
-        update: vi.fn(async (input: { id: string; title: string; wordCount: number }) =>
-          track(`set.update ${input.id}`, () => {
-            const row = { ...store.sets.get(input.id)!, ...input };
-            store.sets.set(input.id, row);
-            return ok(row);
-          }),
-        ),
-        delete: vi.fn(async ({ id }: { id: string }) =>
-          track(`set.delete ${id}`, () => {
-            store.sets.delete(id);
-            return ok({ id });
-          }),
-        ),
-        list: vi.fn(),
-      },
-      Word: {
-        create: vi.fn(async (input: { id: string; wordSetId: string; term: string; meaning: string; order: number }) =>
-          track(`word.create ${input.term}`, () => {
-            store.words.set(input.id, input);
-            return ok(input);
-          }),
-        ),
-        delete: vi.fn(async ({ id }: { id: string }) =>
-          track(`word.delete ${store.words.get(id)?.term ?? id}`, () => {
-            if (!store.words.has(id)) {
-              return {
-                data: null,
-                errors: [{ message: 'The conditional request failed', errorType: 'DynamoDB:ConditionalCheckFailedException' }],
-              };
-            }
-            store.words.delete(id);
-            return ok({ id });
-          }),
-        ),
-      },
-    },
-  };
-  return { client, store };
-});
-
-vi.mock('aws-amplify/data', () => ({ generateClient: () => client }));
-// No teacher signed in: every call goes out as a guest (identity pool).
+vi.mock('aws-amplify/data', () => ({
+  generateClient: () => ({
+    graphql: vi.fn(async (req: { query: string; variables: any; authMode?: string }) => {
+      const name = req.query.match(/(query|mutation) (\w+)/)?.[2] ?? '?';
+      api.calls.push({ name, variables: req.variables, authMode: req.authMode });
+      const page = <T>(all: T[]) => {
+        const start = req.variables.nextToken ? Number(req.variables.nextToken) : 0;
+        return { items: all.slice(start, start + api.pageSize), nextToken: start + api.pageSize < all.length ? String(start + api.pageSize) : null };
+      };
+      const v = req.variables;
+      switch (name) {
+        case 'ListLessons':
+          return { data: { listWordSets: page([...api.sets.values()]) } };
+        case 'GetLesson':
+          return { data: { getWordSet: api.sets.get(v.id) ?? null } };
+        case 'WordsOfSet':
+          return { data: { getWordSet: { id: v.id, words: page([...api.words.values()].filter((w) => w.wordSetId === v.id)) } } };
+        case 'CreateLesson': {
+          const row = { id: v.id, title: v.title, items: v.items, wordCount: JSON.parse(v.items).length, status: api.groups.length ? 'approved' : 'pending', version: 1 };
+          api.sets.set(v.id, row);
+          return { data: { createLesson: row } };
+        }
+        case 'SaveLesson': {
+          const row = api.sets.get(v.id)!;
+          if ((row.version ?? 0) !== v.expectedVersion) throw { errors: [{ message: 'Bài vừa được người khác sửa.', errorType: 'Conflict' }] };
+          const next = { ...row, title: v.title, items: v.items, version: (Number(row.version) || 0) + 1 };
+          api.sets.set(v.id, next);
+          return { data: { saveLesson: next } };
+        }
+        case 'SetLessonFolder':
+          return { data: { setLessonFolder: { id: v.id, folderId: v.folderId } } };
+        case 'DeleteWord':
+          api.words.delete(v.input.id);
+          return { data: { deleteWord: { id: v.input.id } } };
+        case 'DeleteWordSet':
+          api.sets.delete(v.input.id);
+          return { data: { deleteWordSet: { id: v.input.id } } };
+      }
+      throw new Error('unexpected ' + name);
+    }),
+  }),
+}));
 vi.mock('aws-amplify/auth', () => ({
-  fetchAuthSession: vi.fn(async () => ({ tokens: undefined })),
+  fetchAuthSession: vi.fn(async () =>
+    api.signedIn ? { tokens: { idToken: { payload: { sub: 'sub-1', email: 'a@x.vn', 'cognito:groups': api.groups } } } } : { tokens: undefined },
+  ),
   signIn: vi.fn(),
+  signUp: vi.fn(),
   confirmSignIn: vi.fn(),
+  confirmSignUp: vi.fn(),
+  autoSignIn: vi.fn(),
+  resendSignUpCode: vi.fn(),
   signOut: vi.fn(),
 }));
 
-import { useWordSets } from '../app/composables/useWordSets';
+const word = (id: string, term: string) => ({ id, term, meaning: `nghĩa ${term}` });
 
-const failure = (message: string): Result => ({ data: null, errors: [{ message }] });
-
-function seedSet(id: string, terms: string[]) {
-  store.sets.set(id, { id, title: 'Unit cũ', wordCount: terms.length, createdAt: '2026-01-01T00:00:00Z' });
-  terms.forEach((term, order) =>
-    store.words.set(`old-${term}`, { id: `old-${term}`, wordSetId: id, term, meaning: `nghĩa ${term}`, order }),
-  );
+async function fresh() {
+  vi.resetModules(); // the session is module state
+  return (await import('../app/composables/useWordSets')).useWordSets();
 }
 
-const termsOf = (setId: string) =>
-  [...store.words.values()]
-    .filter((w) => w.wordSetId === setId)
-    .sort((a, b) => a.order - b.order)
-    .map((w) => w.term);
-
-const many = (n: number) => Array.from({ length: n }, (_, i) => ({ term: `word${i}`, meaning: `nghĩa ${i}` }));
-
 beforeEach(() => {
-  store.sets.clear();
-  store.words.clear();
-  store.log.length = 0;
-  store.inFlight = 0;
-  store.maxInFlight = 0;
-  vi.clearAllMocks();
+  api.sets.clear();
+  api.words.clear();
+  api.calls = [];
+  api.signedIn = true;
+  api.groups = [];
 });
 
-describe('createWordSet', () => {
-  it('saves the set and every word, at most 10 requests at a time', async () => {
-    const { createWordSet } = useWordSets();
-    const created = await createWordSet('Unit 1', many(64));
-
-    expect(store.sets.get(created.id)?.wordCount).toBe(64);
-    expect(termsOf(created.id)).toHaveLength(64);
-    expect(store.maxInFlight).toBeLessThanOrEqual(10);
+describe('reading lessons', () => {
+  it('lists every page, newest first, approved only by default (no status = approved)', async () => {
+    api.sets.set('a', { id: 'a', title: 'A', createdAt: '2026-01-01' });
+    api.sets.set('b', { id: 'b', title: 'B', createdAt: '2026-03-01', status: 'pending' });
+    api.sets.set('c', { id: 'c', title: 'C', createdAt: '2026-02-01', status: 'approved' });
+    api.sets.set('d', { id: 'd', title: 'D', createdAt: '2026-04-01', status: 'rejected' });
+    const w = await fresh();
+    expect((await w.listWordSets()).map((l) => l.id)).toEqual(['c', 'a']);
+    expect((await w.listWordSets({ status: 'pending' })).map((l) => l.id)).toEqual(['d', 'b']);
+    expect((await w.listWordSets({ status: 'all' })).map((l) => l.id)).toEqual(['d', 'b', 'c', 'a']);
   });
 
-  it('rolls back the words and the set when a word fails', async () => {
-    client.models.Word.create.mockImplementationOnce(async () => failure('boom'));
-    const { createWordSet } = useWordSets();
-
-    await expect(createWordSet('Unit 2', many(15))).rejects.toThrow(/Không lưu được 1\/15 từ.*chưa được tạo/);
-    expect(store.sets.size).toBe(0);
-    expect(store.words.size).toBe(0);
-  });
-
-  it('tells the user when the rollback itself could not finish', async () => {
-    client.models.Word.create.mockImplementationOnce(async () => failure('boom'));
-    client.models.WordSet.delete.mockImplementationOnce(async () => failure('offline'));
-    const { createWordSet } = useWordSets();
-
-    await expect(createWordSet('Unit 3', many(3))).rejects.toThrow(/chưa dọn được/);
-  });
-});
-
-describe('updateWordSet', () => {
-  it('writes all new words before deleting any old one', async () => {
-    seedSet('s1', ['cat', 'dog']);
-    const { updateWordSet } = useWordSets();
-
-    await updateWordSet('s1', 'Unit mới', [
-      { term: 'bird', meaning: 'chim' },
-      { term: 'fish', meaning: 'cá' },
-      { term: 'cow', meaning: 'bò' },
+  it('reads the words from the lesson’s JSON, keeping each word’s id', async () => {
+    api.sets.set('L', { id: 'L', title: 'Unit 1', version: 2, items: JSON.stringify([word('w1', 'apple'), word('w2', 'family')]) });
+    const { wordSet, words } = await (await fresh()).getWordSetWithWords('L');
+    expect(wordSet).toMatchObject({ id: 'L', legacy: false, version: 2 });
+    expect(words).toEqual([
+      { id: 'w1', wordSetId: 'L', term: 'apple', meaning: 'nghĩa apple', order: 0 },
+      { id: 'w2', wordSetId: 'L', term: 'family', meaning: 'nghĩa family', order: 1 },
     ]);
-
-    expect(termsOf('s1')).toEqual(['bird', 'fish', 'cow']);
-    expect(store.sets.get('s1')).toMatchObject({ title: 'Unit mới', wordCount: 3 });
-    const lastCreate = Math.max(...['bird', 'fish', 'cow'].map((t) => store.log.indexOf(`word.create ${t}`)));
-    const firstOldDelete = Math.min(...['cat', 'dog'].map((t) => store.log.indexOf(`word.delete ${t}`)));
-    expect(lastCreate).toBeLessThan(firstOldDelete);
+    expect(api.calls.map((c) => c.name)).toEqual(['GetLesson']);
   });
 
-  it('keeps the old lesson untouched when a new word fails to save', async () => {
-    seedSet('s1', ['cat', 'dog']);
-    client.models.Word.create.mockImplementationOnce(async () => failure('boom'));
-    const { updateWordSet } = useWordSets();
-
-    await expect(
-      updateWordSet('s1', 'Unit mới', [
-        { term: 'bird', meaning: 'chim' },
-        { term: 'fish', meaning: 'cá' },
-      ]),
-    ).rejects.toThrow(/giữ nguyên như cũ/);
-
-    expect(termsOf('s1')).toEqual(['cat', 'dog']);
-    expect(store.sets.get('s1')).toMatchObject({ title: 'Unit cũ', wordCount: 2 });
-    expect(client.models.WordSet.update).not.toHaveBeenCalled();
-  });
-
-  it('keeps the old lesson when the set update fails', async () => {
-    seedSet('s1', ['cat']);
-    client.models.WordSet.update.mockImplementationOnce(async () => failure('denied'));
-    const { updateWordSet } = useWordSets();
-
-    await expect(updateWordSet('s1', 'Unit mới', [{ term: 'bird', meaning: 'chim' }])).rejects.toThrow(
-      /giữ nguyên như cũ/,
-    );
-    expect(termsOf('s1')).toEqual(['cat']);
-  });
-
-  it('reports leftover old words, and saving again cleans them up', async () => {
-    seedSet('s1', ['cat', 'dog']);
-    const realDelete = client.models.Word.delete.getMockImplementation()!;
-    client.models.Word.delete.mockImplementation(async ({ id }: { id: string }) =>
-      id === 'old-dog' ? failure('boom') : realDelete({ id }),
-    );
-    const { updateWordSet } = useWordSets();
-    const newWords = [{ term: 'bird', meaning: 'chim' }];
-
-    await expect(updateWordSet('s1', 'Unit mới', newWords)).rejects.toThrow(/còn 1 từ cũ chưa xoá được/);
-    expect(termsOf('s1')).toContain('dog'); // never empty: new + leftover
-
-    client.models.Word.delete.mockImplementation(realDelete);
-    await updateWordSet('s1', 'Unit mới', newWords);
-    expect(termsOf('s1')).toEqual(['bird']);
+  it('a lesson from before round 8 still reads its Word rows (every page, in order)', async () => {
+    api.sets.set('old', { id: 'old', title: 'Old' });
+    ['c', 'a', 'b'].forEach((t, i) => api.words.set(`w${t}`, { id: `w${t}`, wordSetId: 'old', term: t, meaning: t, order: [2, 0, 1][i]! }));
+    const { wordSet, words } = await (await fresh()).getWordSetWithWords('old');
+    expect(wordSet.legacy).toBe(true);
+    expect(words.map((w) => w.term)).toEqual(['a', 'b', 'c']);
   });
 });
 
-describe('deleteWordSet', () => {
-  it('deletes the words, then the set', async () => {
-    seedSet('s1', ['cat', 'dog']);
-    const { deleteWordSet } = useWordSets();
-    await deleteWordSet('s1');
-    expect(store.words.size).toBe(0);
-    expect(store.sets.size).toBe(0);
+describe('writing lessons', () => {
+  it('needs an email sign-in', async () => {
+    api.signedIn = false;
+    const w = await fresh();
+    await expect(w.createWordSet('T', [word('w1', 'apple')])).rejects.toThrow(/đăng nhập/);
+    await expect(w.updateWordSet('L', 'T', [word('w1', 'apple')], { expectedVersion: 0 })).rejects.toThrow(/đăng nhập/);
+    expect(api.calls).toEqual([]);
   });
 
-  it('keeps the set when a word cannot be deleted, so no word is orphaned', async () => {
-    seedSet('s1', ['cat', 'dog']);
-    client.models.Word.delete.mockImplementationOnce(async () => failure('boom'));
-    const { deleteWordSet } = useWordSets();
-
-    await expect(deleteWordSet('s1')).rejects.toThrow(/Không xoá được 1\/2 từ.*chưa bị xoá/);
-    expect(store.sets.has('s1')).toBe(true);
-    expect(client.models.WordSet.delete).not.toHaveBeenCalled();
+  it('creates through createLesson as a user pool caller, sending the words as JSON', async () => {
+    const lesson = await (await fresh()).createWordSet('Unit 1', [word('w1', 'apple')], { creatorName: 'Lan' });
+    expect(lesson.status).toBe('pending');
+    const call = api.calls.find((c) => c.name === 'CreateLesson')!;
+    expect(call.authMode).toBe('userPool');
+    expect(JSON.parse(call.variables.items)).toEqual([word('w1', 'apple')]);
+    expect(call.variables.creatorName).toBe('Lan');
   });
 
-  it('treats a word that is already gone as deleted', async () => {
-    seedSet('s1', ['cat']);
-    client.graphql.mockResolvedValueOnce({
-      data: { getWordSet: { id: 's1', words: { items: [...store.words.values(), { id: 'ghost' }], nextToken: null } } },
-    });
-    const { deleteWordSet } = useWordSets();
-    await deleteWordSet('s1');
-    expect(store.sets.size).toBe(0);
+  it('saves with the version the editor opened, and reports a clash', async () => {
+    api.sets.set('L', { id: 'L', title: 'T', version: 2, items: '[]' });
+    const w = await fresh();
+    expect((await w.updateWordSet('L', 'T2', [word('w1', 'apple')], { expectedVersion: 2 })).version).toBe(3);
+    await expect(w.updateWordSet('L', 'T3', [word('w1', 'apple')], { expectedVersion: 2 })).rejects.toThrow(/người khác sửa/);
   });
-});
 
-describe('listWordSets', () => {
-  it('follows nextToken across pages, newest first', async () => {
-    client.models.WordSet.list
-      .mockResolvedValueOnce({ data: [{ id: 'a', createdAt: '2026-01-01' }], nextToken: 't1' })
-      .mockResolvedValueOnce({ data: [{ id: 'b', createdAt: '2026-03-01' }], nextToken: 't2' })
-      .mockResolvedValueOnce({ data: [{ id: 'c', createdAt: '2026-02-01' }], nextToken: null });
-    const { listWordSets } = useWordSets();
+  it('an editor (no group) reads as the identity pool, a teacher as the user pool', async () => {
+    api.sets.set('L', { id: 'L', title: 'T', items: '[]' });
+    await (await fresh()).getWordSetWithWords('L');
+    expect(api.calls.at(-1)!.authMode).toBeUndefined();
+    api.groups = ['teachers'];
+    await (await fresh()).getWordSetWithWords('L');
+    expect(api.calls.at(-1)!.authMode).toBe('userPool');
+  });
 
-    const sets = await listWordSets();
-    expect(sets.map((s) => s.id)).toEqual(['b', 'c', 'a']);
-    expect(client.models.WordSet.list).toHaveBeenCalledTimes(3);
-    expect(client.models.WordSet.list.mock.calls[2]![0]).toMatchObject({ nextToken: 't2' });
+  it('deleting a lesson removes its old Word rows first, then the lesson', async () => {
+    api.groups = ['teachers'];
+    api.sets.set('old', { id: 'old', title: 'Old' });
+    api.words.set('w1', { id: 'w1', wordSetId: 'old', term: 'a', meaning: 'a', order: 0 });
+    await (await fresh()).deleteWordSet('old');
+    expect(api.words.size).toBe(0);
+    expect(api.sets.has('old')).toBe(false);
+    const names = api.calls.map((c) => c.name);
+    expect(names.indexOf('DeleteWord')).toBeLessThan(names.indexOf('DeleteWordSet'));
   });
 });

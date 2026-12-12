@@ -9,6 +9,8 @@ import type { Classroom } from '../../composables/useClassrooms';
 import { sortAssignments, type Assignment } from '../../composables/useAssignments';
 import type { GameResultRow } from '../../composables/useGameResults';
 import type { Folder } from '../../composables/useFolders';
+import { isApproved, lessonStatus } from '../../utils/lessonDiff';
+import type { ClassMemberRow } from '../../composables/useAccountProfile';
 import { leaderboardOf, parseBoard, sameBoard } from '../../utils/classroom';
 
 const teacher = useTeacher();
@@ -23,6 +25,11 @@ const lessons = ref<Array<{ id: string; title: string; folderId?: string | null;
 const { listFolders } = useFolders();
 const folders = ref<Folder[]>([]);
 const extrasError = ref('');
+/** lessons waiting for review (badge on "Duyệt bài") */
+const pendingCount = ref(0);
+/** students with an account, per class (ClassMember rows the teacher may read) */
+const members = ref<ClassMemberRow[]>([]);
+const membersOf = (classId: string) => members.value.filter((m) => m.classId === classId);
 
 const ready = ref(false);
 const email = ref('');
@@ -113,10 +120,16 @@ async function loadClasses() {
 async function loadExtras() {
   extrasError.value = '';
   try {
-    const [a, r, l, f] = await Promise.all([listAssignments(), listResults(), listWordSets(), listFolders().catch(() => [] as Folder[])]);
+    const [a, r, all, f] = await Promise.all([listAssignments(), listResults(), listWordSets({ status: 'all' }), listFolders().catch(() => [] as Folder[])]);
     assignments.value = a;
     results.value = r;
-    lessons.value = l.map((x) => ({ id: x.id, title: x.title, folderId: x.folderId, createdAt: x.createdAt }));
+    // only approved lessons can be given or filed; the rest wait on /teacher/duyet
+    lessons.value = all.filter(isApproved).map((x) => ({ id: x.id, title: x.title, folderId: x.folderId, createdAt: x.createdAt }));
+    pendingCount.value = all.filter((x) => lessonStatus(x) === 'pending').length;
+    // who has an account: a nice-to-have, never blocks the page
+    void useAccountProfile()
+      .listMembers()
+      .then((m) => (members.value = m), () => {});
     folders.value = f;
   } catch (e) {
     extrasError.value = (e as Error).message;
@@ -229,6 +242,9 @@ onMounted(async () => {
           {{ session.email }}
         </p>
         <div class="who-actions">
+          <PixelButton to="/teacher/duyet" variant="success">
+            Duyệt bài<span v-if="pendingCount" class="pending-badge font-arcade">{{ pendingCount }}</span>
+          </PixelButton>
           <PixelButton to="/teacher/progress" variant="info">Xem tiến độ học sinh</PixelButton>
           <PixelButton to="/battle/host" variant="danger">⚔ Thi đấu cả lớp</PixelButton>
           <PixelButton @click="logout">Đăng xuất</PixelButton>
@@ -260,6 +276,7 @@ onMounted(async () => {
             :results="resultsOf(c.id)"
             :lessons="lessons"
             :folders="folders"
+            :members="membersOf(c.id)"
             :others-class="isAdmin && c.owner !== session.sub"
             :can-manage="canManage"
             @delete="pendingDelete = c"
@@ -290,6 +307,13 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.pending-badge {
+  margin-left: var(--sp-1);
+  padding: 2px var(--sp-1);
+  background: var(--color-bar-danger);
+  color: var(--color-text-on-accent);
+  font-size: var(--fs-arcade-xs);
+}
 .auth,
 .form {
   display: flex;

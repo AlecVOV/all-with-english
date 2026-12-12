@@ -135,7 +135,8 @@ export function useGameResults() {
   async function saveRound(round: RoundSummary, profile: StudentProfile): Promise<SaveOutcome> {
     if (round.cleared === 0 && round.misses === 0) return 'skipped';
     await ensureSession();
-    if (useTeacher().session.value) return 'skipped';
+    // teachers/admins only (round 8: a signed-in editor still plays as a guest and saves results)
+    if (useTeacher().isTeacher.value) return 'skipped';
     const input = resultInput(round, profile);
     try {
       await runOne(() => client.graphql({ query: CREATE, variables: { input } }) as Promise<MutationResult>);

@@ -2,7 +2,7 @@ import { generateClient } from 'aws-amplify/data';
 import type { Schema } from '../../amplify/data/resource';
 import { newRecordId, runOne, type MutationResult } from '../utils/mutationBatch';
 import { generateClassCode, normalizeClassCode } from './useClassrooms';
-import { dataAuth } from './useTeacher';
+import { dataAuth, useTeacher } from './useTeacher';
 import type { BattleQuestion, BattleStatus } from '../utils/battle';
 
 /**
@@ -159,6 +159,8 @@ export function useBattle() {
       status: 'lobby',
       questionIndex: 0,
       questions: JSON.stringify(input.questions),
+      // round 8: create comes from the teachers group, not the owner rule, so the owner is sent
+      owner: useTeacher().session.value?.sub ?? null,
     };
     // a retried create may come back without data: read it instead
     return (await mutate<{ createBattle: Battle } | undefined>(CREATE_BATTLE, { input: row }))?.createBattle ?? (await mustGet(row.id));
