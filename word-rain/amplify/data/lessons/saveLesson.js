@@ -39,12 +39,14 @@ function cleanItems(raw) {
   if (raw.length > MAX_WORDS) util.error('Bài học tối đa ' + MAX_WORDS + ' từ.', 'BadRequest');
   const out = [];
   const seen = {};
-  for (let i = 0; i < raw.length; i++) {
-    const w = raw[i] || {};
+  let i = 0;
+  for (const raw_w of raw) {
+    i = i + 1;
+    const w = raw_w || {};
     const id = typeof w.id === 'string' ? w.id.trim().slice(0, 64) : '';
     const term = typeof w.term === 'string' ? w.term.trim() : '';
     const meaning = typeof w.meaning === 'string' ? w.meaning.trim() : '';
-    if (!id || !term || !meaning) util.error('Từ số ' + (i + 1) + ' thiếu từ hoặc nghĩa.', 'BadRequest');
+    if (!id || !term || !meaning) util.error('Từ số ' + i + ' thiếu từ hoặc nghĩa.', 'BadRequest');
     if (term.length > 120 || meaning.length > 300) util.error('Từ "' + term.slice(0, 30) + '" quá dài.', 'BadRequest');
     const key = term.toLowerCase();
     if (seen[key]) util.error('Từ "' + term + '" bị trùng trong bài.', 'BadRequest');
@@ -63,23 +65,22 @@ function summarize(beforeTitle, beforeItems, afterTitle, afterItems) {
     return parts.join(', ');
   }
   const old = {};
-  for (let i = 0; i < beforeItems.length; i++) old[beforeItems[i].id] = beforeItems[i];
+  for (const b of beforeItems) old[b.id] = b;
   const kept = {};
   let added = 0;
   let terms = 0;
   let meanings = 0;
-  for (let i = 0; i < afterItems.length; i++) {
-    const a = afterItems[i];
+  for (const a of afterItems) {
     kept[a.id] = true;
     const b = old[a.id];
-    if (!b) added++;
+    if (!b) added = added + 1;
     else {
-      if (b.term !== a.term) terms++;
-      if (b.meaning !== a.meaning) meanings++;
+      if (b.term !== a.term) terms = terms + 1;
+      if (b.meaning !== a.meaning) meanings = meanings + 1;
     }
   }
   let removed = 0;
-  for (let i = 0; i < beforeItems.length; i++) if (!kept[beforeItems[i].id]) removed++;
+  for (const b of beforeItems) if (!kept[b.id]) removed = removed + 1;
   if (added) parts.push('+' + added + ' từ');
   if (removed) parts.push('−' + removed + ' từ');
   if (terms) parts.push('sửa ' + terms + ' từ');
