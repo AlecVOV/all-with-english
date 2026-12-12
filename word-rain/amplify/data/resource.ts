@@ -1,31 +1,49 @@
 import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
 
 /**
- * Who may do what (guests = students, no account; teachers/admins = Cognito
- * user pool groups, see auth/resource.ts):
+ * Who may do what. Guests = students without an account (identity pool,
+ * unauthenticated). Editors = anyone signed in with an email code (user pool,
+ * self sign-up, no group). Teachers/admins = user pool groups, given by an
+ * admin (see auth/resource.ts). A signed-in editor's device calls the game
+ * models through the identity pool's *authenticated* role, which gets the
+ * same rights as a guest ("guest+" below), and the lesson mutations as a
+ * user pool user.
  *
- * | Model      | guest                    | teachers                    | admins        |
- * |------------|--------------------------|-----------------------------|---------------|
- * | WordSet    | create, read, update     | everything                  | everything    |
- * | Folder     | read                     | everything (◊)              | everything    |
- * | Word       | everything (*)           | everything                  | everything    |
- * | Classroom  | read (to look up a code) | everything on their own (†) | everything    |
- * | GameResult | create only              | read, delete their own (‡)  | read, delete  |
- * | Assignment | read                     | read; own: everything (†)   | everything    |
- * | Battle     | read (+ subscribe)       | own: everything (†)         | everything    |
- * | BattlePlayer | create, read, update   | read, delete                | read, delete  |
- * | ChainMatch | create, read, update     | everything (∆)              | everything    |
+ * | Model          | guest+                  | editor (no group)       | teachers                    | admins       |
+ * |----------------|-------------------------|-------------------------|-----------------------------|--------------|
+ * | WordSet        | read                    | read                    | read, delete                | read, delete |
+ * |  (writes)      | -                       | createLesson (pending), saveLesson | + review/restore/setFolder | same |
+ * | Word (legacy)  | read                    | read                    | everything                  | everything   |
+ * | WordSetRevision| read (no email/sub)     | read (no email/sub)     | read                        | read         |
+ * | Folder         | read                    | read                    | everything (◊)              | everything   |
+ * | Classroom      | read (to look up a code)| read                    | create; own: rest (†)       | everything   |
+ * | GameResult     | create only             | -                       | read, delete their own (‡)  | read, delete |
+ * | Assignment     | read                    | read                    | read, create; own: rest (†) | everything   |
+ * | Battle         | read (+ subscribe)      | read                    | create; own: rest (†)       | everything   |
+ * | BattlePlayer   | create, read, update    | -                       | read, delete                | read, delete |
+ * | ChainMatch     | create, read, update    | -                       | everything (∆)              | everything   |
+ * | UserProfile    | -                       | own only (Ω)            | own only                    | own only     |
+ * | ClassMember    | -                       | own (Ω)                 | read rows of own classes    | read         |
  *
- * (◊) Folder: one level only (folder → lessons, no folder in a folder). A
- *     lesson joins a folder through WordSet.folderId, an optional field, so
- *     lessons saved before folders existed simply have none ("Chưa xếp thư
- *     mục"). Putting a lesson in a folder is a WordSet update, so guests may
- *     do it too (same rule as editing a lesson). Deleting a folder first
- *     sets folderId to null on its lessons (the app does it), never deletes
- *     a lesson; a lesson pointing to a missing folder counts as unfiled.
- * (*) Editing a lesson replaces its words (delete old, create new), so guests
- *     keep delete on Word; only deleting a whole lesson needs a teacher.
- * (†) Classroom.owner is the teacher's Cognito `sub` (identityClaim('sub')).
+ * (L) Lessons are written only through the custom mutations below, never by
+ *     model create/update: each one writes the lesson and a WordSetRevision
+ *     (who, when, full before/after snapshot) in ONE DynamoDB transaction,
+ *     so no client can change a lesson without leaving a trace. The word
+ *     list lives in WordSet.items (JSON); lessons saved before round 8 keep
+ *     their Word rows until they are saved again (or migrated). Making or
+ *     editing a lesson needs an email sign-in (AppSync custom resolvers
+ *     cannot be called by identity-pool guests). Lessons made by
+ *     editors start "pending" and are shown in the main
+ *     lists only once a teacher approves them; a missing status = approved
+ *     (every lesson from before round 8).
+ *     A revision's editor email and sub are readable by teachers/admins only.
+ * (◊) Folder: one level only (folder → lessons). Filing a lesson goes
+ *     through setLessonFolder (teachers/admins). Deleting a folder first
+ *     takes its lessons out; a lesson pointing to a missing folder counts as
+ *     unfiled.
+ * (†) owner is the teacher's Cognito `sub`. Only teachers may create (since
+ *     sign-up is open, the owner rule no longer grants create: anyone signed
+ *     in could otherwise make a class); the app sends its own sub as owner.
  * (§) Classroom.leaderboard is a top-10 snapshot (JSON) the teacher's browser
  *     computes from results it may read and writes to the class; students
  *     read only that snapshot, never GameResult itself. Off unless the
@@ -39,17 +57,18 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
  *     Both devices check every move with the same rules and word list
  *     (app/utils/wordChain.ts) and reject an invalid one. Writes are
  *     conditional on turnNo, so a missed turn is penalised once even if both
- *     devices notice it. Teachers may play too (signed-in devices call as
- *     userPool), and may delete rooms. Like Battle: no PITR, it is a game.
+ *     devices notice it. Teachers may play too, and may delete rooms.
  * (‡) GameResult.teacher is copied from the class's owner when a student
  *     saves a round, so each teacher reads only their classes' results.
- *     A guest can write any value there (guest rules do not check owner
- *     fields): at worst someone adds fake results to a class; nobody can
- *     read results without a teacher account.
+ *     A guest can write any value there: at worst someone adds fake results
+ *     to a class; nobody can read results without a teacher account.
+ * (Ω) Profile on an account: the device profile (v2 JSON, see
+ *     app/utils/profile.ts) saved by its owner. ClassMember: a signed-in
+ *     student's row per class, so the class's teacher sees who has an
+ *     account (teacher = the class owner's sub, copied like GameResult).
  *
- * Guests use the identity pool (default mode); signed-in teachers call with
- * authMode 'userPool'. Rows are not scoped per student device: there is no
- * per-guest identity that Amplify owner rules can use.
+ * Rows are not scoped per student device: there is no per-guest identity
+ * that Amplify owner rules can use.
  */
 const schema = a.schema({
   WordSet: a
@@ -60,10 +79,48 @@ const schema = a.schema({
       /** optional (◊): the folder the lesson is filed in */
       folderId: a.id(),
       folder: a.belongsTo('Folder', 'folderId'),
+      /** (L) the words: [{ id, term, meaning }]; null on lessons not saved since round 8 (their Word rows) */
+      items: a.json(),
+      /** (L) bumps on every save; writes are conditional on it */
+      version: a.integer(),
+      /** (L) pending | approved | rejected; null = approved */
+      status: a.string(),
+      createdByName: a.string(),
+      createdBySub: a.string(),
+      rejectReason: a.string(),
+      reviewedByName: a.string(),
+      reviewedAt: a.datetime(),
     })
     .authorization((allow) => [
-      allow.guest().to(['create', 'read', 'update']),
-      allow.groups(['teachers', 'admins']),
+      allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
+      allow.authenticated().to(['read']),
+      allow.groups(['teachers', 'admins']).to(['read', 'delete']),
+    ]),
+
+  /** (L) One saved change of a lesson, with the whole lesson before and after. */
+  WordSetRevision: a
+    .model({
+      wordSetId: a.id().required(),
+      /** when (the index sorts a lesson's history by it) */
+      at: a.datetime().required(),
+      /** create | edit | approve | reject | restore */
+      action: a.string().required(),
+      /** the lesson's version after this change */
+      version: a.integer(),
+      editorName: a.string(),
+      editorSub: a.string().authorization((allow) => [allow.groups(['teachers', 'admins'])]),
+      editorEmail: a.string().authorization((allow) => [allow.groups(['teachers', 'admins'])]),
+      /** e.g. "+3 từ, −1 từ, sửa 2 nghĩa" */
+      summary: a.string(),
+      /** { title, items, status, folderId } */
+      before: a.json(),
+      after: a.json(),
+    })
+    .secondaryIndexes((index) => [index('wordSetId').sortKeys(['at']).queryField('revisionsByWordSet')])
+    .authorization((allow) => [
+      allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
+      allow.authenticated().to(['read']),
+      allow.groups(['teachers', 'admins']).to(['read']),
     ]),
 
   /** A folder of lessons on the home page, e.g. "Từ vựng lớp 9" (◊). */
@@ -77,7 +134,11 @@ const schema = a.schema({
       color: a.string(),
       wordSets: a.hasMany('WordSet', 'folderId'),
     })
-    .authorization((allow) => [allow.guest().to(['read']), allow.groups(['teachers', 'admins'])]),
+    .authorization((allow) => [
+      allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
+      allow.authenticated().to(['read']),
+      allow.groups(['teachers', 'admins']),
+    ]),
 
   Word: a
     .model({
@@ -87,7 +148,11 @@ const schema = a.schema({
       meaning: a.string().required(),
       order: a.integer().required(),
     })
-    .authorization((allow) => [allow.guest(), allow.groups(['teachers', 'admins'])]),
+    .authorization((allow) => [
+      allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
+      allow.authenticated().to(['read']),
+      allow.groups(['teachers', 'admins']),
+    ]),
 
   Classroom: a
     .model({
@@ -102,8 +167,10 @@ const schema = a.schema({
       leaderboardAt: a.datetime(),
     })
     .authorization((allow) => [
-      allow.guest().to(['read']),
-      allow.owner().identityClaim('sub'),
+      allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
+      allow.authenticated().to(['read']),
+      allow.groups(['teachers']).to(['create']),
+      allow.owner().identityClaim('sub').to(['read', 'update', 'delete']),
       allow.group('admins'),
     ]),
 
@@ -120,9 +187,10 @@ const schema = a.schema({
       owner: a.string(),
     })
     .authorization((allow) => [
-      allow.guest().to(['read']),
-      allow.groups(['teachers']).to(['read']),
-      allow.owner().identityClaim('sub'),
+      allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
+      allow.authenticated().to(['read']),
+      allow.groups(['teachers']).to(['read', 'create']),
+      allow.owner().identityClaim('sub').to(['read', 'update', 'delete']),
       allow.group('admins'),
     ]),
 
@@ -145,7 +213,13 @@ const schema = a.schema({
       bossHp: a.integer(),
       owner: a.string(),
     })
-    .authorization((allow) => [allow.guest().to(['read']), allow.owner().identityClaim('sub'), allow.group('admins')]),
+    .authorization((allow) => [
+      allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
+      allow.authenticated().to(['read']),
+      allow.groups(['teachers']).to(['create']),
+      allow.owner().identityClaim('sub').to(['read', 'update', 'delete']),
+      allow.group('admins'),
+    ]),
 
   /** One student in a battle (¶). */
   BattlePlayer: a
@@ -162,7 +236,7 @@ const schema = a.schema({
       lastPoints: a.integer(),
     })
     .authorization((allow) => [
-      allow.guest().to(['create', 'read', 'update']),
+      allow.guest().to(['create', 'read', 'update']), allow.authenticated('identityPool').to(['create', 'read', 'update']),
       allow.groups(['teachers', 'admins']).to(['read', 'delete']),
     ]),
 
@@ -192,7 +266,10 @@ const schema = a.schema({
       /** 'A' | 'B' */
       winner: a.string(),
     })
-    .authorization((allow) => [allow.guest().to(['create', 'read', 'update']), allow.groups(['teachers', 'admins'])]),
+    .authorization((allow) => [
+      allow.guest().to(['create', 'read', 'update']), allow.authenticated('identityPool').to(['create', 'read', 'update']),
+      allow.groups(['teachers', 'admins']),
+    ]),
 
   GameResult: a
     .model({
@@ -213,10 +290,108 @@ const schema = a.schema({
       missedWordIds: a.string().array(),
     })
     .authorization((allow) => [
-      allow.guest().to(['create']),
+      allow.guest().to(['create']), allow.authenticated('identityPool').to(['create']),
       allow.ownerDefinedIn('teacher').identityClaim('sub').to(['read', 'delete']),
       allow.group('admins').to(['read', 'delete']),
     ]),
+
+  /** (Ω) A signed-in user's device profile, to carry it to another device. */
+  UserProfile: a
+    .model({
+      /** the profile JSON (app/utils/profile.ts, with its own version number) */
+      profile: a.json().required(),
+      owner: a.string(),
+    })
+    .authorization((allow) => [allow.owner().identityClaim('sub')]),
+
+  /** (Ω) "This student has an account" for the class's teacher. */
+  ClassMember: a
+    .model({
+      classId: a.id().required(),
+      /** the class owner's sub (copied from the class) */
+      teacher: a.string(),
+      name: a.string().required(),
+      owner: a.string(),
+    })
+    .authorization((allow) => [
+      allow.owner().identityClaim('sub'),
+      allow.ownerDefinedIn('teacher').identityClaim('sub').to(['read']),
+      allow.group('admins').to(['read']),
+    ]),
+
+  // ---------- (L) lesson writes: lesson + revision in one transaction ----------
+
+  /** Signed in (email code): a new lesson, "pending" unless a teacher/admin makes it. */
+  createLesson: a
+    .mutation()
+    .arguments({
+      id: a.id().required(),
+      title: a.string().required(),
+      items: a.json().required(),
+      folderId: a.id(),
+      creatorName: a.string(),
+    })
+    .returns(a.ref('WordSet'))
+    .authorization((allow) => [allow.authenticated(), allow.groups(['teachers', 'admins'])])
+    .handler(a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/createLesson.js' })),
+
+  /** Signed in (email code): change a lesson's title and words. */
+  saveLesson: a
+    .mutation()
+    .arguments({
+      id: a.id().required(),
+      title: a.string().required(),
+      items: a.json().required(),
+      expectedVersion: a.integer().required(),
+      editorName: a.string(),
+    })
+    .returns(a.ref('WordSet'))
+    .authorization((allow) => [allow.authenticated(), allow.groups(['teachers', 'admins'])])
+    .handler([
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadLesson.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/saveLesson.js' }),
+    ]),
+
+  /** Teachers/admins: approve (optionally into a folder) or reject with a reason. */
+  reviewLesson: a
+    .mutation()
+    .arguments({
+      id: a.id().required(),
+      decision: a.string().required(),
+      reason: a.string(),
+      folderId: a.id(),
+      reviewerName: a.string(),
+    })
+    .returns(a.ref('WordSet'))
+    .authorization((allow) => [allow.groups(['teachers', 'admins'])])
+    .handler([
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadLesson.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/reviewLesson.js' }),
+    ]),
+
+  /** Teachers/admins: put a lesson back as it was after a given revision (itself a new revision). */
+  restoreLesson: a
+    .mutation()
+    .arguments({
+      id: a.id().required(),
+      revisionId: a.id().required(),
+      expectedVersion: a.integer().required(),
+      editorName: a.string(),
+    })
+    .returns(a.ref('WordSet'))
+    .authorization((allow) => [allow.groups(['teachers', 'admins'])])
+    .handler([
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadRevision.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/restoreLesson.js' }),
+    ]),
+
+  /** Teachers/admins: file a lesson in a folder (null: take it out). Not a content change: no revision. */
+  setLessonFolder: a
+    .mutation()
+    .arguments({ id: a.id().required(), folderId: a.id() })
+    .returns(a.ref('WordSet'))
+    .authorization((allow) => [allow.groups(['teachers', 'admins'])])
+    .handler(a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/setLessonFolder.js' })),
 });
 
 export type Schema = ClientSchema<typeof schema>;

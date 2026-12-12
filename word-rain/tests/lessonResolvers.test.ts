@@ -1,0 +1,185 @@
+/**
+ * The AppSync JS resolvers that write lessons (amplify/data/lessons): who may
+ * do what, the version check, and that every write is one transaction of
+ * lesson + revision. @aws-appsync/utils is replaced by tests/mocks/appsyncUtils.
+ */
+import { describe, expect, it } from 'vitest';
+import * as create from '../amplify/data/lessons/createLesson.js';
+import * as load from '../amplify/data/lessons/loadLesson.js';
+import * as save from '../amplify/data/lessons/saveLesson.js';
+import * as review from '../amplify/data/lessons/reviewLesson.js';
+import * as loadRev from '../amplify/data/lessons/loadRevision.js';
+import * as restore from '../amplify/data/lessons/restoreLesson.js';
+import * as folder from '../amplify/data/lessons/setLessonFolder.js';
+
+const API = 'api123';
+const items = [
+  { id: 'w1', term: 'apple', meaning: 'quả táo' },
+  { id: 'w2', term: 'family', meaning: 'gia đình' },
+];
+const editor = { sub: 'sub-ed', claims: { sub: 'sub-ed', email: 'ed@x.vn' }, groups: null };
+const teacher = { sub: 'sub-t', claims: { sub: 'sub-t', email: 't@x.vn', 'cognito:groups': ['teachers'] }, groups: ['teachers'] };
+const guest = { cognitoIdentityId: 'ap-southeast-1:abc' };
+
+function ctx(args: Record<string, unknown>, identity: unknown, stash: Record<string, unknown> = {}) {
+  return { args, identity, stash: { awsAppsyncApiId: API, ...stash }, result: undefined as unknown, error: undefined as unknown };
+}
+const lesson = (over: Record<string, unknown> = {}) => ({ id: 'L1', title: 'Unit 1', items, wordCount: 2, version: 3, status: 'approved', ...over });
+
+describe('createLesson', () => {
+  it('an editor makes a pending lesson and its first revision in one transaction', () => {
+    const c = ctx({ id: 'L1', title: ' Unit 1 ', items, creatorName: 'Lan' }, editor);
+    const req = create.request(c);
+    expect(req.operation).toBe('TransactWriteItems');
+    expect(req.transactItems.map((t: { table: string }) => t.table)).toEqual([`WordSet-${API}-NONE`, `WordSetRevision-${API}-NONE`]);
+    const ws = req.transactItems[0].attributeValues;
+    expect(ws).toMatchObject({ title: 'Unit 1', status: 'pending', version: 1, wordCount: 2, createdByName: 'Lan', createdBySub: 'sub-ed' });
+    expect(req.transactItems[0].condition.expression).toContain('attribute_not_exists');
+    expect(req.transactItems[1].attributeValues).toMatchObject({ action: 'create', wordSetId: 'L1', editorEmail: 'ed@x.vn', summary: 'Tạo bài 2 từ' });
+    expect(create.response(c)).toMatchObject({ id: 'L1', status: 'pending' });
+  });
+
+  it('a teacher’s lesson is approved at once and may go straight into a folder', () => {
+    const req = create.request(ctx({ id: 'L2', title: 'T', items, folderId: 'f9' }, teacher));
+    expect(req.transactItems[0].attributeValues).toMatchObject({ status: 'approved', folderId: 'f9' });
+  });
+
+  it('an editor cannot file the lesson in a folder', () => {
+    const req = create.request(ctx({ id: 'L2', title: 'T', items, folderId: 'f9' }, editor));
+    expect(req.transactItems[0].attributeValues.folderId).toBeUndefined();
+  });
+
+  it('refuses guests, empty lessons and duplicate words', () => {
+    expect(() => create.request(ctx({ id: 'L', title: 'T', items }, guest))).toThrow(/đăng nhập/);
+    expect(() => create.request(ctx({ id: 'L', title: 'T', items: [] }, editor))).toThrow(/ít nhất 1 từ/);
+    expect(() => create.request(ctx({ id: 'L', title: '  ', items }, editor))).toThrow(/tên/);
+    expect(() => create.request(ctx({ id: 'L', title: 'T', items: [...items, { id: 'w3', term: 'Apple', meaning: 'x' }] }, editor))).toThrow(/trùng/);
+    expect(() => create.request(ctx({ id: 'L', title: 'T', items: [{ id: 'w', term: 'a', meaning: '' }] }, editor))).toThrow(/thiếu/);
+  });
+
+  it('a retried create (same id) reports that it was already saved', () => {
+    const c = ctx({ id: 'L1', title: 'T', items }, editor);
+    create.request(c);
+    c.error = { message: 'Transaction cancelled', type: 'DynamoDB:TransactionCanceledException' };
+    c.result = { cancellationReasons: [{ type: 'ConditionalCheckFailed' }, { type: 'None' }] };
+    expect(() => create.response(c)).toThrow(/đã được lưu/);
+  });
+});
+
+describe('saveLesson', () => {
+  const run = (args: Record<string, unknown>, identity: unknown, before = lesson()) => {
+    const c = ctx({ id: 'L1', ...args }, identity);
+    c.result = before;
+    load.response(c);
+    return { c, req: save.request(c) };
+  };
+
+  it('writes the lesson and a revision with before/after, conditional on the version', () => {
+    const next = [items[0], { id: 'w2', term: 'family', meaning: 'gia đình, họ hàng' }, { id: 'w3', term: 'school', meaning: 'trường' }];
+    const { c, req } = run({ title: 'Unit 1', items: next, expectedVersion: 3, editorName: 'Lan' }, editor);
+    const [up, rev] = req.transactItems;
+    expect(up.operation).toBe('UpdateItem');
+    expect(up.condition.expression).toBe('#v = :v');
+    expect(up.condition.expressionValues).toEqual({ ':v': 3 });
+    expect(up.update.expressionValues).toMatchObject({ ':nv': 4, ':wc': 3 });
+    expect(rev.attributeValues).toMatchObject({ action: 'edit', version: 4, summary: '+1 từ, sửa 1 nghĩa', editorSub: 'sub-ed' });
+    expect(rev.attributeValues.before.items).toEqual(items);
+    expect(rev.attributeValues.after.items).toEqual(next);
+    expect(save.response(c)).toMatchObject({ version: 4, wordCount: 3 });
+  });
+
+  it('refuses a save made on an older version (someone saved meanwhile)', () => {
+    expect(() => run({ title: 'T', items, expectedVersion: 2 }, editor)).toThrow(/người khác sửa/);
+  });
+
+  it('a lesson from before round 8 (no version, words in Word rows) can be saved once with version 0', () => {
+    const { req } = run({ title: 'Unit 1', items, expectedVersion: 0 }, editor, { id: 'L1', title: 'Unit 1', wordCount: 2 } as never);
+    expect(req.transactItems[0].condition.expression).toContain('attribute_not_exists(#v)');
+    expect(req.transactItems[1].attributeValues.summary).toBe('lưu theo cách mới, 2 từ');
+    expect(req.transactItems[1].attributeValues.before.items).toBeNull();
+  });
+
+  it('an editor’s change to a rejected lesson sends it back for review', () => {
+    const { req } = run({ title: 'T', items, expectedVersion: 3 }, editor, lesson({ status: 'rejected' }));
+    expect(req.transactItems[0].update.expressionValues[':s']).toBe('pending');
+  });
+
+  it('needs a signed-in user', () => {
+    expect(() => run({ title: 'T', items, expectedVersion: 3 }, guest)).toThrow(/đăng nhập/);
+  });
+
+  it('a version clash at write time is reported the same way', () => {
+    const { c } = run({ title: 'T', items, expectedVersion: 3 }, editor);
+    c.error = { message: 'cancelled', type: 'DynamoDB:TransactionCanceledException' };
+    c.result = { cancellationReasons: [{ type: 'ConditionalCheckFailed' }] };
+    expect(() => save.response(c)).toThrow(/người khác sửa/);
+  });
+});
+
+describe('reviewLesson', () => {
+  const run = (args: Record<string, unknown>, identity: unknown, before = lesson({ status: 'pending' })) => {
+    const c = ctx({ id: 'L1', ...args }, identity);
+    c.result = before;
+    load.response(c);
+    return { c, req: review.request(c) };
+  };
+
+  it('approves into a folder, with a revision', () => {
+    const { req } = run({ decision: 'approve', folderId: 'f9', reviewerName: 'Cô Hoa' }, teacher);
+    const [up, rev] = req.transactItems;
+    expect(up.update.expression).toMatch(/^SET .*#f = :f REMOVE #rr$/);
+    expect(up.update.expressionValues).toMatchObject({ ':s': 'approved', ':f': 'f9' });
+    expect(rev.attributeValues).toMatchObject({ action: 'approve', summary: 'Duyệt bài' });
+  });
+
+  it('rejecting needs a reason, and only staff may review', () => {
+    expect(() => run({ decision: 'reject' }, teacher)).toThrow(/lý do/);
+    const { req } = run({ decision: 'reject', reason: 'Sai nghĩa' }, teacher);
+    expect(req.transactItems[0].update.expressionValues).toMatchObject({ ':s': 'rejected', ':rr': 'Sai nghĩa' });
+    expect(() => run({ decision: 'approve' }, editor)).toThrow(/Chỉ giáo viên/);
+    expect(() => run({ decision: 'maybe' }, teacher)).toThrow(/không hợp lệ/);
+  });
+});
+
+describe('restoreLesson', () => {
+  const rev = { id: 'R1', wordSetId: 'L1', at: '2026-12-01T00:00:00Z', version: 2, after: { title: 'Unit 1 cũ', items: [items[0]] } };
+  const loaded = (revision = rev, current = lesson()) => {
+    const c = ctx({ id: 'L1', revisionId: 'R1', expectedVersion: 3 }, teacher);
+    c.result = { data: { [`WordSet-${API}-NONE`]: [current], [`WordSetRevision-${API}-NONE`]: [revision] } };
+    loadRev.response(c);
+    return c;
+  };
+
+  it('reads the lesson and the revision from both tables at once', () => {
+    const req = loadRev.request(ctx({ id: 'L1', revisionId: 'R1' }, teacher));
+    expect(Object.keys(req.tables)).toEqual([`WordSet-${API}-NONE`, `WordSetRevision-${API}-NONE`]);
+  });
+
+  it('puts the old title and words back, and the restore is itself a revision', () => {
+    const c = loaded();
+    const req = restore.request(c);
+    expect(req.transactItems[0].update.expressionValues).toMatchObject({ ':t': 'Unit 1 cũ', ':wc': 1, ':nv': 4 });
+    expect(req.transactItems[1].attributeValues).toMatchObject({ action: 'restore', version: 4 });
+    expect(req.transactItems[1].attributeValues.before.items).toEqual(items);
+  });
+
+  it('refuses a revision of another lesson, an outdated page, and non-staff', () => {
+    expect(() => loaded({ ...rev, wordSetId: 'L2' })).toThrow(/bản lưu/);
+    const old = loaded();
+    old.args.expectedVersion = 1;
+    expect(() => restore.request(old)).toThrow(/người khác sửa/);
+    const c = loaded();
+    c.identity = editor;
+    expect(() => restore.request(c)).toThrow(/Chỉ giáo viên/);
+    expect(() => restore.request(loaded({ ...rev, after: { title: 'x', items: null } as never }))).toThrow(/không có danh sách/);
+  });
+});
+
+describe('setLessonFolder', () => {
+  it('sets or removes the folder of an existing lesson only', () => {
+    const set = folder.request(ctx({ id: 'L1', folderId: 'f1' }, teacher));
+    expect(set.update.expression).toBe('SET #f = :f, #u = :u');
+    expect(set.condition.expression).toBe('attribute_exists(#id)');
+    expect(folder.request(ctx({ id: 'L1', folderId: null }, teacher)).update.expression).toBe('SET #u = :u REMOVE #f');
+  });
+});
