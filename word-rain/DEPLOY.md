@@ -78,7 +78,7 @@ aws cognito-idp list-users-in-group --region ap-southeast-1 --user-pool-id $POOL
 - Lượt chơi không có mã lớp vẫn được lưu, nhưng chỉ `admins` thấy.
 - **Bài giao** (bảng `Assignment`, có từ round 4 đợt 3): giáo viên giao bài cho lớp ở `/teacher`. Học sinh nhập mã lớp sẽ thấy bài được giao ở trang chủ. Bảng này có bật PITR như các bảng khác.
 - **Thi đấu trực tiếp** (bảng `Battle`, `BattlePlayer`, có từ round 4 đợt 4): mỗi trận tạo 1 dòng `Battle` và 1 dòng cho mỗi học sinh, cùng vài lần ghi cho mỗi câu. Realtime qua AppSync tính khoảng $2 cho mỗi triệu tin nhắn, nên cả lớp chơi 15 phút chỉ tốn chưa tới 1 cent. Các dòng cũ cứ để đó (vài KB); muốn dọn thì xoá trên DynamoDB Console.
-- **Nối từ PK online** (bảng `ChainMatch`, có từ round 5): 2 người, không cần tài khoản. **Chưa deploy**: merge vào `main` thì pipeline sẽ tự tạo bảng này trên backend thật. Ước tính cho một ván khoảng 30 lượt, giá ap-southeast-1:
+- **Nối từ PK online** (bảng `ChainMatch`, có từ round 5): 2 người, không cần tài khoản. **Đã deploy** cùng PR #10 (Amplify job 14, 2026-12-11): bảng `ChainMatch-igy63z6akfdvnp565snosapwue-NONE` đang chạy trên backend thật. Ước tính cho một ván khoảng 30 lượt, giá ap-southeast-1:
 
   | Mục | Số lần | Tiền |
   |---|---|---|

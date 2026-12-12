@@ -87,7 +87,7 @@ Luồng sử dụng chính:
 > - **Battle**: tự qua câu (`createAutoAdvance`, 5 giây, có Tạm dừng/Qua luôn), Wake Lock, boss và thanh máu chung trên điện thoại, màn kết thúc có người thắng.
 >   - 6 kiểu câu nằm trong JSON `questions` (không đổi schema), mỗi câu có `v` = `BATTLE_FORMAT`. App cũ gặp `v` lớn hơn thì báo "Cần cập nhật app".
 >   - Đáp án vẫn chỉ ở dạng băm. Kiểu chọn nghĩa và Đúng/Sai băm kèm số thứ tự câu.
-> - **Nối từ** (`/chain`, luật ở `utils/wordChain.ts`): danh sách từ `public/words/en-common.txt` lấy từ SCOWL (giấy phép ở `LICENSE-SCOWL.txt`), tải lúc cần. Chơi với máy có 3 mức. **PK online** dùng model `ChainMatch`: mọi lệnh ghi lượt kèm điều kiện `turnNo`; máy nhận tự kiểm nước đi của đối thủ (`reconcile`). Model này **chưa deploy** lần nào.
+> - **Nối từ** (`/chain`, luật ở `utils/wordChain.ts`): danh sách từ `public/words/en-common.txt` lấy từ SCOWL (giấy phép ở `LICENSE-SCOWL.txt`), tải lúc cần. Chơi với máy có 3 mức. **PK online** dùng model `ChainMatch`: mọi lệnh ghi lượt kèm điều kiện `turnNo`; máy nhận tự kiểm nước đi của đối thủ (`reconcile`). Model này **đã deploy** cùng PR #10 (Amplify job 14, 2026-12-11).
 > - **Huy hiệu**: 47 cái chia theo nhóm, mỗi cái có tiến độ. Không đổi id của 15 huy hiệu cũ (đã lưu trên máy học sinh).
 
 ### 3.3 Flashcard Review
