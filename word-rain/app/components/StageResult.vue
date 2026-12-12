@@ -70,7 +70,7 @@ onBeforeUnmount(() => {
       {{ result.completed ? 'STAGE CLEAR!' : 'GAME OVER' }}
     </h2>
     <p v-if="result.completed" class="sub">
-      Xuất sắc! Bạn đã {{ result.style === 'reverse' ? 'chọn đúng nghĩa' : result.style === 'listen' ? 'nghe và chép đúng' : 'gõ đúng' }} hết các từ.
+      Xuất sắc! Bạn đã {{ result.style === 'reverse' ? 'chọn đúng nghĩa' : result.style === 'listen' ? 'nghe và chép đúng' : result.style === 'copy' ? 'gõ theo đúng' : 'gõ đúng' }} hết các từ.
     </p>
     <p v-else-if="result.outOfLives" class="sub ended-early">Hết mạng! Còn {{ result.left }} từ chưa hạ được.</p>
     <p v-else class="sub ended-early">Kết thúc sớm, còn {{ result.left }} từ chưa hạ được.</p>
@@ -138,6 +138,7 @@ onBeforeUnmount(() => {
     <p v-if="record?.best" class="record-note">
       Kỷ lục ở tốc độ {{ SPEED_LABELS[result.speed] }}<template v-if="result.style === 'reverse'">, chọn nghĩa</template
       ><template v-else-if="result.style === 'listen'">, nghe chép</template
+      ><template v-else-if="result.style === 'copy'">, gõ theo</template
       ><template v-if="result.rule === 'lives'">, {{ LIVES }} mạng</template>,
       chỉ lưu trên máy này.
     </p>

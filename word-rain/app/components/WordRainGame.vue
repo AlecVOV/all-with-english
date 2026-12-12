@@ -8,6 +8,9 @@ import {
   LIVES,
   pickChoices,
   GAME_SPEEDS,
+  GAME_STYLES,
+  normalizeAnswer,
+  typedProgress,
   SPEED_LABELS,
   WRONG_POINTS,
   type FallingWord,
@@ -20,9 +23,13 @@ import {
 import { BOSS_NAMES, BOSS_SECONDS, bossKindFor, pickBossWords, type BossOutcome } from '../composables/useBoss';
 import { isTouchDevice, listenSubmitAction } from '../utils/inputModel';
 import { blockLeft } from '../utils/fitText';
+import { lookupWord } from '../utils/dictionary';
+import { browserStore } from '../utils/localStore';
 
 const props = defineProps<{
   words: GameWord[];
+  /** preselect a way of playing (e.g. /play/<id>?style=copy from the games page) */
+  initialStyle?: GameStyle;
 }>();
 
 export interface GameResult {
@@ -71,12 +78,17 @@ const STYLE_OPTIONS: { value: GameStyle; label: string; hint: string }[] = [
     label: 'Nghe chép',
     hint: 'Máy đọc từ thấp nhất, gõ lại đúng chính tả. Nghe lại: bấm 🔊 hoặc bấm vào khối.',
   },
+  {
+    value: 'copy',
+    label: 'Gõ theo',
+    hint: 'Từ rơi hiện sẵn chữ tiếng Anh: gõ theo từng chữ, đủ cả từ thì Enter để bắn. Vỡ khối sẽ hiện nghĩa, phiên âm và đọc to từ.',
+  },
 ];
 
 function loadSavedStyle(): GameStyle {
   try {
     const saved = localStorage.getItem(STYLE_KEY);
-    if (saved === 'reverse' || saved === 'listen') return saved;
+    if ((GAME_STYLES as readonly string[]).includes(saved ?? '')) return saved as GameStyle;
   } catch {
     // storage unavailable — default style
   }
@@ -124,10 +136,11 @@ const started = ref(false);
 const selectedSpeed = ref<GameSpeed>(loadSavedSpeed());
 const selectedRule = ref<GameRule>(loadSavedRule());
 const ruleHint = computed(() => RULE_OPTIONS.find((r) => r.value === selectedRule.value)?.hint ?? '');
-const selectedStyle = ref<GameStyle>(loadSavedStyle());
+const selectedStyle = ref<GameStyle>(props.initialStyle ?? loadSavedStyle());
 const styleHint = computed(() => STYLE_OPTIONS.find((s) => s.value === selectedStyle.value)?.hint ?? '');
 const reverse = computed(() => selectedStyle.value === 'reverse');
 const listen = computed(() => selectedStyle.value === 'listen');
+const copy = computed(() => selectedStyle.value === 'copy');
 /** The listening game needs text-to-speech and sound. */
 const canListen = speech.supported();
 const voiceStatus = speech.voiceStatus;
@@ -291,14 +304,36 @@ const lowest = computed(() => {
   return best;
 });
 /** The word a correct answer would hit: the lowest matching one (reverse: the lowest). */
+/**
+ * Gõ theo: the word being copied stays the target through a typo (its wrong
+ * letter flashes red) instead of losing the highlight; it changes only when
+ * the typed text fits another word, or the field is cleared.
+ */
+let copyTarget: number | null = null;
 const targetId = computed(() => {
   if (reverse.value) return lowest.value?.fallId ?? null;
   let best: { id: number; y: number } | null = null;
   for (const w of game.falling.value) {
     if (matchingIds.value.has(w.fallId) && (!best || w.y > best.y)) best = { id: w.fallId, y: w.y };
   }
-  return best?.id ?? null;
+  if (!copy.value) return best?.id ?? null;
+  if (!typed.value.trim()) copyTarget = null;
+  else if (best) copyTarget = best.id;
+  else if (!game.falling.value.some((w) => w.fallId === copyTarget)) copyTarget = null;
+  return copyTarget;
 });
+
+/** Gõ theo: letter states of the target word (done / wrong / todo). */
+const copyProgress = computed(() => {
+  if (!copy.value || targetId.value === null) return null;
+  const w = game.falling.value.find((f) => f.fallId === targetId.value);
+  return w ? typedProgress(w.term, typed.value) : null;
+});
+function copyTileClass(w: FallingWord, i: number) {
+  const state = targetId.value === w.fallId ? copyProgress.value?.states[i] : undefined;
+  return state && state !== 'todo' ? state : undefined;
+}
+const showLetter = (ch: string) => ch;
 
 // ---------- reverse mode: meaning buttons for the lowest word ----------
 
@@ -394,7 +429,7 @@ function focusAnswer() {
 /** fallId → what the block shows under its meaning (see blockMask). */
 const masks = computed(() => {
   const out = new Map<number, string>();
-  if (reverse.value) return out;
+  if (reverse.value || copy.value) return out;
   for (const w of game.falling.value) {
     // listening: the blanks are all the block shows, so they are always there
     const m = blockMask(w.term, w.y, typed.value, targetId.value === w.fallId) ?? (listen.value ? blankMask(w.term) : null);
@@ -556,7 +591,8 @@ function fireAt(hit: FallingWord, gain: number) {
     len: Math.hypot(cx - p.x, cy - p.y),
     angle: (Math.atan2(cy - p.y, cx - p.x) * 180) / Math.PI,
   });
-  ghosts.value.push({ id, ...box, text: reverse.value || listen.value ? hit.term : hit.meaning });
+  ghosts.value.push({ id, ...box, text: reverse.value || listen.value || copy.value ? hit.term : hit.meaning });
+  if (copy.value) showWordInfo(hit, cx, box.top);
   sound.shoot();
   finishHoldUntil = performance.now() + SHOT_TRAVEL_MS + 350;
 
@@ -571,6 +607,37 @@ function fireAt(hit: FallingWord, gain: number) {
   setTimeout(() => {
     shots.value = shots.value.filter((sh) => sh.id !== id);
   }, 300);
+}
+
+// ---------- Gõ theo: what the word means, once its block breaks ----------
+
+interface InfoGhost {
+  id: number;
+  /** centre x and top of the broken block, in field px */
+  x: number;
+  y: number;
+  term: string;
+  meaning: string;
+  ipa: string | null;
+}
+const infoGhosts = ref<InfoGhost[]>([]);
+const INFO_MS = 2800;
+/** Meaning + IPA float up from the broken block for a few seconds; the word is read aloud. Never blocks play. */
+function showWordInfo(hit: FallingWord, x: number, y: number) {
+  const id = ++effectCounter;
+  const fieldW = fieldRef.value?.clientWidth ?? 0;
+  // keep the bubble (up to 240px wide) inside the field
+  const cx = Math.min(Math.max(x, 120), Math.max(120, fieldW - 120));
+  infoGhosts.value.push({ id, x: cx, y: Math.max(0, y - 8), term: hit.term, meaning: hit.meaning, ipa: null });
+  if (infoGhosts.value.length > 3) infoGhosts.value.shift();
+  speech.speak(hit.term, { force: true });
+  void lookupWord(browserStore(), hit.term).then((info) => {
+    const g = infoGhosts.value.find((x) => x.id === id);
+    if (g && info?.ipa) g.ipa = info.ipa;
+  });
+  setTimeout(() => {
+    infoGhosts.value = infoGhosts.value.filter((g) => g.id !== id);
+  }, INFO_MS);
 }
 
 // ---------- power-ups ----------
@@ -812,11 +879,18 @@ function handleSubmit() {
     submitBoss();
     return;
   }
+  // Gõ theo: Enter fires only once the word is complete; half a word just
+  // nudges (no penalty), a word with a wrong letter counts as wrong
+  if (copy.value && copyProgress.value && !copyProgress.value.complete && !copyProgress.value.wrong) {
+    shake.value = true;
+    setTimeout(() => (shake.value = false), 250);
+    return;
+  }
   const before = game.multiplier.value;
   const hit = game.submit(answer);
   if (hit) {
     fireAt(hit, game.lastGain.value);
-    speech.speak(hit.term);
+    if (!copy.value) speech.speak(hit.term);
     if (game.multiplier.value > before) sound.combo();
   } else if (answer.trim()) {
     // sound and field shake come from the lastWrong watcher
@@ -1053,6 +1127,17 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
               <path fill="currentColor" d="M1 6h3v4H1zM4 5h2v6H4zM6 3h2v10H6zM8 1h2v14H8zM12 5h1v6h-1zM14 3h1v10h-1z" />
             </svg>
           </span>
+          <LetterTiles
+            v-else-if="copy"
+            class="copy-tiles font-arcade"
+            :text="normalizeAnswer(w.term)"
+            :width="blockTextWidth"
+            :max-px="26"
+            :min-px="12"
+            :gap-px="2"
+            :show="showLetter"
+            :tile-class="(_ch: string, i: number) => copyTileClass(w, i)"
+          />
           <span v-else v-fit-text="{ width: blockTextWidth, min: 14 }" class="meaning" :class="{ term: reverse }">{{ reverse ? w.term : w.meaning }}</span>
           <!-- typed letters + one blank per letter left ("ap___"); first letter as a hint low down ("a____") -->
           <span
@@ -1075,6 +1160,19 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
         >
           <span v-fit-text="{ width: g.width - 24, min: 14 }" class="meaning">{{ g.text }}</span>
         </div>
+
+        <div
+          v-for="g in infoGhosts"
+          :key="`info-${g.id}`"
+          class="info-ghost px-surface"
+          :style="{ left: g.x + 'px', top: g.y + 'px' }"
+          aria-hidden="true"
+        >
+          <span class="info-term font-arcade">{{ g.term }}</span>
+          <span v-if="g.ipa" class="info-ipa">{{ g.ipa }}</span>
+          <span class="info-meaning">{{ g.meaning }}</span>
+        </div>
+        <p class="sr-only" aria-live="polite">{{ infoGhosts.length ? `${infoGhosts.at(-1)!.term}: ${infoGhosts.at(-1)!.meaning}` : '' }}</p>
 
         <div
           v-for="sh in shots"
@@ -1201,8 +1299,8 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           autocorrect="off"
           spellcheck="false"
           enterkeyhint="send"
-          :aria-label="bossPhase ? 'Gõ lại từ đúng để đánh boss' : listen ? 'Gõ từ vừa nghe' : 'Gõ từ tiếng Anh'"
-          :placeholder="bossPhase ? 'Gõ từ đúng...' : listen ? 'Gõ từ vừa nghe...' : 'Gõ từ tiếng Anh...'"
+          :aria-label="bossPhase ? 'Gõ lại từ đúng để đánh boss' : listen ? 'Gõ từ vừa nghe' : copy ? 'Gõ theo từ đang rơi, đủ từ thì Enter' : 'Gõ từ tiếng Anh'"
+          :placeholder="bossPhase ? 'Gõ từ đúng...' : listen ? 'Gõ từ vừa nghe...' : copy ? 'Gõ theo từ đang rơi...' : 'Gõ từ tiếng Anh...'"
         />
         <button
           v-if="listen"
@@ -1499,6 +1597,91 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 /* hint shown without typing: cyan, so it reads as "given", not "typed" */
 .mask.hint {
   color: var(--color-on-shadow-alt);
+}
+
+/* ---------- Gõ theo ---------- */
+.copy-tiles {
+  width: auto;
+}
+.copy-tiles :deep(.tile) {
+  background: var(--color-surface-sunken);
+  color: var(--color-text);
+  border: 2px solid var(--color-border-dim);
+}
+.copy-tiles :deep(.tile.done) {
+  background: var(--color-fill-success);
+  color: var(--color-text-on-accent);
+  border-color: var(--color-shadow);
+}
+.copy-tiles :deep(.tile.wrong) {
+  background: var(--color-fill-danger);
+  color: var(--color-text-on-danger);
+  border-color: var(--color-shadow);
+}
+@keyframes letter-wrong {
+  25% {
+    transform: translateY(-3px);
+  }
+  75% {
+    transform: translateY(3px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .copy-tiles :deep(.tile.wrong) {
+    animation: letter-wrong 0.3s steps(4) 2;
+  }
+}
+/* meaning + IPA rising from a broken block */
+.info-ghost {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: max-content;
+  max-width: 240px;
+  padding: var(--sp-1) var(--sp-3);
+  transform: translate(-50%, -100%);
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 2px solid var(--color-outline);
+  box-shadow: var(--shadow);
+  text-align: center;
+  pointer-events: none;
+  animation: info-rise 2.8s steps(14) forwards;
+}
+.info-term {
+  color: var(--color-highlight);
+  font-size: var(--fs-arcade-sm);
+}
+.info-ipa {
+  color: var(--color-info);
+  font-family: var(--font-read);
+  font-size: var(--fs-read);
+}
+.info-meaning {
+  font-size: var(--fs-md);
+  line-height: 1.1;
+}
+@keyframes info-rise {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -100%);
+  }
+  10%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, calc(-100% - 48px));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .info-ghost {
+    animation: fade-out 2.8s steps(1, end) forwards;
+  }
 }
 
 /* the block of a word just hit, frozen where it was for the beam to reach it */

@@ -60,8 +60,44 @@ export interface StartOptions {
  * type: blocks show the meaning, type the English word.
  * reverse: blocks show the word, pick its meaning.
  * listen: blocks show only blanks; the lowest word is read aloud, type what you hear.
+ * copy (Gõ theo): blocks show the English word letter by letter; type it
+ *   (letters light up as they are typed), Enter fires once it is complete.
+ *   The broken block shows the meaning and IPA and says the word.
  */
-export type GameStyle = 'type' | 'reverse' | 'listen';
+export type GameStyle = 'type' | 'reverse' | 'listen' | 'copy';
+export const GAME_STYLES: readonly GameStyle[] = ['type', 'reverse', 'listen', 'copy'];
+
+export type LetterState = 'done' | 'wrong' | 'todo';
+
+export interface TypedProgress {
+  /** the term as compared (normalizeAnswer): one state per character of it */
+  text: string;
+  states: LetterState[];
+  /** characters typed correctly from the start */
+  matched: number;
+  /** something typed does not fit the term (the first wrong letter is states[matched]) */
+  wrong: boolean;
+  /** the whole term typed, nothing extra: Enter fires */
+  complete: boolean;
+}
+
+/**
+ * Gõ theo: how far `typed` follows `term`, letter by letter. Letters typed
+ * right are 'done'; the first letter that differs is 'wrong' (it flashes,
+ * the word is not wiped); the rest are 'todo'. Same comparison as answers
+ * (case, curly quotes, repeated spaces do not matter).
+ */
+export function typedProgress(term: string, typed: string): TypedProgress {
+  const text = normalizeAnswer(term);
+  // keep a trailing space: "look " is on its way to "look after"
+  const t = normalizeAnswer(typed + '.').slice(0, -1);
+  let matched = 0;
+  while (matched < t.length && matched < text.length && t[matched] === text[matched]) matched++;
+  const wrong = t.length > matched;
+  const states: LetterState[] = [...text].map((_, i) => (i < matched ? 'done' : i === matched && wrong ? 'wrong' : 'todo'));
+  if (wrong && matched >= text.length) states[text.length - 1] = 'wrong'; // typed past the end
+  return { text, states, matched, wrong, complete: matched === text.length && !wrong && text.length > 0 };
+}
 
 /** One "_" per letter of the term; spaces, hyphens and apostrophes stay ("don't" → "___'_"). */
 export function blankMask(term: string): string {
