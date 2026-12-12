@@ -7,6 +7,7 @@ import {
   LIFE_POINTS,
   LIVES,
   pickChoices,
+  GAME_SPEEDS,
   SPEED_LABELS,
   WRONG_POINTS,
   type FallingWord,
@@ -90,12 +91,12 @@ function loadSavedRule(): GameRule {
   }
   return 'practice';
 }
-const SPEED_OPTIONS = (['slow', 'medium', 'fast'] as const).map((value) => ({ value, label: SPEED_LABELS[value] }));
+const SPEED_OPTIONS = GAME_SPEEDS.map((value) => ({ value, label: SPEED_LABELS[value] }));
 
 function loadSavedSpeed(): GameSpeed {
   try {
     const saved = localStorage.getItem(SPEED_KEY);
-    if (saved === 'slow' || saved === 'medium' || saved === 'fast') return saved;
+    if ((GAME_SPEEDS as readonly string[]).includes(saved ?? '')) return saved as GameSpeed;
   } catch {
     // localStorage unavailable (private mode etc.) — fall back to default
   }

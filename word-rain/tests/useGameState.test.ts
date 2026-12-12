@@ -116,13 +116,20 @@ describe('blockMask (first-letter hint)', () => {
 });
 
 describe('SPEED_PRESETS', () => {
-  it('orders slow < medium < fast, with fast at the old "slow" pace', () => {
-    const { slow, medium, fast } = SPEED_PRESETS;
-    expect(slow.base).toBeLessThan(medium.base);
-    expect(medium.base).toBeLessThan(fast.base);
-    expect(fast.base).toBe(3.5);
-    expect(slow.spawnIntervalMs).toBeGreaterThan(medium.spawnIntervalMs);
-    expect(medium.spawnIntervalMs).toBeGreaterThan(fast.spawnIntervalMs);
+  it('orders slow < medium < fast < turbo, in speed and in how often words come', () => {
+    const { slow, medium, fast, turbo } = SPEED_PRESETS;
+    for (const [a, b] of [[slow, medium], [medium, fast], [fast, turbo]] as const) {
+      expect(a.base).toBeLessThan(b.base);
+      expect(a.step).toBeLessThan(b.step);
+      expect(a.spawnIntervalMs).toBeGreaterThan(b.spawnIntervalMs);
+    }
+  });
+
+  it('medium lands a word in about 30 s (was about 40 s), slow stays under the old medium pace', () => {
+    const seconds = (base: number) => 100 / base;
+    expect(seconds(SPEED_PRESETS.medium.base)).toBeGreaterThan(25);
+    expect(seconds(SPEED_PRESETS.medium.base)).toBeLessThan(35);
+    expect(SPEED_PRESETS.slow.base).toBeLessThan(2.4); // the old medium
   });
 });
 

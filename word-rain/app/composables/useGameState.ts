@@ -31,7 +31,8 @@ export const FREEZE_SECONDS = 5;
 export const DOUBLE_SECONDS = 10;
 export const LIFE_POINTS = 5;
 
-export type GameSpeed = 'slow' | 'medium' | 'fast';
+export type GameSpeed = 'slow' | 'medium' | 'fast' | 'turbo';
+export const GAME_SPEEDS: readonly GameSpeed[] = ['slow', 'medium', 'fast', 'turbo'];
 
 /** practice: misses only go back to the queue; lives: the LIVES-th miss ends the round. */
 export type GameRule = 'practice' | 'lives';
@@ -134,13 +135,6 @@ export function isPrefixMatch(term: string, typed: string): boolean {
 export const MIN_X_GAP = 30;
 
 /**
- * Students found the original "slow" (3.5 %/s) already fast, so it is now
- * "fast", and medium/slow fall slower still. Spawn intervals grow with the
- * fall time so a slow round isn't crowded with words.
- * Time for a word to cross the field at the start of a round:
- * fast ≈ 29 s, medium ≈ 42 s, slow ≈ 63 s.
- */
-/**
  * What the target block shows while the student types: the typed part of the
  * term, then one "_" per letter still to type. Spaces, hyphens and apostrophes
  * stay visible ("look after" + "lo" → "lo__ _____", "don't" + "do" → "do_'_").
@@ -183,12 +177,21 @@ export function blockMask(term: string, y: number, typed: string, isTarget: bool
   return y > HINT_FROM_Y ? maskTerm(term, normalizeAnswer(term).slice(0, 1)) : null;
 }
 
-export const SPEED_LABELS: Record<GameSpeed, string> = { slow: 'Chậm', medium: 'Vừa', fast: 'Nhanh' };
+export const SPEED_LABELS: Record<GameSpeed, string> = { slow: 'Chậm', medium: 'Vừa', fast: 'Nhanh', turbo: 'Siêu tốc' };
 
+/**
+ * Round 6: the old pace (medium ≈ 40 s for a word to land) bored students,
+ * so every level is about 35–40% faster with words coming sooner, and
+ * "Siêu tốc" is for the strong ones. Time for a word to cross the field at
+ * the start of a round (it speeds up by `step` %/s per word typed):
+ * slow ≈ 45 s, medium ≈ 30 s, fast ≈ 21 s, turbo ≈ 15 s.
+ * Slow stays slower than the old medium, for students who type slowly.
+ */
 export const SPEED_PRESETS: Record<GameSpeed, SpeedPreset> = {
-  slow: { base: 1.6, step: 0.08, spawnIntervalMs: 4600 },
-  medium: { base: 2.4, step: 0.12, spawnIntervalMs: 3800 },
-  fast: { base: 3.5, step: 0.18, spawnIntervalMs: 3200 },
+  slow: { base: 2.2, step: 0.1, spawnIntervalMs: 4000 },
+  medium: { base: 3.3, step: 0.15, spawnIntervalMs: 3000 },
+  fast: { base: 4.8, step: 0.22, spawnIntervalMs: 2400 },
+  turbo: { base: 6.6, step: 0.3, spawnIntervalMs: 1900 },
 };
 
 /** A falling word back to a plain queued word (no position, speed or power). */
