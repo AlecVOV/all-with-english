@@ -104,6 +104,14 @@ Luồng sử dụng chính:
 >   - Sau ván (`ChainReview.vue`): bảng từ / loại từ / nghĩa / người nối / 🔊 / Tra; nghĩa tiếng Việt cho từ trong bài, định nghĩa tiếng Anh cho từ khác (tra 3 từ một lúc, có cache; cache cũ thiếu `partOfSpeech` thì tra lại một lần). "Tải xuống (.txt)": `chainToText` → `noi-tu-YYYY-MM-DD.txt`.
 > - **Thư mục bài học** (model `Folder`, field tuỳ chọn `WordSet.folderId`, hasMany/belongsTo): một cấp. Gọi bằng GraphQL thô (`useFolders.ts`), luôn theo `nextToken`; bài trong một thư mục đọc qua GSI của quan hệ (`getFolder { wordSets }`). Xoá thư mục = gỡ `folderId` khỏi các bài trước rồi mới xoá; bài trỏ tới thư mục không còn thì coi như chưa xếp. Không đọc được thư mục thì trang chủ vẫn hiện mọi bài như cũ. Bản mock để xem: `.playwright-mcp/mock6.js` (chặn mọi mutation, giả dictionaryapi.dev).
 
+> **Cập nhật round 7, bước 1 (không đổi schema):**
+> - **Profile trên máy** (`utils/profile.ts`, `useProfile()`), khoá `wordrain:student`, có số phiên bản `v: 2`:
+>   `{ v: 2, name, avatar: { kind, color }, classes: [{ code, classId, className, teacher, joinedAt }], activeClassId }`.
+>   Bản v1 (một lớp: `{ name, code, classId, className, teacher }`) được đổi khi đọc, không cần ghi lại. Nhập mã mới thì **thêm** lớp; kết quả lượt chơi (`GameResult.classId/teacher`) lấy từ **lớp đang chọn** (`activeClass`). Khi lên tài khoản (bước 2), đẩy nguyên object này lên, dựa vào `v` để chuyển đổi.
+> - Khoá `localStorage` mới: `wordrain:history` (50 lượt gần nhất, `utils/history.ts`). Avatar là sprite (`PixelAvatar.vue`, được phép dùng `--px-*`).
+> - **Sao lưu** (`utils/backup.ts`): file JSON `{ format: 'word-rain-backup', version: 1, exportedAt, data: { <khoá wordrain:*>: <chuỗi> } }`, gồm mọi khoá `wordrain:*` trừ cache (`wordrain:offline:*`, `wordrain:dict`, `wordrain:folders`). Khôi phục kiểm format/version/khoá rồi mới ghi đè. Thêm khoá `localStorage` mới thì nó tự vào bản sao lưu (nếu là cache thì thêm vào `SKIP`).
+> - **Landing `/gioi-thieu`**: trang Vue bình thường, nhưng được prerender (`nitro.prerender.routes`) và plugin `server/plugins/landing-meta.ts` chèn title/description/`og:*` (từ `utils/landing.ts`) vào HTML tĩnh lúc build. Không có màn PRESS START trên trang này. Mặc định hiện Arcade; nút "đổi theme thử" dùng `useTheme().preview()` (không lưu). Ảnh ở `public/landing/` chụp từ app với dữ liệu mock (`.playwright-mcp/r7-shots.js`, `r7-teacher.js`, `r7-og.js`; không commit). Cần rewrite rule riêng trên Amplify (xem `DEPLOY.md`). Địa chỉ site cho thẻ og: `runtimeConfig.public.siteUrl` (đổi bằng `NUXT_PUBLIC_SITE_URL`).
+
 ### 3.3 Flashcard Review
 - Chọn 1 bài đã lưu → vào chế độ flashcard.
 - Hiển thị từng thẻ: mặt trước là từ, bấm/chạm để lật sang mặt sau là nghĩa (hoặc ngược lại).

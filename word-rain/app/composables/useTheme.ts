@@ -70,5 +70,12 @@ export function useTheme() {
     setTheme(id: ThemeId) {
       theme.value = id;
     },
+    /**
+     * Show a theme without saving it (the landing page's "try a theme");
+     * null goes back to the saved one.
+     */
+    preview(id: ThemeId | null) {
+      apply(id ?? theme.value);
+    },
   };
 }

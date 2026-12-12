@@ -92,6 +92,30 @@ aws cognito-idp list-users-in-group --region ap-southeast-1 --user-pool-id $POOL
 - **Thư mục bài học** (bảng `Folder` + cột tuỳ chọn `WordSet.folderId`, có từ round 6): **chưa deploy**. Khi merge vào `main`, pipeline sẽ tạo bảng `Folder` (bật PITR) và thêm một GSI `gsi-Folder.wordSets` trên bảng `WordSet` thật (DynamoDB tự điền GSI cho dữ liệu cũ, bài cũ không có `folderId` nên không vào GSI). Không cần chuyển dữ liệu: bài cũ hiện ở nhóm "Chưa xếp thư mục". Chi phí: mỗi lần ghi bài có `folderId` tốn thêm 1 lần ghi GSI (vài bài một tuần, không đáng kể); số thư mục chỉ vài dòng.
 - **Bảng xếp hạng** mặc định tắt cho mọi lớp. Khi bật, lớp lưu thêm bản top 10 gồm tên do học sinh tự ghi và tổng điểm 7 ngày. Lưu ý: khách (học sinh) đọc được bảng `Classroom`, nên ai gọi thẳng API cũng xem được top 10 của các lớp đang bật, giống như mã lớp hiện nay.
 
+## Trang giới thiệu `/gioi-thieu` và rewrite rule (round 7)
+
+`/gioi-thieu` là trang giới thiệu tĩnh: `nuxt generate` xuất `gioi-thieu/index.html` có sẵn title, description và thẻ `og:*` (plugin `server/plugins/landing-meta.ts`), để Zalo/Facebook hiện ảnh xem trước. Ảnh chia sẻ: `public/landing/og.png` (1200×630).
+
+Rule rewrite nằm trên Amplify Console, **không** tự cập nhật theo repo. Sau khi merge, chạy một lần từ thư mục `word-rain/`:
+
+```bash
+aws amplify update-app --region ap-southeast-1 --app-id d2eu1mn2ux8xtn --custom-rules file://custom-rules.json
+```
+
+`custom-rules.json` có 3 rule, theo thứ tự:
+1. `/gioi-thieu` → `/gioi-thieu/index.html` (200)
+2. `/gioi-thieu/` → `/gioi-thieu/index.html` (200)
+3. Rule SPA cũ (mọi đường dẫn không có đuôi file → `/index.html`), thêm đuôi `webp` và `xml` vào danh sách được bỏ qua, để ảnh `/landing/*.webp` và `/sitemap.xml` không bị đẩy về app.
+
+Chưa chạy lệnh trên thì `/gioi-thieu` vẫn mở được (app tự hiện trang), nhưng ảnh `.webp` trên trang bị hỏng và link chia sẻ không có ảnh xem trước. Kiểm tra sau khi chạy:
+
+```bash
+curl -s https://main.d2eu1mn2ux8xtn.amplifyapp.com/gioi-thieu | grep -o 'og:image" content="[^"]*'
+curl -sI https://main.d2eu1mn2ux8xtn.amplifyapp.com/landing/rain.webp | grep -i content-type   # image/webp
+```
+
+Facebook giữ bản xem trước cũ một thời gian; muốn làm mới thì dán link vào https://developers.facebook.com/tools/debug/ và bấm "Scrape Again".
+
 ## Khôi phục dữ liệu bị xoá / sửa nhầm (Point-in-time recovery)
 
 Từ round 2 (`amplify/backend.ts`), các bảng `WordSet`, `Word`, `Classroom`, `GameResult` bật **point-in-time recovery (PITR)**: DynamoDB tự sao lưu liên tục, khôi phục được về **bất kỳ giây nào trong 35 ngày gần nhất**. Phí tính theo dung lượng bảng (vài KB) → gần 0. Chỉ có hiệu lực sau khi nhánh có thay đổi này được merge vào `main` và deploy xong.

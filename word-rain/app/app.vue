@@ -16,7 +16,8 @@ const { pickerOpen } = useTheme();
 
 // Arcade boot screen once per page load. It asks "student or teacher?" only
 // when the visit starts on the home page: a shared lesson link is a student's.
-const booting = ref(true);
+// The landing page (/gioi-thieu) is for visitors from a shared link: no boot screen there.
+const booting = ref(!route.path.startsWith('/gioi-thieu'));
 const askRole = ref(false);
 function bootDone(role: 'student' | 'teacher' | null) {
   booting.value = false;

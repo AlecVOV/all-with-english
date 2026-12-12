@@ -367,7 +367,7 @@ onMounted(async () => {
 }
 .stats {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   gap: var(--sp-3);
   margin: 0;
 }
