@@ -43,12 +43,14 @@ function cleanItems(raw) {
   if (raw.length > MAX_WORDS) util.error('Bài học tối đa ' + MAX_WORDS + ' từ.', 'BadRequest');
   const out = [];
   const seen = {};
-  for (let i = 0; i < raw.length; i++) {
-    const w = raw[i] || {};
+  let i = 0;
+  for (const raw_w of raw) {
+    i = i + 1;
+    const w = raw_w || {};
     const id = typeof w.id === 'string' ? w.id.trim().slice(0, 64) : '';
     const term = typeof w.term === 'string' ? w.term.trim() : '';
     const meaning = typeof w.meaning === 'string' ? w.meaning.trim() : '';
-    if (!id || !term || !meaning) util.error('Từ số ' + (i + 1) + ' thiếu từ hoặc nghĩa.', 'BadRequest');
+    if (!id || !term || !meaning) util.error('Từ số ' + i + ' thiếu từ hoặc nghĩa.', 'BadRequest');
     if (term.length > 120 || meaning.length > 300) util.error('Từ "' + term.slice(0, 30) + '" quá dài.', 'BadRequest');
     const key = term.toLowerCase();
     if (seen[key]) util.error('Từ "' + term + '" bị trùng trong bài.', 'BadRequest');
