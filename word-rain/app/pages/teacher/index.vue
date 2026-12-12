@@ -8,6 +8,7 @@ import { computed, onMounted, ref } from 'vue';
 import type { Classroom } from '../../composables/useClassrooms';
 import { sortAssignments, type Assignment } from '../../composables/useAssignments';
 import type { GameResultRow } from '../../composables/useGameResults';
+import type { Folder } from '../../composables/useFolders';
 import { leaderboardOf, parseBoard, sameBoard } from '../../utils/classroom';
 
 const teacher = useTeacher();
@@ -18,7 +19,9 @@ const { listResults } = useGameResults();
 const { listWordSets } = useWordSets();
 const assignments = ref<Assignment[]>([]);
 const results = ref<GameResultRow[]>([]);
-const lessons = ref<Array<{ id: string; title: string }>>([]);
+const lessons = ref<Array<{ id: string; title: string; folderId?: string | null; createdAt?: string | null }>>([]);
+const { listFolders } = useFolders();
+const folders = ref<Folder[]>([]);
 const extrasError = ref('');
 
 const ready = ref(false);
@@ -110,10 +113,11 @@ async function loadClasses() {
 async function loadExtras() {
   extrasError.value = '';
   try {
-    const [a, r, l] = await Promise.all([listAssignments(), listResults(), listWordSets()]);
+    const [a, r, l, f] = await Promise.all([listAssignments(), listResults(), listWordSets(), listFolders().catch(() => [] as Folder[])]);
     assignments.value = a;
     results.value = r;
-    lessons.value = l.map((x) => ({ id: x.id, title: x.title }));
+    lessons.value = l.map((x) => ({ id: x.id, title: x.title, folderId: x.folderId, createdAt: x.createdAt }));
+    folders.value = f;
   } catch (e) {
     extrasError.value = (e as Error).message;
     return;
@@ -255,6 +259,7 @@ onMounted(async () => {
             :assignments="assignmentsOf(c.id)"
             :results="resultsOf(c.id)"
             :lessons="lessons"
+            :folders="folders"
             :others-class="isAdmin && c.owner !== session.sub"
             :can-manage="canManage"
             @delete="pendingDelete = c"
@@ -271,6 +276,14 @@ onMounted(async () => {
         detail="sẽ bị xoá; học sinh không vào được bằng mã này nữa. Kết quả đã lưu của lớp vẫn còn ở trang tiến độ."
         @confirm="confirmDelete"
         @cancel="pendingDelete = null"
+      />
+
+      <h2 class="section-title font-arcade">FOLDERS</h2>
+      <TeacherFolders
+        :folders="folders"
+        :lessons="lessons"
+        @update:folders="(f) => (folders = f)"
+        @update:lessons="(l) => (lessons = l)"
       />
     </template>
   </main>

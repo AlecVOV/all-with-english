@@ -24,6 +24,6 @@ cfnUserPool.adminCreateUserConfig = { allowAdminCreateUserOnly: true };
 // CfnTables, hence amplifyDynamoDbTables (keyed by model name).
 const { amplifyDynamoDbTables } = backend.data.resources.cfnResources;
 // Battle / BattlePlayer / ChainMatch are throwaway game rooms: no PITR.
-for (const model of ['WordSet', 'Word', 'Classroom', 'GameResult', 'Assignment']) {
+for (const model of ['WordSet', 'Word', 'Folder', 'Classroom', 'GameResult', 'Assignment']) {
   amplifyDynamoDbTables[model].pointInTimeRecoveryEnabled = true;
 }

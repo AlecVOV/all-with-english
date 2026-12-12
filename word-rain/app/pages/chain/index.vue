@@ -39,7 +39,9 @@ const mode = ref<'cpu' | 'online'>(route.query.room ? 'online' : 'cpu');
 const level = ref<Difficulty>('medium');
 const seconds = ref<number>(DEFAULT_SECONDS);
 const lessonId = ref(typeof route.query.lesson === 'string' ? route.query.lesson : '');
-const lessons = ref<Array<{ id: string; title: string }>>([]);
+const lessons = ref<Array<{ id: string; title: string; folderId?: string | null }>>([]);
+const folders = ref<Array<{ id: string; title: string; order?: number | null }>>([]);
+const { listFolders } = useFolders();
 
 const phase = ref<'setup' | 'loading' | 'play' | 'over'>('setup');
 const error = ref('');
@@ -218,7 +220,9 @@ function finish() {
 
 onMounted(async () => {
   try {
-    lessons.value = (await listWordSets({ offlineCopy: true })).map((x) => ({ id: x.id, title: x.title }));
+    const [sets, f] = await Promise.all([listWordSets({ offlineCopy: true }), listFolders().catch(() => [])]);
+    lessons.value = sets.map((x) => ({ id: x.id, title: x.title, folderId: x.folderId }));
+    folders.value = f;
   } catch {
     // playing without a lesson still works
   }
@@ -259,12 +263,12 @@ onBeforeUnmount(() => {
           <span>Bài học (từ trong bài được ×2 điểm)</span>
           <select v-model="lessonId" class="px-select px-sunken">
             <option value="">Không chọn bài</option>
-            <option v-for="l in lessons" :key="l.id" :value="l.id">{{ l.title }}</option>
+            <LessonOptions :lessons="lessons" :folders="folders" />
           </select>
         </label>
         <PixelButton variant="success" size="lg" :disabled="phase === 'loading'" @click="start">{{ phase === 'loading' ? 'Đang tải từ điển…' : '▶ Bắt đầu' }}</PixelButton>
       </template>
-      <ChainOnline v-else :lesson-id="lessonId" :lessons="lessons" @update:lesson-id="(v: string) => (lessonId = v)" />
+      <ChainOnline v-else :lesson-id="lessonId" :lessons="lessons" :folders="folders" @update:lesson-id="(v: string) => (lessonId = v)" />
       <p v-if="error" class="alert" role="alert">{{ error }}</p>
     </PixelPanel>
 

@@ -622,13 +622,16 @@ interface InfoGhost {
 }
 const infoGhosts = ref<InfoGhost[]>([]);
 const INFO_MS = 2800;
+/** about the bubble's height: its bottom edge never goes above this (field px) */
+const INFO_MIN_TOP = 120;
 /** Meaning + IPA float up from the broken block for a few seconds; the word is read aloud. Never blocks play. */
 function showWordInfo(hit: FallingWord, x: number, y: number) {
   const id = ++effectCounter;
   const fieldW = fieldRef.value?.clientWidth ?? 0;
   // keep the bubble (up to 240px wide) inside the field
   const cx = Math.min(Math.max(x, 120), Math.max(120, fieldW - 120));
-  infoGhosts.value.push({ id, x: cx, y: Math.max(0, y - 8), term: hit.term, meaning: hit.meaning, ipa: null });
+  // the bubble sits above the block (it is drawn upwards): keep it inside the field near the top
+  infoGhosts.value.push({ id, x: cx, y: Math.max(INFO_MIN_TOP, y - 8), term: hit.term, meaning: hit.meaning, ipa: null });
   if (infoGhosts.value.length > 3) infoGhosts.value.shift();
   speech.speak(hit.term, { force: true });
   void lookupWord(browserStore(), hit.term).then((info) => {

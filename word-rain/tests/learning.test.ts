@@ -167,8 +167,8 @@ describe('dictionary', () => {
 describe('lessonCache', () => {
   it('keeps the lesson list and lessons, dropping extra fields', () => {
     const store = memStore();
-    saveList(store, [{ id: 's1', title: 'Unit 1', wordCount: 2, createdAt: '2026-01-01', owner: 'x' } as never]);
-    expect(loadList(store)).toEqual([{ id: 's1', title: 'Unit 1', wordCount: 2, createdAt: '2026-01-01' }]);
+    saveList(store, [{ id: 's1', title: 'Unit 1', wordCount: 2, createdAt: '2026-01-01', folderId: 'f1', owner: 'x' } as never]);
+    expect(loadList(store)).toEqual([{ id: 's1', title: 'Unit 1', wordCount: 2, createdAt: '2026-01-01', folderId: 'f1' }]);
     saveLesson(store, { wordSet: { id: 's1', title: 'Unit 1' }, words: [{ id: 'w', term: 'a', meaning: 'b', order: 0, extra: 1 } as never] });
     expect(loadLesson(store, 's1')?.words).toEqual([{ id: 'w', term: 'a', meaning: 'b', order: 0 }]);
     expect(loadLesson(store, 'nope')).toBeNull();

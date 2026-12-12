@@ -33,7 +33,11 @@ import {
   type Side,
 } from '../utils/wordChain';
 
-const props = defineProps<{ lessonId: string; lessons: Array<{ id: string; title: string }> }>();
+const props = defineProps<{
+  lessonId: string;
+  lessons: Array<{ id: string; title: string; folderId?: string | null }>;
+  folders?: Array<{ id: string; title: string; order?: number | null }>;
+}>();
 const emit = defineEmits<{ 'update:lessonId': [string] }>();
 
 const route = useRoute();
@@ -315,7 +319,7 @@ onBeforeUnmount(() => {
         <span>Bài học (từ trong bài được ×2 điểm)</span>
         <select :value="lessonId" class="px-select px-sunken" @change="emit('update:lessonId', ($event.target as HTMLSelectElement).value)">
           <option value="">Không chọn bài</option>
-          <option v-for="l in lessons" :key="l.id" :value="l.id">{{ l.title }}</option>
+          <LessonOptions :lessons="lessons" :folders="folders" />
         </select>
       </label>
       <div class="row">

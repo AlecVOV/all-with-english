@@ -1,9 +1,15 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { computed, ref, onMounted } from 'vue';
 import { BADGES, liveStreak, loadStreak, loadUnlocked } from '../utils/achievements';
 import { browserStore } from '../utils/localStore';
+import { groupByFolder, UNFILED_LABEL } from '../utils/folders';
+import type { Folder } from '../composables/useFolders';
 
 const { listWordSets, deleteWordSet } = useWordSets();
+const { listFolders } = useFolders();
+const folders = ref<Folder[]>([]);
+/** folders first (with how many lessons each holds), then the lessons in none */
+const grouped = computed(() => groupByFolder(wordSets.value, folders.value));
 // Deleting a whole lesson is for signed-in teachers only (the backend refuses guests).
 const { isTeacher } = useTeacher();
 const wordSets = ref<Awaited<ReturnType<typeof listWordSets>>>([]);
@@ -18,7 +24,10 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    wordSets.value = await listWordSets({ offlineCopy: true });
+    // folders are a nicety: if they cannot be read, every lesson is simply listed
+    const [sets, list] = await Promise.all([listWordSets({ offlineCopy: true }), listFolders().catch(() => [] as Folder[])]);
+    wordSets.value = sets;
+    folders.value = list;
   } catch (e: any) {
     error.value = e.message ?? 'Không tải được danh sách bài học';
   } finally {
@@ -100,16 +109,24 @@ onMounted(load);
     <template v-else>
       <p v-if="deleteError" class="alert" role="alert">{{ deleteError }}</p>
       <h2 class="section-title font-arcade">SELECT STAGE</h2>
-      <PixelPanel v-if="wordSets.length === 0" tone="sunken">
+      <PixelPanel v-if="wordSets.length === 0 && folders.length === 0" tone="sunken">
         <p class="empty">Chưa có bài học nào. Bấm “Bài học mới” để bắt đầu nhập từ vựng.</p>
       </PixelPanel>
-      <WordSetList
-        v-else
-        :word-sets="wordSets"
-        :deleting-id="deletingId"
-        :can-delete="isTeacher"
-        @delete="askDelete"
-      />
+      <template v-else>
+        <ul v-if="grouped.folders.length" class="folders" aria-label="Thư mục bài học">
+          <li v-for="g in grouped.folders" :key="g.folder.id">
+            <FolderCard :folder="g.folder" :count="g.lessons.length" />
+          </li>
+        </ul>
+        <h3 v-if="grouped.folders.length && grouped.unfiled.length" class="unfiled-title">{{ UNFILED_LABEL }}</h3>
+        <WordSetList
+          v-if="grouped.unfiled.length"
+          :word-sets="grouped.unfiled"
+          :deleting-id="deletingId"
+          :can-delete="isTeacher"
+          @delete="askDelete"
+        />
+      </template>
     </template>
     <ConfirmDeleteDialog
       :title="pendingDelete?.title ?? null"
@@ -187,6 +204,19 @@ onMounted(load);
 }
 .alert {
   margin-bottom: var(--sp-4);
+}
+.folders {
+  list-style: none;
+  margin: 0 0 var(--sp-8);
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--sp-5);
+}
+.unfiled-title {
+  margin: 0 0 var(--sp-4);
+  color: var(--color-text-muted);
+  font-size: var(--fs-lg);
 }
 .empty {
   font-size: var(--fs-md);
