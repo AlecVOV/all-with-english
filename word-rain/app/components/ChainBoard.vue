@@ -123,6 +123,7 @@ watch(
   justify-content: flex-end;
 }
 .word {
+  max-width: 100%;
   display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;

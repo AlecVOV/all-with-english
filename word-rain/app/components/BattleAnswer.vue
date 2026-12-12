@@ -60,7 +60,7 @@ onMounted(() => typing && nextTick(() => inputRef.value?.focus()));
       @click="emit('answer', opt)"
     >
       <span class="key font-arcade" aria-hidden="true">{{ 'ABCD'[i] }}</span>
-      <span class="opt" :class="{ en: q.kind === 'choice-word' }">{{ opt }}</span>
+      <span v-fit-text="{ min: 12 }" class="opt" :class="{ en: q.kind === 'choice-word' }">{{ opt }}</span>
     </PixelButton>
   </div>
 </template>
@@ -101,7 +101,7 @@ onMounted(() => typing && nextTick(() => inputRef.value?.focus()));
 }
 .opt {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
   white-space: normal;
   line-height: 1.1;
 }

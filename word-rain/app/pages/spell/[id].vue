@@ -126,14 +126,7 @@ onBeforeUnmount(() => music.setScene('menu'));
         <p class="count font-arcade">{{ index + 1 }}/{{ total }} <span class="score">★ {{ score }}</span></p>
         <p class="meaning">{{ current.meaning }}</p>
         <p class="pattern font-arcade" :aria-label="`Gợi ý: ${current.pattern.replaceAll('_', ' gạch ')}`">
-          <span
-            v-for="(ch, i) in [...current.pattern]"
-            :key="`${index}-${i}`"
-            class="tile px-surface"
-            :class="{ gap: ch === '_', space: ch === ' ' }"
-            aria-hidden="true"
-            >{{ ch === '_' || ch === ' ' ? '' : ch }}</span
-          >
+          <LetterTiles :key="index" :text="current.pattern" :max-px="36" :min-px="16" :tile-class="(ch: string) => ['px-surface', { gap: ch === '_' }]" aria-hidden="true" />
         </p>
 
         <form class="answer" :class="{ shake }" @submit.prevent="verdict ? next() : submit()">
@@ -192,34 +185,15 @@ onBeforeUnmount(() => music.setScene('menu'));
   justify-content: center;
   gap: 4px;
 }
-.tile {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 44px;
+.pattern :deep(.tile) {
   background: var(--color-surface);
   color: var(--color-text-on-surface);
   border: 2px solid var(--color-shadow);
   box-shadow: 2px 2px 0 var(--color-shadow);
-  font-size: var(--fs-arcade-md);
-  text-transform: uppercase;
 }
-.tile.gap {
+.pattern :deep(.tile.gap) {
   background: var(--color-surface-sunken);
   border: 2px dashed var(--color-highlight);
-}
-.tile.space {
-  width: 16px;
-  background: none;
-  border: 0;
-  box-shadow: none;
-}
-@media (max-width: 480px) {
-  .tile {
-    width: 26px;
-    height: 34px;
-    font-size: var(--fs-arcade-sm);
-  }
 }
 .answer {
   display: flex;

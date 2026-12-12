@@ -144,7 +144,7 @@ onBeforeUnmount(() => {
               :aria-label="isUp(i) ? c.text : `Thẻ úp số ${i + 1}`"
               @click="flip(i)"
             >
-              <span v-if="isUp(i)" class="text" :class="{ term: c.side === 'term' }">{{ c.text }}</span>
+              <span v-if="isUp(i)" v-fit-text="{ min: 14 }" class="text" :class="{ term: c.side === 'term' }">{{ c.text }}</span>
               <span v-else class="back font-arcade" aria-hidden="true">?</span>
             </button>
           </li>
@@ -234,9 +234,10 @@ onBeforeUnmount(() => {
   text-shadow: 3px 3px 0 var(--color-shadow);
 }
 .text {
+  display: block;
+  width: 100%;
   font-size: var(--fs-md);
   line-height: 1.1;
-  overflow-wrap: anywhere;
 }
 .text.term {
   font-weight: 700;

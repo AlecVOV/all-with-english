@@ -17,6 +17,7 @@ import {
 } from '../composables/useGameState';
 import { BOSS_NAMES, BOSS_SECONDS, bossKindFor, pickBossWords, type BossOutcome } from '../composables/useBoss';
 import { isTouchDevice, listenSubmitAction } from '../utils/inputModel';
+import { blockLeft } from '../utils/fitText';
 
 const props = defineProps<{
   words: GameWord[];
@@ -220,9 +221,39 @@ function chooseRule(rule: GameRule) {
 // ---------- field size (falling words move with transform, in px) ----------
 
 const fieldHeight = ref(400);
+const fieldWidth = ref(800);
 let resizeObserver: ResizeObserver | null = null;
 const BLOCK_HEIGHT = 44;
 const GROUND_HEIGHT = 8;
+
+/** Phones get wider blocks (CSS .block max-width), long phrases need the room. */
+const blockMaxFrac = computed(() => (fieldWidth.value <= 448 ? 0.8 : 0.7));
+/** Room for a block's text: max width minus padding and border (see .block). */
+const blockTextWidth = computed(() => fieldWidth.value * blockMaxFrac.value - (fieldWidth.value <= 448 ? 24 : 32));
+
+/**
+ * Measured width of each falling block, read once per frame before Vue
+ * patches the DOM (no forced layout). blockLeft() clamps each block inside
+ * the field by its real width, so a long word never pokes out of a side.
+ */
+const blockWidths = ref(new Map<number, number>());
+function measureBlocks() {
+  const field = fieldRef.value;
+  if (!field) return;
+  const seen = new Set<number>();
+  for (const el of field.querySelectorAll<HTMLElement>('[data-fall-id]')) {
+    const id = Number(el.dataset.fallId);
+    seen.add(id);
+    if (blockWidths.value.get(id) !== el.offsetWidth) blockWidths.value.set(id, el.offsetWidth);
+  }
+  for (const id of blockWidths.value.keys()) if (!seen.has(id)) blockWidths.value.delete(id);
+}
+function blockStyle(w: FallingWord) {
+  const width = blockWidths.value.get(w.fallId);
+  // first frame, before it is measured: the CSS anchor (left x%, back by x% of its width)
+  if (width === undefined) return { left: `${w.x}%`, transform: `translate(-${w.x}%, ${yToPx(w.y)}px)` };
+  return { left: `${blockLeft(w.x, width, fieldWidth.value)}px`, transform: `translateY(${yToPx(w.y)}px)` };
+}
 
 /** y (0–100, 100 = touching the ground) → px from the field's top. */
 function yToPx(y: number) {
@@ -621,6 +652,7 @@ function loop(ts: number) {
     }
   }
 
+  measureBlocks();
   aimGun();
 
   if (paused.value) {
@@ -790,7 +822,9 @@ function submitBoss() {
 function observeField() {
   if (!fieldRef.value || resizeObserver) return;
   resizeObserver = new ResizeObserver(([entry]) => {
-    if (entry) fieldHeight.value = entry.contentRect.height;
+    if (!entry) return;
+    fieldHeight.value = entry.contentRect.height;
+    fieldWidth.value = entry.contentRect.width;
   });
   resizeObserver.observe(fieldRef.value);
 }
@@ -982,7 +1016,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
             speaking: listen && lowest?.fallId === w.fallId,
           }"
           :data-fall-id="w.fallId"
-          :style="{ left: w.x + '%', transform: `translate(-${w.x}%, ${yToPx(w.y)}px)` }"
+          :style="blockStyle(w)"
           @click="listen && speech.speak(w.term, { force: true })"
         >
           <span v-if="w.power" class="badge font-arcade" :title="POWER_SAY[w.power]">{{ POWER_BADGE[w.power] }}</span>
@@ -991,9 +1025,16 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
               <path fill="currentColor" d="M1 6h3v4H1zM4 5h2v6H4zM6 3h2v10H6zM8 1h2v14H8zM12 5h1v6h-1zM14 3h1v10h-1z" />
             </svg>
           </span>
-          <span v-else class="meaning" :class="{ term: reverse }">{{ reverse ? w.term : w.meaning }}</span>
+          <span v-else v-fit-text="{ width: blockTextWidth, min: 14 }" class="meaning" :class="{ term: reverse }">{{ reverse ? w.term : w.meaning }}</span>
           <!-- typed letters + one blank per letter left ("ap___"); first letter as a hint low down ("a____") -->
-          <span v-if="masks.has(w.fallId)" class="mask font-arcade" :class="{ hint: targetId !== w.fallId }" aria-hidden="true">{{ masks.get(w.fallId) }}</span>
+          <span
+            v-if="masks.has(w.fallId)"
+            v-fit-text="{ width: blockTextWidth - 8, min: 7 }"
+            class="mask font-arcade"
+            :class="{ hint: targetId !== w.fallId }"
+            aria-hidden="true"
+            >{{ masks.get(w.fallId) }}</span
+          >
         </div>
 
         <!-- a word just hit stays in place for the beam's travel time, then explodes -->
@@ -1004,7 +1045,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           :style="{ left: g.left + 'px', top: g.top + 'px', width: g.width + 'px', minHeight: g.height + 'px' }"
           aria-hidden="true"
         >
-          <span class="meaning">{{ g.text }}</span>
+          <span v-fit-text="{ width: g.width - 24, min: 14 }" class="meaning">{{ g.text }}</span>
         </div>
 
         <div
@@ -1054,14 +1095,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
             </p>
             <p class="boss-count font-arcade" aria-hidden="true">{{ boss.index.value + 1 }}/{{ boss.words.value.length }}</p>
             <p class="scrambled font-arcade" aria-hidden="true">
-              <span
-                v-for="(ch, i) in [...boss.current.value.scrambled]"
-                :key="`${boss.index.value}-${i}`"
-                class="tile"
-                :class="{ space: ch === ' ' }"
-                :style="{ animationDelay: `${i * 0.04}s` }"
-                >{{ ch === ' ' ? '' : ch }}</span
-              >
+              <LetterTiles :key="boss.index.value" :text="boss.current.value.scrambled" :max-px="34" :min-px="16" :stagger="0.04" />
             </p>
             <button v-if="listen" type="button" class="replay boss-replay px-surface" @click="sayAgain">
               <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true" shape-rendering="crispEdges">
@@ -1069,7 +1103,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
               </svg>
               Nghe lại
             </button>
-            <p v-else class="boss-meaning">{{ boss.current.value.meaning }}</p>
+            <p v-else v-fit-text="{ min: 18 }" class="boss-meaning">{{ boss.current.value.meaning }}</p>
             <div class="boss-timer" role="timer" :aria-label="`Còn ${bossSecondsLeft} giây`">
               <span class="timer-bar"><span class="timer-fill" :style="{ width: `${(boss.timeLeft.value / BOSS_SECONDS) * 100}%` }" /></span>
               <span class="timer-num font-arcade" aria-hidden="true">{{ bossSecondsLeft }}</span>
@@ -1390,12 +1424,15 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   font-size: var(--fs-md);
   line-height: 1.2;
   text-align: center;
-  overflow-wrap: anywhere;
+  /* never break inside a word: phrases wrap at spaces, long words get a
+     smaller font instead (v-fit-text) */
+  overflow-wrap: normal;
+  word-break: normal;
   will-change: transform;
 }
 @media (max-width: 480px) {
   .block {
-    max-width: 60%;
+    max-width: 80%;
     min-height: 36px;
     padding: 2px var(--sp-2);
     font-size: var(--fs-sm);
@@ -1424,7 +1461,8 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   color: var(--color-on-shadow);
   font-size: var(--fs-arcade-sm);
   letter-spacing: 2px;
-  white-space: pre;
+  /* keeps the blanks' spaces, wraps a phrase between its words */
+  white-space: pre-wrap;
   font-size-adjust: none;
 }
 /* hint shown without typing: cyan, so it reads as "given", not "typed" */
@@ -1826,34 +1864,13 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 }
 .scrambled {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px;
+  width: 100%;
 }
-.tile {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 40px;
+.scrambled :deep(.tile) {
   background: var(--color-accent);
   color: var(--color-text-on-light);
   border: 2px solid var(--color-shadow);
   box-shadow: 2px 2px 0 var(--color-shadow);
-  font-size: var(--fs-arcade-md);
-  text-transform: uppercase;
-}
-.tile.space {
-  width: 16px;
-  background: none;
-  border: 0;
-  box-shadow: none;
-}
-@media (max-width: 480px) {
-  .tile {
-    width: 24px;
-    height: 30px;
-    font-size: var(--fs-arcade-sm);
-  }
 }
 @keyframes tile-in {
   from {
@@ -1862,13 +1879,12 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .tile {
+  .scrambled :deep(.tile) {
     animation: tile-in 0.25s steps(3) both;
   }
 }
 .boss-meaning {
   font-size: var(--fs-lg);
-  overflow-wrap: anywhere;
 }
 .boss-timer {
   display: flex;

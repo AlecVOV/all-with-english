@@ -19,7 +19,7 @@ watch(
 <template>
   <dialog ref="dialog" class="word-dialog px-surface" aria-labelledby="wd-title" @close="emit('close')">
     <template v-if="word">
-      <h2 id="wd-title" class="title font-arcade">{{ word }}</h2>
+      <h2 id="wd-title" v-fit-text="{ min: 12 }" class="title font-arcade">{{ word }}</h2>
       <p v-if="meaning" class="meaning">{{ meaning }}</p>
       <WordInfo :term="word" />
       <PixelButton class="close" @click="emit('close')">Đóng</PixelButton>
@@ -43,7 +43,6 @@ watch(
   margin-bottom: var(--sp-2);
   color: var(--color-highlight);
   font-size: var(--fs-arcade-lg);
-  overflow-wrap: anywhere;
 }
 .meaning {
   margin-bottom: var(--sp-3);
