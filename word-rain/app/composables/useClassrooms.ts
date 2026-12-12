@@ -127,7 +127,8 @@ export function useClassrooms() {
   async function createClassroom(name: string): Promise<Classroom> {
     const auth = await dataAuth();
     // id made here, so a retry after a lost response cannot create a second class
-    const input = { id: newRecordId(), name: name.trim(), code: generateClassCode() };
+    // owner sent by the app: since round 8 only the teachers group may create, the owner rule no longer fills it
+    const input = { id: newRecordId(), name: name.trim(), code: generateClassCode(), owner: useTeacher().session.value?.sub ?? null };
     try {
       await runOne(() => client.graphql({ query: CREATE, variables: { input }, ...auth }) as Promise<MutationResult>);
     } catch (e) {

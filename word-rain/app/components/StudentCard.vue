@@ -10,7 +10,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { NAME_MAX } from '../composables/useGameResults';
 
-const { session, ensureSession } = useTeacher();
+const { isTeacher, ensureSession } = useTeacher();
 const { profile, update, active } = useProfile();
 const ready = ref(false);
 
@@ -27,7 +27,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div v-if="ready && session" class="student teacher-note">
+  <div v-if="ready && isTeacher" class="student teacher-note">
     <p>Bạn đang đăng nhập tài khoản giáo viên: lượt chơi này không được lưu vào trang tiến độ.</p>
   </div>
   <div v-else class="student">

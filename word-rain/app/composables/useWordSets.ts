@@ -1,182 +1,189 @@
 import { generateClient } from 'aws-amplify/data';
 import type { Schema } from '../../amplify/data/resource';
-import { newRecordId, runInBatches, runOne, summarizeFailures } from '../utils/mutationBatch';
-import { dataAuth } from './useTeacher';
+import { newRecordId, runInBatches, runOne, summarizeFailures, type MutationResult } from '../utils/mutationBatch';
+import { dataAuth, lessonAuth } from './useTeacher';
 import { ref } from 'vue';
 import { browserStore } from '../utils/localStore';
 import { isOffline, loadLesson, loadList, saveLesson, saveList } from '../utils/lessonCache';
+import { isApproved, lessonStatus, parseItems, type LessonItem, type LessonStatus } from '../utils/lessonDiff';
 
 /** The page shows lessons from this browser's offline copy (no connection). */
 export const usingOfflineCopy = ref(false);
 
+/**
+ * Lessons (WordSet). Since round 8 the words live in WordSet.items (JSON)
+ * and every change goes through a server mutation that also writes a
+ * revision (amplify/data/resource.ts, note L); there is no way for the app
+ * to change a lesson without it. Lessons saved before round 8 still have
+ * their words as Word rows: they are read from there until saved again.
+ * Plain GraphQL, so a stale amplify_outputs.json does not matter.
+ */
 const client = generateClient<Schema>();
 
-type WordRecord = Schema['Word']['type'];
+export interface Lesson {
+  id: string;
+  title: string;
+  wordCount?: number | null;
+  folderId?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  status?: string | null;
+  version?: number | null;
+  createdByName?: string | null;
+  rejectReason?: string | null;
+  reviewedByName?: string | null;
+  reviewedAt?: string | null;
+}
 
-// Goes through the WordSet.words relationship resolver, which is a DynamoDB Query
-// on the GSI the hasMany already created (gsi-WordSet.words) — it reads only this
-// set's words. Avoid Word.list({ filter }) and the SDK lazy loader wordSet.words():
-// both compile to a Scan of the whole Word table, costing reads for every word of
-// every set and returning partial pages.
-const WORDS_OF_SET_QUERY = /* GraphQL */ `
+/** A word as the pages use it (order = position in the lesson). */
+export interface LessonWord {
+  id: string;
+  wordSetId: string;
+  term: string;
+  meaning: string;
+  order: number;
+}
+
+const FIELDS = 'id title wordCount folderId createdAt updatedAt status version createdByName rejectReason reviewedByName reviewedAt';
+
+const LIST = /* GraphQL */ `
+  query ListLessons($limit: Int, $nextToken: String) {
+    listWordSets(limit: $limit, nextToken: $nextToken) {
+      items { ${FIELDS} }
+      nextToken
+    }
+  }
+`;
+const GET = /* GraphQL */ `
+  query GetLesson($id: ID!) {
+    getWordSet(id: $id) { ${FIELDS} items }
+  }
+`;
+// Lessons from before round 8: their Word rows, through the WordSet.words
+// relationship (a Query on its GSI). Never Word.list({ filter }): a Scan of
+// the whole table that returns partial pages.
+const WORDS_OF_SET = /* GraphQL */ `
   query WordsOfSet($id: ID!, $limit: Int, $nextToken: String) {
     getWordSet(id: $id) {
       id
       words(limit: $limit, nextToken: $nextToken) {
-        items {
-          id
-          wordSetId
-          term
-          meaning
-          order
-          createdAt
-          updatedAt
-        }
+        items { id wordSetId term meaning order }
         nextToken
       }
     }
   }
 `;
+const CREATE = /* GraphQL */ `
+  mutation CreateLesson($id: ID!, $title: String!, $items: AWSJSON!, $folderId: ID, $creatorName: String) {
+    createLesson(id: $id, title: $title, items: $items, folderId: $folderId, creatorName: $creatorName) { ${FIELDS} }
+  }
+`;
+const SAVE = /* GraphQL */ `
+  mutation SaveLesson($id: ID!, $title: String!, $items: AWSJSON!, $expectedVersion: Int!, $editorName: String) {
+    saveLesson(id: $id, title: $title, items: $items, expectedVersion: $expectedVersion, editorName: $editorName) { ${FIELDS} }
+  }
+`;
+const SET_FOLDER = /* GraphQL */ `
+  mutation SetLessonFolder($id: ID!, $folderId: ID) {
+    setLessonFolder(id: $id, folderId: $folderId) { id folderId }
+  }
+`;
+const DELETE_SET = /* GraphQL */ `
+  mutation DeleteWordSet($input: DeleteWordSetInput!) {
+    deleteWordSet(input: $input) { id }
+  }
+`;
+const DELETE_WORD = /* GraphQL */ `
+  mutation DeleteWord($input: DeleteWordInput!) {
+    deleteWord(input: $input) { id }
+  }
+`;
 
-interface WordsOfSetResult {
-  getWordSet: {
-    words: { items: WordRecord[]; nextToken: string | null } | null;
-  } | null;
+export function graphqlErrorMessage(e: unknown): string {
+  const errs = (e as { errors?: { message: string }[] })?.errors;
+  if (Array.isArray(errs) && errs.length) return errs.map((x) => x.message).join(', ');
+  return (e as Error)?.message ?? String(e);
 }
 
-function graphqlErrorMessage(e: any): string {
-  return e?.errors?.map((err: { message: string }) => err.message).join(', ') ?? e?.message ?? String(e);
+async function query<T>(q: string, variables: object, auth: object): Promise<T> {
+  try {
+    const res = (await client.graphql({ query: q, variables: variables as never, ...auth })) as { data: T };
+    return res.data;
+  } catch (e) {
+    throw new Error(graphqlErrorMessage(e));
+  }
 }
 
-/** List every Word of a set, following nextToken (a page is capped by `limit`). */
-async function listWordsOfSet(wordSetId: string): Promise<WordRecord[]> {
-  const all: WordRecord[] = [];
+/** A mutation as runOne/runInBatches expect it (errors in the result, retried on throttling). */
+async function mutation(q: string, variables: object, auth: object): Promise<MutationResult> {
+  try {
+    return (await client.graphql({ query: q, variables: variables as never, ...auth })) as unknown as MutationResult;
+  } catch (e) {
+    const errors = (e as { errors?: { message: string; errorType?: string }[] })?.errors;
+    if (errors) return { data: null, errors } as MutationResult;
+    throw e;
+  }
+}
+
+async function needSignIn() {
+  const auth = await lessonAuth();
+  if (!auth) throw new Error('Cần đăng nhập bằng email để tạo hoặc sửa bài.');
+  return auth;
+}
+
+/** Every Word row of a lesson from before round 8 (all pages). */
+async function legacyWords(wordSetId: string): Promise<LessonWord[]> {
+  const all: LessonWord[] = [];
   const auth = await dataAuth();
   let nextToken: string | null = null;
   do {
-    let result: { data: WordsOfSetResult };
-    try {
-      result = (await client.graphql({
-        query: WORDS_OF_SET_QUERY,
-        variables: { id: wordSetId, limit: 1000, nextToken },
-        ...auth,
-      })) as { data: WordsOfSetResult };
-    } catch (e) {
-      throw new Error(graphqlErrorMessage(e));
-    }
-    const page = result.data.getWordSet?.words;
+    const data: { getWordSet: { words: { items: LessonWord[]; nextToken: string | null } | null } | null } = await query(
+      WORDS_OF_SET,
+      { id: wordSetId, limit: 1000, nextToken },
+      auth,
+    );
+    const page = data.getWordSet?.words;
     all.push(...(page?.items ?? []));
     nextToken = page?.nextToken ?? null;
   } while (nextToken);
-  return all;
+  return all.sort((a, b) => a.order - b.order);
 }
 
-export interface WordInput {
-  term: string;
-  meaning: string;
-}
+export type LessonFilter = 'approved' | 'pending' | 'all';
 
-/**
- * Creates every word with a client-generated id. Returns all the ids it tried,
- * including failed ones: a "failed" create may still have landed if only its
- * response was lost, so a rollback must try to delete those too.
- */
-async function createWords(wordSetId: string, words: WordInput[]) {
-  const planned = words.map((w, index) => ({
-    id: newRecordId(),
-    wordSetId,
-    term: w.term,
-    meaning: w.meaning,
-    order: index,
-  }));
-  const auth = await dataAuth();
-  const { failed } = await runInBatches(planned, (w) => client.models.Word.create(w, auth));
-  return { ids: planned.map((w) => w.id), failed };
-}
-
-/** Deletes words by id; returns the ones that could not be deleted. */
-async function deleteWords(ids: string[]) {
-  const auth = await dataAuth();
-  const { failed } = await runInBatches(ids, (id) => client.models.Word.delete({ id }, auth));
-  return failed;
-}
-
-/**
- * CRUD helpers around Amplify Data for WordSet/Word.
- * Every call goes straight to AppSync — no server route, no Lambda,
- * to keep the whole app inside Amplify Hosting + AppSync + DynamoDB free tier.
- */
 export function useWordSets() {
   /**
-   * All or nothing: if any word fails to save, the words already written and
-   * the WordSet are deleted again, so no half-saved lesson (with a wrong
-   * wordCount) is left behind to be saved a second time as a duplicate.
+   * Lessons, newest first. Default: approved only (the main list, battles,
+   * assignments, folders); 'pending' for the review queue (pending and
+   * rejected). `offlineCopy` (read-only pages): keep a copy in this browser
+   * and fall back to it when offline.
    */
-  async function createWordSet(title: string, words: WordInput[], folderId?: string | null) {
-    const wordSetId = newRecordId();
-    const auth = await dataAuth();
+  async function listWordSets(opts: { offlineCopy?: boolean; status?: LessonFilter } = {}): Promise<Lesson[]> {
+    let all: Lesson[];
     try {
-      await runOne(() =>
-        client.models.WordSet.create({ id: wordSetId, title, wordCount: words.length, ...(folderId ? { folderId } : {}) }, auth),
-      );
-    } catch (e) {
-      throw new Error(`Không tạo được bài học (${(e as Error).message}), bấm lưu để thử lại.`);
-    }
-
-    const { ids, failed } = await createWords(wordSetId, words);
-    if (failed.length === 0) return { id: wordSetId, title, wordCount: words.length };
-
-    const reason = `Không lưu được ${failed.length}/${words.length} từ (${summarizeFailures(failed)})`;
-    const leftover = await deleteWords(ids);
-    let setRemoved = false;
-    if (leftover.length === 0) {
-      try {
-        await runOne(() => client.models.WordSet.delete({ id: wordSetId }, auth));
-        setRemoved = true;
-      } catch {
-        // reported below
-      }
-    }
-    if (setRemoved) throw new Error(`${reason}. Bài học chưa được tạo, bấm lưu để thử lại.`);
-    throw new Error(
-      `${reason}, và chưa dọn được bản lưu dở. Bài học có thể đang thiếu từ: hãy vào Sửa để lưu lại hoặc Xoá bài đó.`,
-    );
-  }
-
-  /**
-   * Every lesson, newest first. `offlineCopy` (read-only pages): keep a copy
-   * in this browser, and fall back to it when the device is offline.
-   */
-  async function listWordSets(opts: { offlineCopy?: boolean } = {}) {
-    try {
-      const sets = await fetchWordSets();
-      if (opts.offlineCopy) saveList(browserStore(), sets);
+      all = await fetchLessons();
+      if (opts.offlineCopy) saveList(browserStore(), all.filter(isApproved));
       usingOfflineCopy.value = false;
-      return sets;
     } catch (e) {
       const cached = opts.offlineCopy && isOffline() ? loadList(browserStore()) : null;
       if (!cached) throw e;
       usingOfflineCopy.value = true;
-      return cached as unknown as Awaited<ReturnType<typeof fetchWordSets>>;
+      all = cached as Lesson[];
     }
+    const status = opts.status ?? 'approved';
+    if (status === 'all') return all;
+    return all.filter((l) => (status === 'approved' ? isApproved(l) : lessonStatus(l) !== 'approved'));
   }
 
   /** A list call returns one page, so follow nextToken to the end. */
-  async function fetchWordSets() {
-    const all: Schema['WordSet']['type'][] = [];
+  async function fetchLessons(): Promise<Lesson[]> {
+    const all: Lesson[] = [];
     const auth = await dataAuth();
-    let nextToken: string | null | undefined = null;
+    let nextToken: string | null = null;
     do {
-      const page: Awaited<ReturnType<typeof client.models.WordSet.list>> = await client.models.WordSet.list({
-        limit: 1000,
-        nextToken,
-        ...auth,
-      });
-      if (page.errors?.length) {
-        throw new Error(page.errors.map((e: { message: string }) => e.message).join(', '));
-      }
-      all.push(...page.data);
-      nextToken = page.nextToken;
+      const data: { listWordSets: { items: Lesson[]; nextToken: string | null } } = await query(LIST, { limit: 1000, nextToken }, auth);
+      all.push(...data.listWordSets.items);
+      nextToken = data.listWordSets.nextToken;
     } while (nextToken);
     return all.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
   }
@@ -184,7 +191,7 @@ export function useWordSets() {
   /** A lesson and its words; `offlineCopy` as in listWordSets (never for the edit page). */
   async function getWordSetWithWords(wordSetId: string, opts: { offlineCopy?: boolean } = {}) {
     try {
-      const lesson = await fetchWordSetWithWords(wordSetId);
+      const lesson = await fetchLesson(wordSetId);
       if (opts.offlineCopy) saveLesson(browserStore(), lesson);
       usingOfflineCopy.value = false;
       return lesson;
@@ -192,88 +199,80 @@ export function useWordSets() {
       const cached = opts.offlineCopy && isOffline() ? loadLesson(browserStore(), wordSetId) : null;
       if (!cached) throw e;
       usingOfflineCopy.value = true;
-      return cached as unknown as Awaited<ReturnType<typeof fetchWordSetWithWords>>;
+      return cached as unknown as Awaited<ReturnType<typeof fetchLesson>>;
     }
   }
 
-  async function fetchWordSetWithWords(wordSetId: string) {
-    const { data: wordSet, errors } = await client.models.WordSet.get({ id: wordSetId }, await dataAuth());
-    if (errors || !wordSet) {
-      throw new Error(errors?.map((e) => e.message).join(', ') ?? 'Không tìm thấy bài học');
+  async function fetchLesson(wordSetId: string): Promise<{ wordSet: Lesson & { legacy: boolean }; words: LessonWord[] }> {
+    const data: { getWordSet: (Lesson & { items?: unknown }) | null } = await query(GET, { id: wordSetId }, await dataAuth());
+    const ws = data.getWordSet;
+    if (!ws) throw new Error('Không tìm thấy bài học');
+    const { items: raw, ...wordSet } = ws;
+    const items = parseItems(raw);
+    if (items) {
+      const words = items.map((w, order) => ({ id: w.id, wordSetId, term: w.term, meaning: w.meaning, order }));
+      return { wordSet: { ...wordSet, legacy: false }, words };
     }
-
-    const words = await listWordsOfSet(wordSetId);
-
-    return {
-      wordSet,
-      words: words.sort((a, b) => a.order - b.order),
-    };
+    return { wordSet: { ...wordSet, legacy: true }, words: await legacyWords(wordSetId) };
   }
 
   /**
-   * Replaces the whole word list (simplest way to handle add/remove/reorder;
-   * editing is rare, not a hot path). New words are written first and the old
-   * ones deleted only once every new word is saved, so a dropped connection
-   * can never leave the lesson empty: at worst it holds old + new words, and
-   * saving again cleans that up (the old leftovers are re-read and deleted).
+   * A new lesson (signed-in users): pending until a teacher approves it,
+   * approved at once for a teacher/admin. The id is made here, so a retry
+   * after a lost response cannot create it twice.
    */
-  /** `folderId`: undefined keeps the lesson's folder, null takes it out of any folder. */
-  async function updateWordSet(wordSetId: string, title: string, words: WordInput[], folderId?: string | null) {
-    const existingWords = await listWordsOfSet(wordSetId);
-
-    const { ids: newIds, failed } = await createWords(wordSetId, words);
-    if (failed.length > 0) {
-      const leftover = await deleteWords(newIds);
-      const reason = `Không lưu được ${failed.length}/${words.length} từ (${summarizeFailures(failed)})`;
-      if (leftover.length === 0) throw new Error(`${reason}. Bài học vẫn giữ nguyên như cũ, bấm lưu để thử lại.`);
-      throw new Error(`${reason}. Bài học có thể đang lẫn vài từ mới, bấm lưu lại để sửa.`);
-    }
-
+  async function createWordSet(title: string, items: LessonItem[], opts: { folderId?: string | null; creatorName?: string } = {}): Promise<Lesson> {
+    const auth = await needSignIn();
+    const id = newRecordId();
+    const variables = { id, title, items: JSON.stringify(items), folderId: opts.folderId || null, creatorName: opts.creatorName || null };
     try {
-      const auth = await dataAuth();
-      await runOne(() =>
-        client.models.WordSet.update(
-          { id: wordSetId, title, wordCount: words.length, ...(folderId !== undefined ? { folderId } : {}) },
-          auth,
-        ),
-      );
+      const data = await query<{ createLesson: Lesson }>(CREATE, variables, auth);
+      return data.createLesson;
     } catch (e) {
-      const leftover = await deleteWords(newIds);
-      const reason = `Không cập nhật được bài học (${(e as Error).message})`;
-      if (leftover.length === 0) throw new Error(`${reason}. Bài học vẫn giữ nguyên như cũ, bấm lưu để thử lại.`);
-      throw new Error(`${reason}. Bài học có thể đang lẫn vài từ mới, bấm lưu lại để sửa.`);
-    }
-
-    const notDeleted = await deleteWords(existingWords.map((w) => w.id));
-    if (notDeleted.length > 0) {
-      throw new Error(
-        `Đã lưu danh sách mới, nhưng còn ${notDeleted.length} từ cũ chưa xoá được (${summarizeFailures(notDeleted)}). ` +
-          'Bấm lưu lại một lần nữa để dọn.',
-      );
+      throw new Error(`Không tạo được bài học (${(e as Error).message}), bấm lưu để thử lại.`);
     }
   }
 
-  /** Deletes the words first; the WordSet goes only if every word is gone, so no Word is orphaned. */
+  /**
+   * New title and words (signed-in users). expectedVersion: the version the
+   * editor opened; if someone saved since, the server refuses (no overwrite).
+   */
+  async function updateWordSet(wordSetId: string, title: string, items: LessonItem[], opts: { expectedVersion: number; editorName?: string }): Promise<Lesson> {
+    const auth = await needSignIn();
+    const variables = { id: wordSetId, title, items: JSON.stringify(items), expectedVersion: opts.expectedVersion, editorName: opts.editorName || null };
+    const data = await query<{ saveLesson: Lesson }>(SAVE, variables, auth);
+    return data.saveLesson;
+  }
+
+  /** Teachers/admins: put a lesson in a folder (null: take it out). */
+  async function setLessonFolder(wordSetId: string, folderId: string | null) {
+    await runOne(async () => mutation(SET_FOLDER, { id: wordSetId, folderId }, await dataAuth()));
+  }
+
+  /**
+   * Teachers/admins: delete a lesson. Old-style lessons first lose their
+   * Word rows; the lesson goes only if every one is gone, so no Word is
+   * orphaned. Its revisions stay (history).
+   */
   async function deleteWordSet(wordSetId: string) {
-    const words = await listWordsOfSet(wordSetId);
-
-    const notDeleted = await deleteWords(words.map((w) => w.id));
-    if (notDeleted.length > 0) {
-      throw new Error(
-        `Không xoá được ${notDeleted.length}/${words.length} từ (${summarizeFailures(notDeleted)}). ` +
-          'Bài học chưa bị xoá, thử lại sau.',
-      );
-    }
-
     const auth = await dataAuth();
-    await runOne(() => client.models.WordSet.delete({ id: wordSetId }, auth));
+    const words = await legacyWords(wordSetId);
+    const { failed } = await runInBatches(
+      words.map((w) => w.id),
+      (id) => mutation(DELETE_WORD, { input: { id } }, auth),
+    );
+    if (failed.length > 0) {
+      throw new Error(`Không xoá được ${failed.length}/${words.length} từ (${summarizeFailures(failed)}). Bài học chưa bị xoá, thử lại sau.`);
+    }
+    await runOne(() => mutation(DELETE_SET, { input: { id: wordSetId } }, auth));
   }
 
-  return {
-    createWordSet,
-    listWordSets,
-    getWordSetWithWords,
-    updateWordSet,
-    deleteWordSet,
-  };
+  return { listWordSets, getWordSetWithWords, createWordSet, updateWordSet, setLessonFolder, deleteWordSet };
+}
+
+export type { LessonItem, LessonStatus };
+/** What the lesson form hands over: a word and its meaning. */
+export interface WordInput {
+  term: string;
+  meaning: string;
 }

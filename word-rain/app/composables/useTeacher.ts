@@ -1,12 +1,16 @@
 import { computed, ref } from 'vue';
-import { confirmSignIn, fetchAuthSession, signIn, signOut } from 'aws-amplify/auth';
+import { autoSignIn, confirmSignIn, confirmSignUp, fetchAuthSession, resendSignUpCode, signIn, signOut, signUp } from 'aws-amplify/auth';
 
 /**
- * The signed-in teacher, if any. Students never sign in (they are identity
- * pool guests). A teacher signs in to the Cognito user pool; from then on
- * every data call must use authMode 'userPool', because a signed-in browser
- * gets the identity pool's *authenticated* role, which the guest rules do not
- * cover. dataAuth() gives the right option and waits for the session to load.
+ * Who is signed in to the user pool, if anyone.
+ * - Students play as identity pool guests, no sign-in.
+ * - Editors (round 8): anyone signed in with an email code, in no group.
+ *   They may make and edit lessons (lessonAuth); for everything else their
+ *   device calls as the identity pool's authenticated role, which the schema
+ *   gives a guest's rights (dataAuth returns {}).
+ * - Teachers/admins (groups) sign in with a password or a code; every data
+ *   call they make uses authMode 'userPool' (dataAuth).
+ * dataAuth() waits for the session to load.
  */
 export interface TeacherSession {
   email: string;
@@ -43,16 +47,31 @@ export function ensureSession(): Promise<void> {
   return loading;
 }
 
-/** Options to spread into every Amplify Data call. */
+const inTeacherGroup = (s: TeacherSession | null) => !!s?.groups.some((g) => (TEACHER_GROUPS as readonly string[]).includes(g));
+
+/** Options to spread into every Amplify Data call: user pool for teachers/admins, the identity pool otherwise. */
 export async function dataAuth(): Promise<{ authMode: 'userPool' } | Record<string, never>> {
   await ensureSession();
-  return session.value ? { authMode: 'userPool' } : {};
+  return inTeacherGroup(session.value) ? { authMode: 'userPool' } : {};
 }
+
+/** For the lesson mutations (createLesson, saveLesson…): any signed-in user, as a user pool caller. Null when signed out. */
+export async function lessonAuth(): Promise<{ authMode: 'userPool' } | null> {
+  await ensureSession();
+  return session.value ? { authMode: 'userPool' } : null;
+}
+
+/** Where the email-code sign-in stands: a code is on its way to the inbox, or signed in. */
+export type CodeStep = 'code' | 'done';
+
+let pendingSignUp: string | null = null;
 
 export type SignInStep = 'done' | 'new-password' | 'unsupported';
 
 export function useTeacher() {
-  const isTeacher = computed(() => !!session.value?.groups.some((g) => (TEACHER_GROUPS as readonly string[]).includes(g)));
+  const isTeacher = computed(() => inTeacherGroup(session.value));
+  /** signed in at all (an editor, or a teacher/admin) */
+  const signedIn = computed(() => !!session.value);
   const isAdmin = computed(() => !!session.value?.groups.includes('admins'));
 
   /** Re-read the session (after signing in; the tokens just received are fresh). */
@@ -94,11 +113,82 @@ export function useTeacher() {
     return 'unsupported';
   }
 
+  /**
+   * Email-code sign-in, no password. A new email gets an account first
+   * (sign-up is open; the account is in no group). Sign-up is tried first:
+   * with "prevent user existence errors" on, a sign-in for an unknown email
+   * would pretend to send a code that can never work.
+   */
+  async function startEmailSignIn(email: string): Promise<CodeStep> {
+    const username = email.trim().toLowerCase();
+    pendingSignUp = null;
+    try {
+      const r = await signUp({ username, options: { userAttributes: { email: username }, autoSignIn: { authFlowType: 'USER_AUTH' } } });
+      if (r.nextStep.signUpStep === 'CONFIRM_SIGN_UP') {
+        pendingSignUp = username;
+        return 'code';
+      }
+    } catch (e) {
+      const name = (e as { name?: string })?.name;
+      if (name !== 'UsernameExistsException') throw e;
+    }
+    return signInWithCode(username);
+  }
+
+  async function signInWithCode(username: string): Promise<CodeStep> {
+    try {
+      const { nextStep } = await signIn({ username, options: { authFlowType: 'USER_AUTH', preferredChallenge: 'EMAIL_OTP' } });
+      if (nextStep.signInStep === 'DONE') {
+        await refresh();
+        return 'done';
+      }
+      return 'code';
+    } catch (e) {
+      const name = (e as { name?: string })?.name;
+      if (name === 'UserAlreadyAuthenticatedException') {
+        await refresh();
+        return 'done';
+      }
+      if (name === 'UserNotConfirmedException') {
+        // signed up earlier but never typed the code: send a new one
+        await resendSignUpCode({ username });
+        pendingSignUp = username;
+        return 'code';
+      }
+      throw e;
+    }
+  }
+
+  /** The 6–8 digit code from the email. */
+  async function confirmEmailCode(code: string): Promise<CodeStep> {
+    const value = code.replace(/\s+/g, '');
+    if (pendingSignUp) {
+      const username = pendingSignUp;
+      const r = await confirmSignUp({ username, confirmationCode: value });
+      pendingSignUp = null;
+      if (r.nextStep.signUpStep === 'COMPLETE_AUTO_SIGN_IN') {
+        const { nextStep } = await autoSignIn();
+        if (nextStep.signInStep === 'DONE') {
+          await refresh();
+          return 'done';
+        }
+      }
+      // the account exists now: an ordinary sign-in sends a new code
+      return signInWithCode(username);
+    }
+    const { nextStep } = await confirmSignIn({ challengeResponse: value });
+    if (nextStep.signInStep === 'DONE') {
+      await refresh();
+      return 'done';
+    }
+    return 'code';
+  }
+
   async function logout() {
     await signOut();
     session.value = null;
     loading = Promise.resolve();
   }
 
-  return { session, isTeacher, isAdmin, ensureSession, refresh, login, completeNewPassword, logout };
+  return { session, isTeacher, isAdmin, signedIn, ensureSession, refresh, login, completeNewPassword, startEmailSignIn, confirmEmailCode, logout };
 }

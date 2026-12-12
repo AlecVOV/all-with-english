@@ -9,6 +9,8 @@ defineProps<{
   deletingId?: string | null;
   /** show the Xoá button (signed-in teachers only) */
   canDelete?: boolean;
+  /** show "Lịch sử" (teachers/admins: revisions and restore) */
+  canHistory?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -34,6 +36,7 @@ const slot = (i: number) => `SLOT ${String(i + 1).padStart(2, '0')}`;
           <PixelButton :to="`/review/${ws.id}`" variant="info">Ôn flashcard</PixelButton>
           <PixelButton :to="`/games/${ws.id}`" variant="success">Trò khác</PixelButton>
           <PixelButton :to="`/edit/${ws.id}`" variant="secondary">Sửa</PixelButton>
+          <PixelButton v-if="canHistory" :to="`/lich-su/${ws.id}`" variant="secondary">Lịch sử</PixelButton>
           <ShareLesson :word-set-id="ws.id" :title="ws.title" />
           <PixelButton
             v-if="canDelete"
