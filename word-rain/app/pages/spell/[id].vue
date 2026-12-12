@@ -3,6 +3,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { dealSpell, spellCorrect, type SpellQuestion } from '../../utils/miniGames';
 import { recordScore } from '../../utils/highScore';
+import { isTouchDevice } from '../../utils/inputModel';
 
 const route = useRoute();
 const wordSetId = computed(() => String(route.params.id));
@@ -13,6 +14,7 @@ const speech = useSpeech();
 const achievements = useAchievements();
 const themeFx = useThemeFx();
 const quizRef = ref<{ $el?: Element } | null>(null);
+const touch = isTouchDevice();
 
 const questions = ref<SpellQuestion[]>([]);
 const index = ref(0);
@@ -24,7 +26,7 @@ const wrongWords = ref<SpellQuestion[]>([]);
 const finished = ref(false);
 const best = ref<number | null>(null);
 const isNewBest = ref(false);
-const inputRef = ref<{ focus: () => void } | null>(null);
+const inputRef = ref<{ focus: () => void; commit: () => string } | null>(null);
 const nextRef = ref<{ focus: () => void } | null>(null);
 const shake = ref(false);
 
@@ -45,8 +47,10 @@ function deal() {
 
 function submit() {
   const q = current.value;
-  if (!q || verdict.value || !typed.value.trim()) return;
-  if (spellCorrect(q.term, typed.value)) {
+  // read the field itself: a phone keyboard may still be composing the word
+  const answer = inputRef.value?.commit() ?? typed.value;
+  if (!q || verdict.value || !answer.trim()) return;
+  if (spellCorrect(q.term, answer)) {
     verdict.value = 'right';
     score.value++;
     sound.hit();
@@ -59,7 +63,8 @@ function submit() {
     setTimeout(() => (shake.value = false), 250);
   }
   speech.speak(q.term);
-  nextTick(() => nextRef.value?.focus());
+  // phones: focus stays in the field so the keyboard stays open (Enter = next)
+  if (!touch) nextTick(() => nextRef.value?.focus());
 }
 
 function next() {
@@ -141,12 +146,13 @@ onBeforeUnmount(() => music.setScene('menu'));
             autocapitalize="off"
             autocorrect="off"
             spellcheck="false"
-            :readonly="!!verdict"
+            enterkeyhint="next"
+            :readonly="!!verdict && !touch"
             aria-label="Gõ cả từ tiếng Anh"
             placeholder="Gõ cả từ..."
           />
-          <PixelButton v-if="!verdict" type="submit" variant="primary" size="lg">Kiểm tra</PixelButton>
-          <PixelButton v-else ref="nextRef" type="submit" variant="info" size="lg">{{ index + 1 >= total ? 'Xem kết quả' : 'Tiếp ►' }}</PixelButton>
+          <PixelButton v-if="!verdict" type="submit" variant="primary" size="lg" @pointerdown.prevent>Kiểm tra</PixelButton>
+          <PixelButton v-else ref="nextRef" type="submit" variant="info" size="lg" @pointerdown.prevent>{{ index + 1 >= total ? 'Xem kết quả' : 'Tiếp ►' }}</PixelButton>
         </form>
 
         <p v-if="verdict === 'right'" class="verdict right" role="status">Đúng rồi! <strong>{{ current.term }}</strong></p>

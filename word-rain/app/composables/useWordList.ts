@@ -13,7 +13,7 @@ export function loadWordList(): Promise<string[]> {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.text();
       })
-      .then((t) => t.split('\n').filter(Boolean))
+      .then((t) => t.split(/\r?\n/).filter(Boolean))
       .catch((e) => {
         loading = null; // try again next time
         throw e;

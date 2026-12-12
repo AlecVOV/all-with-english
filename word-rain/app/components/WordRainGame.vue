@@ -16,6 +16,7 @@ import {
   type PowerType,
 } from '../composables/useGameState';
 import { BOSS_NAMES, BOSS_SECONDS, bossKindFor, pickBossWords, type BossOutcome } from '../composables/useBoss';
+import { isTouchDevice, listenSubmitAction } from '../utils/inputModel';
 
 const props = defineProps<{
   words: GameWord[];
@@ -63,7 +64,7 @@ const STYLE_OPTIONS: { value: GameStyle; label: string; hint: string }[] = [
   {
     value: 'listen',
     label: 'Nghe chép',
-    hint: 'Máy đọc từ thấp nhất, gõ lại đúng chính tả. Nghe lại: bấm 🔊, bấm vào khối, hoặc Enter khi ô trống.',
+    hint: 'Máy đọc từ thấp nhất, gõ lại đúng chính tả. Nghe lại: bấm 🔊 hoặc bấm vào khối.',
   },
 ];
 
@@ -106,7 +107,10 @@ const speech = useSpeech();
 const { fxOn, speakOn } = useSettings();
 
 const typed = ref('');
-const inputRef = ref<{ focus: () => void } | null>(null);
+const inputRef = ref<{ focus: () => void; commit: () => string } | null>(null);
+const gameRef = ref<HTMLElement | null>(null);
+/** phones/tablets: Enter on an empty field does not replay the word (see listenSubmitAction) */
+const touch = isTouchDevice();
 const resumeRef = ref<{ focus: () => void } | null>(null);
 const quitRef = ref<{ focus: () => void } | null>(null);
 const fieldRef = ref<HTMLElement | null>(null);
@@ -121,6 +125,7 @@ const reverse = computed(() => selectedStyle.value === 'reverse');
 const listen = computed(() => selectedStyle.value === 'listen');
 /** The listening game needs text-to-speech and sound. */
 const canListen = speech.supported();
+const voiceStatus = speech.voiceStatus;
 const { soundOn } = useSettings();
 
 // ---------- boss phase ----------
@@ -726,25 +731,34 @@ function startGame(speed: GameSpeed) {
   nextTick(() => {
     observeField();
     focusAnswer();
+    // the whole game (HUD, field, answer box) fits the visible height: show it all
+    gameRef.value?.scrollIntoView({ block: 'start' });
   });
 }
 
+/** What is in the answer field right now: read from the element, the model can lag behind an IME. */
+function currentAnswer(): string {
+  return inputRef.value?.commit() ?? typed.value;
+}
+
 function handleSubmit() {
-  if (listen.value && !typed.value.trim()) {
-    sayAgain();
-    return;
+  const answer = currentAnswer();
+  if (listen.value) {
+    const action = listenSubmitAction(answer, touch);
+    if (action === 'replay') sayAgain();
+    if (action !== 'submit') return;
   }
   if (bossPhase.value) {
     submitBoss();
     return;
   }
   const before = game.multiplier.value;
-  const hit = game.submit(typed.value);
+  const hit = game.submit(answer);
   if (hit) {
     fireAt(hit, game.lastGain.value);
     speech.speak(hit.term);
     if (game.multiplier.value > before) sound.combo();
-  } else if (typed.value.trim()) {
+  } else if (answer.trim()) {
     sound.wrong();
     shake.value = true;
     setTimeout(() => (shake.value = false), 250);
@@ -753,12 +767,14 @@ function handleSubmit() {
 }
 
 function submitBoss() {
-  if (bossIntro.value) {
+  // the field stays enabled (and focused) through the whole boss phase, so the
+  // phone keyboard never closes: answers outside the fight are just dropped
+  if (bossIntro.value || !boss.active.value) {
     typed.value = '';
     return;
   }
   const word = boss.current.value;
-  const r = boss.submit(typed.value);
+  const r = boss.submit(currentAnswer());
   if (r === 'hit' || r === 'won') {
     fireAtBoss(r === 'won' ? bossBonus.value : 0);
     if (word) speech.speak(word.term);
@@ -809,7 +825,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 </script>
 
 <template>
-  <div class="game">
+  <div ref="gameRef" class="game" :class="{ playing: started }" :data-fit-viewport="started ? '' : undefined">
     <!-- ===== attract screen: pick a speed ===== -->
     <PixelPanel v-if="!started" tone="accent" class="attract px-sunken">
       <p class="insert-coin font-arcade blink" aria-hidden="true">INSERT COIN</p>
@@ -846,6 +862,10 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
       <p id="style-hint" class="hint">{{ styleHint }}</p>
       <p v-if="!canListen" class="hint">Trình duyệt này không đọc được tiếng Anh nên chưa chơi được "Nghe chép".</p>
       <p v-else-if="listen && !soundOn" class="hint warn">Đang tắt âm thanh: bật nút loa ở góc trên để nghe được từ.</p>
+      <p v-else-if="listen && voiceStatus === 'no-english'" class="hint warn" role="alert">
+        Máy này chưa có giọng đọc tiếng Anh nên sẽ không nghe được từ. Trên Android: Cài đặt → Quản lý chung → Chuyển văn bản thành giọng nói,
+        tải giọng English rồi mở lại trang.
+      </p>
       <p id="speed-label" class="speed-label">Chọn tốc độ rơi:</p>
       <div class="speed-options" role="group" aria-labelledby="speed-label">
         <PixelButton
@@ -1118,16 +1138,25 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           enterkeyhint="send"
           :aria-label="bossPhase ? 'Gõ lại từ đúng để đánh boss' : listen ? 'Gõ từ vừa nghe' : 'Gõ từ tiếng Anh'"
           :placeholder="bossPhase ? 'Gõ từ đúng...' : listen ? 'Gõ từ vừa nghe...' : 'Gõ từ tiếng Anh...'"
-          :disabled="bossPhase && !boss.active.value"
         />
-        <button v-if="listen" type="button" class="replay px-surface" title="Nghe lại (Enter khi ô trống)" @click="sayAgain">
+        <button
+          v-if="listen"
+          type="button"
+          class="replay px-surface"
+          :title="touch ? 'Nghe lại' : 'Nghe lại (Enter khi ô trống)'"
+          @pointerdown.prevent
+          @click="sayAgain"
+        >
           <svg viewBox="0 0 16 16" width="24" height="24" aria-hidden="true" shape-rendering="crispEdges">
             <path fill="currentColor" d="M1 6h3v4H1zM4 5h2v6H4zM6 3h2v10H6zM8 1h2v14H8zM12 5h1v6h-1zM14 3h1v10h-1z" />
           </svg>
           <span class="sr-only">Nghe lại</span>
         </button>
-        <PixelButton type="submit" variant="primary" size="lg">Gửi</PixelButton>
+        <PixelButton type="submit" variant="primary" size="lg" @pointerdown.prevent>Gửi</PixelButton>
       </form>
+      <p v-if="listen && (speech.speakFailed.value || voiceStatus === 'no-english')" class="hint warn speak-warn" role="alert">
+        Máy không đọc được tiếng Anh (chưa có giọng English hoặc trình duyệt chặn). Thử bấm 🔊, hoặc tải giọng English trong cài đặt máy.
+      </p>
     </template>
   </div>
 </template>
@@ -1137,6 +1166,27 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
+}
+/* Playing: HUD, field and answer box together fill the visible height
+   (--vvh: keyboard excluded, plugins/viewport.client.ts), so the answer box
+   sits right above a phone keyboard and nothing needs scrolling. The field
+   takes whatever is left. */
+.game.playing {
+  height: var(--vvh);
+  padding: var(--sp-2) 0;
+}
+.game.playing > :not(.field) {
+  flex: none;
+}
+/* keyboard open on a phone: a slimmer HUD leaves the field more room */
+@media (max-height: 560px) {
+  .game.playing .hud {
+    gap: var(--sp-1);
+    padding: var(--sp-1) var(--sp-2);
+  }
+  .game.playing .hud-btn {
+    min-height: 32px;
+  }
 }
 
 /* ---------- attract screen ---------- */
@@ -1291,11 +1341,10 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 /* ---------- field ---------- */
 .field {
   position: relative;
+  flex: 1 1 auto;
   width: 100%;
-  height: 55vh;
-  height: 55dvh;
-  min-height: 260px;
-  max-height: 560px;
+  min-height: 120px;
+  max-height: 820px;
   overflow: hidden;
   background-color: var(--color-field);
   background-image:
@@ -1305,22 +1354,6 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
   background-size: 128px 128px, 16px 16px, 16px 16px;
   border: var(--border) solid var(--color-border);
   box-shadow: var(--shadow-lg);
-}
-/* tablets and computers: a bigger playground (phones keep room for the keyboard) */
-@media (min-width: 720px) and (min-height: 640px) {
-  .field {
-    height: 66vh;
-    height: 66dvh;
-    min-height: 420px;
-    max-height: 820px;
-  }
-}
-/* phones, reverse mode: two rows of meaning buttons sit under the field */
-@media (max-width: 480px) {
-  .field.reverse {
-    height: 45vh;
-    height: 45dvh;
-  }
 }
 .rain {
   position: absolute;

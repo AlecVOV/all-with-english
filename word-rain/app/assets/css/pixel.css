@@ -94,6 +94,9 @@
   --sp-12: 48px;
   --sp-16: 64px;
 
+  /* visible height, keyboard excluded; plugins/viewport.client.ts keeps it exact */
+  --vvh: 100vh;
+
   /* shape */
   --border: 4px;
   --shadow: 4px 4px 0 var(--color-shadow);
@@ -190,6 +193,12 @@ select {
 }
 
 /* ---------- shared helpers ---------- */
+
+@supports (height: 100dvh) {
+  :root {
+    --vvh: 100dvh;
+  }
+}
 
 .page {
   max-width: 800px;

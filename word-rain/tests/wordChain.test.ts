@@ -151,7 +151,7 @@ describe('the computer', () => {
 });
 
 describe('the bundled word list', () => {
-  const file = readFileSync(join(__dirname, '../public/words/en-common.txt'), 'utf8').trim().split('\n');
+  const file = readFileSync(join(__dirname, '../public/words/en-common.txt'), 'utf8').trim().split(/\r?\n/);
 
   it('is a lowercase a–z list of 20–50 thousand words of 3+ letters', () => {
     expect(file.length).toBeGreaterThan(20_000);
