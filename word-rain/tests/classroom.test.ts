@@ -107,3 +107,23 @@ describe('progress chart data', () => {
     expect(roundsOfCell(rows, { classId: 'c1', student: 'An', wordSetId: 'L1' }).map((r) => r.points)).toEqual([3, 7]);
   });
 });
+
+describe('classSummaries (teacher profile)', () => {
+  it('counts distinct students and given lessons per class', async () => {
+    const { classSummaries } = await import('../app/utils/classroom');
+    const out = classSummaries(
+      [{ id: 'c1', name: '9A1', code: 'AAAAAA' }, { id: 'c2', name: '9A2', code: 'BBBBBB' }],
+      [{ classId: 'c1' }, { classId: 'c1' }, { classId: 'c2' }],
+      [
+        { classId: 'c1', studentName: 'Lan' },
+        { classId: 'c1', studentName: ' lan ' },
+        { classId: 'c1', studentName: 'Minh' },
+        { classId: null, studentName: 'X' },
+      ],
+    );
+    expect(out).toEqual([
+      { id: 'c1', name: '9A1', code: 'AAAAAA', students: 2, assignments: 2 },
+      { id: 'c2', name: '9A2', code: 'BBBBBB', students: 0, assignments: 1 },
+    ]);
+  });
+});

@@ -1,4 +1,4 @@
-import { ref } from 'vue';
+import { ref, type Ref } from 'vue';
 import { loadProfile, saveProfile } from './useGameResults';
 import { activeClass, addClass, removeClass, setActiveClass, type ClassMembership, type StudentProfile } from '../utils/profile';
 
@@ -21,7 +21,7 @@ function commit(next: StudentProfile) {
 export function useProfile() {
   current();
   return {
-    profile: profile as { value: StudentProfile },
+    profile: profile as Ref<StudentProfile>,
     active: () => activeClass(current()),
     update: (patch: Partial<StudentProfile>) => commit({ ...current(), ...patch }),
     join: (m: Omit<ClassMembership, 'joinedAt'>) => commit(addClass(current(), m)),

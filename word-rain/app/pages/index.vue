@@ -7,6 +7,7 @@ import type { Folder } from '../composables/useFolders';
 
 const { listWordSets, deleteWordSet } = useWordSets();
 const { listFolders } = useFolders();
+const { profile } = useProfile();
 const folders = ref<Folder[]>([]);
 /** folders first (with how many lessons each holds), then the lessons in none */
 const grouped = computed(() => groupByFolder(wordSets.value, folders.value));
@@ -83,6 +84,10 @@ onMounted(load);
         <span v-if="themeDef.icons.length" class="theme-icons" aria-hidden="true">
           <ThemeIcon v-for="ic in themeDef.icons" :key="ic.name" :art="ic.art" :size="36" />
         </span>
+        <NuxtLink to="/profile" class="profile-chip px-sunken" title="Profile">
+          <PixelAvatar :avatar="profile.avatar" :size="36" />
+          <span class="profile-name">{{ profile.name || 'Profile' }}</span>
+        </NuxtLink>
       </div>
       <p class="tagline">Gõ đúng từ tiếng Anh trước khi nó rơi chạm đất!</p>
       <div class="header-actions">
@@ -161,6 +166,30 @@ onMounted(load);
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-4);
+}
+.profile-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: 100%;
+  min-height: 48px;
+  padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-1);
+  background: var(--color-surface-sunken);
+  color: var(--color-text);
+  border: var(--border) solid var(--color-border-dim);
+  box-shadow: var(--shadow);
+  text-decoration: none;
+}
+.profile-chip:hover,
+.profile-chip:focus-visible {
+  border-color: var(--color-accent);
+}
+.profile-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 14ch;
+  font-size: var(--fs-md);
 }
 .theme-icons {
   display: inline-flex;
