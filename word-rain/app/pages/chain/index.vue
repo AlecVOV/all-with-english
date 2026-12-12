@@ -293,7 +293,7 @@ onBeforeUnmount(() => {
             enterkeyhint="send"
             :aria-disabled="!myTurn || undefined"
             aria-label="Gõ một từ hoặc cụm từ tiếng Anh"
-            :placeholder="myTurn ? 'Gõ một từ hoặc cụm từ...' : 'Chờ máy... (gõ trước được)'"
+            :placeholder="myTurn ? 'Gõ một từ hoặc cụm từ...' : 'Chờ máy...'"
           />
           <PixelButton type="submit" variant="primary" size="lg" :disabled="!myTurn || checking" @pointerdown.prevent>Nối!</PixelButton>
         </form>

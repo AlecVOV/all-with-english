@@ -124,6 +124,8 @@ function download() {
   font-size: var(--fs-sm);
 }
 .table-wrap {
+  min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
 }
 .table {
@@ -188,5 +190,44 @@ function download() {
   font: inherit;
   font-size: var(--fs-md);
   cursor: pointer;
+}
+/* phones: each word is a small card (word · part of speech / meaning / who + buttons) */
+@media (max-width: 560px) {
+  .table thead {
+    display: none;
+  }
+  .table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px var(--sp-2);
+    padding: var(--sp-2) 0;
+    border-bottom: 2px solid var(--color-border-dim);
+  }
+  .table th,
+  .table td {
+    padding: 0;
+    border: 0;
+  }
+  .word {
+    grid-column: 1;
+    white-space: normal;
+  }
+  .pos {
+    grid-column: 2;
+    grid-row: 1;
+    text-align: right;
+  }
+  .meaning {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .by {
+    grid-column: 1;
+    align-self: center;
+    color: var(--color-text-muted);
+  }
+  .acts {
+    grid-column: 2;
+  }
 }
 </style>
