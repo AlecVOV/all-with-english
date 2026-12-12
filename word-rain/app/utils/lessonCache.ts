@@ -12,6 +12,8 @@ export interface CachedSet {
   title: string;
   wordCount?: number | null;
   createdAt?: string | null;
+  /** its folder, so the offline home page groups lessons the same way */
+  folderId?: string | null;
 }
 export interface CachedWord {
   id: string;
@@ -37,7 +39,7 @@ export function saveList(store: Store | null, sets: readonly CachedSet[]) {
   writeJson(
     store,
     LIST_KEY,
-    sets.map(({ id, title, wordCount, createdAt }) => ({ id, title, wordCount, createdAt })),
+    sets.map(({ id, title, wordCount, createdAt, folderId }) => ({ id, title, wordCount, createdAt, folderId: folderId ?? null })),
   );
 }
 

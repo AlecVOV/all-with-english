@@ -42,7 +42,9 @@ const speech = useSpeech();
 const canSpeak = speech.supported();
 
 const ready = ref(false);
-const lessons = ref<Array<{ id: string; title: string }>>([]);
+const lessons = ref<Array<{ id: string; title: string; folderId?: string | null }>>([]);
+const { listFolders } = useFolders();
+const folders = ref<Array<{ id: string; title: string; order?: number | null }>>([]);
 const classes = ref<Classroom[]>([]);
 const form = ref({ wordSetId: '', classId: String(route.query.class ?? ''), count: 10, seconds: 20, mix: true, kinds: ['type'] as QuestionKind[] });
 const usableKinds = computed(() => QUESTION_KINDS.filter((k) => k !== 'listen' || canSpeak));
@@ -280,8 +282,9 @@ onMounted(async () => {
   ready.value = true;
   if (!isTeacher.value) return;
   try {
-    const [l, c] = await Promise.all([listWordSets(), listClassrooms()]);
-    lessons.value = l.map((x) => ({ id: x.id, title: x.title }));
+    const [l, c, f] = await Promise.all([listWordSets(), listClassrooms(), listFolders().catch(() => [])]);
+    lessons.value = l.map((x) => ({ id: x.id, title: x.title, folderId: x.folderId }));
+    folders.value = f;
     classes.value = c;
   } catch (e) {
     error.value = (e as Error).message;
@@ -330,7 +333,7 @@ onBeforeUnmount(() => {
             <span>Bài học</span>
             <select v-model="form.wordSetId" class="px-select px-sunken" required>
               <option value="" disabled>Chọn bài…</option>
-              <option v-for="l in lessons" :key="l.id" :value="l.id">{{ l.title }}</option>
+              <LessonOptions :lessons="lessons" :folders="folders" />
             </select>
           </label>
           <label class="field">

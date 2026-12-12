@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue';
 import type { WordInput } from '../../composables/useWordSets';
+import type { Folder } from '../../composables/useFolders';
 
 const route = useRoute();
 const router = useRouter();
 const { getWordSetWithWords, updateWordSet } = useWordSets();
+const { listFolders } = useFolders();
+const folders = ref<Folder[]>([]);
+const initialFolderId = ref<string | null>(null);
 
 const wordSetId = computed(() => String(route.params.id));
 const loading = ref(true);
@@ -17,7 +21,9 @@ async function load() {
   loading.value = true;
   loadError.value = '';
   try {
-    const { wordSet, words } = await getWordSetWithWords(wordSetId.value);
+    const [{ wordSet, words }, list] = await Promise.all([getWordSetWithWords(wordSetId.value), listFolders().catch(() => [] as Folder[])]);
+    folders.value = list;
+    initialFolderId.value = (wordSet as { folderId?: string | null }).folderId ?? null;
     initialTitle.value = wordSet.title;
     initialWords.value = words.map((w) => ({ term: w.term, meaning: w.meaning }));
   } catch (e: any) {
@@ -27,9 +33,9 @@ async function load() {
   }
 }
 
-async function handleSubmit(title: string, words: WordInput[]) {
+async function handleSubmit(title: string, words: WordInput[], folderId: string | null | undefined) {
   try {
-    await updateWordSet(wordSetId.value, title, words);
+    await updateWordSet(wordSetId.value, title, words, folderId);
     router.push('/');
   } catch (e: any) {
     formRef.value?.setError(e.message ?? 'Có lỗi xảy ra, thử lại nhé');
@@ -52,6 +58,8 @@ onMounted(load);
       ref="formRef"
       :initial-title="initialTitle"
       :initial-words="initialWords"
+      :folders="folders"
+      :initial-folder-id="initialFolderId"
       submit-label="Cập nhật bài học"
       @submit="handleSubmit"
     />

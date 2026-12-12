@@ -67,7 +67,7 @@ function shuffle() {
   const arr = order.value.slice();
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
+    [arr[i], arr[j]] = [arr[j]!, arr[i]!];
   }
   order.value = arr;
   index.value = 0;
@@ -122,12 +122,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
       <div class="card-inner">
         <div class="card-face front" :aria-hidden="flipped">
           <span class="corner font-arcade" aria-hidden="true">EN</span>
-          <span class="card-text">{{ current?.term }}</span>
+          <span v-fit-text="{ min: 20 }" class="card-text">{{ current?.term }}</span>
           <span class="corner bottom font-arcade" aria-hidden="true">EN</span>
         </div>
         <div class="card-face back" :aria-hidden="!flipped">
           <span class="corner font-arcade" aria-hidden="true">VI</span>
-          <span class="card-text">{{ current?.meaning }}</span>
+          <span v-fit-text="{ min: 20 }" class="card-text">{{ current?.meaning }}</span>
           <span class="corner bottom font-arcade" aria-hidden="true">VI</span>
         </div>
       </div>
@@ -220,9 +220,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
   transform: rotateY(180deg);
 }
 .card-text {
+  display: block;
+  width: 100%;
   font-size: var(--fs-xl);
   line-height: 1.1;
-  overflow-wrap: anywhere;
 }
 .corner {
   position: absolute;

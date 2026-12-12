@@ -3,6 +3,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { dealSpell, spellCorrect, type SpellQuestion } from '../../utils/miniGames';
 import { recordScore } from '../../utils/highScore';
+import { isTouchDevice } from '../../utils/inputModel';
 
 const route = useRoute();
 const wordSetId = computed(() => String(route.params.id));
@@ -13,6 +14,7 @@ const speech = useSpeech();
 const achievements = useAchievements();
 const themeFx = useThemeFx();
 const quizRef = ref<{ $el?: Element } | null>(null);
+const touch = isTouchDevice();
 
 const questions = ref<SpellQuestion[]>([]);
 const index = ref(0);
@@ -24,7 +26,7 @@ const wrongWords = ref<SpellQuestion[]>([]);
 const finished = ref(false);
 const best = ref<number | null>(null);
 const isNewBest = ref(false);
-const inputRef = ref<{ focus: () => void } | null>(null);
+const inputRef = ref<{ focus: () => void; commit: () => string } | null>(null);
 const nextRef = ref<{ focus: () => void } | null>(null);
 const shake = ref(false);
 
@@ -45,8 +47,10 @@ function deal() {
 
 function submit() {
   const q = current.value;
-  if (!q || verdict.value || !typed.value.trim()) return;
-  if (spellCorrect(q.term, typed.value)) {
+  // read the field itself: a phone keyboard may still be composing the word
+  const answer = inputRef.value?.commit() ?? typed.value;
+  if (!q || verdict.value || !answer.trim()) return;
+  if (spellCorrect(q.term, answer)) {
     verdict.value = 'right';
     score.value++;
     sound.hit();
@@ -59,7 +63,8 @@ function submit() {
     setTimeout(() => (shake.value = false), 250);
   }
   speech.speak(q.term);
-  nextTick(() => nextRef.value?.focus());
+  // phones: focus stays in the field so the keyboard stays open (Enter = next)
+  if (!touch) nextTick(() => nextRef.value?.focus());
 }
 
 function next() {
@@ -121,14 +126,7 @@ onBeforeUnmount(() => music.setScene('menu'));
         <p class="count font-arcade">{{ index + 1 }}/{{ total }} <span class="score">★ {{ score }}</span></p>
         <p class="meaning">{{ current.meaning }}</p>
         <p class="pattern font-arcade" :aria-label="`Gợi ý: ${current.pattern.replaceAll('_', ' gạch ')}`">
-          <span
-            v-for="(ch, i) in [...current.pattern]"
-            :key="`${index}-${i}`"
-            class="tile px-surface"
-            :class="{ gap: ch === '_', space: ch === ' ' }"
-            aria-hidden="true"
-            >{{ ch === '_' || ch === ' ' ? '' : ch }}</span
-          >
+          <LetterTiles :key="index" :text="current.pattern" :max-px="36" :min-px="16" :tile-class="(ch: string) => ['px-surface', { gap: ch === '_' }]" aria-hidden="true" />
         </p>
 
         <form class="answer" :class="{ shake }" @submit.prevent="verdict ? next() : submit()">
@@ -141,12 +139,13 @@ onBeforeUnmount(() => music.setScene('menu'));
             autocapitalize="off"
             autocorrect="off"
             spellcheck="false"
-            :readonly="!!verdict"
+            enterkeyhint="next"
+            :readonly="!!verdict && !touch"
             aria-label="Gõ cả từ tiếng Anh"
             placeholder="Gõ cả từ..."
           />
-          <PixelButton v-if="!verdict" type="submit" variant="primary" size="lg">Kiểm tra</PixelButton>
-          <PixelButton v-else ref="nextRef" type="submit" variant="info" size="lg">{{ index + 1 >= total ? 'Xem kết quả' : 'Tiếp ►' }}</PixelButton>
+          <PixelButton v-if="!verdict" type="submit" variant="primary" size="lg" @pointerdown.prevent>Kiểm tra</PixelButton>
+          <PixelButton v-else ref="nextRef" type="submit" variant="info" size="lg" @pointerdown.prevent>{{ index + 1 >= total ? 'Xem kết quả' : 'Tiếp ►' }}</PixelButton>
         </form>
 
         <p v-if="verdict === 'right'" class="verdict right" role="status">Đúng rồi! <strong>{{ current.term }}</strong></p>
@@ -186,34 +185,15 @@ onBeforeUnmount(() => music.setScene('menu'));
   justify-content: center;
   gap: 4px;
 }
-.tile {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 44px;
+.pattern :deep(.tile) {
   background: var(--color-surface);
   color: var(--color-text-on-surface);
   border: 2px solid var(--color-shadow);
   box-shadow: 2px 2px 0 var(--color-shadow);
-  font-size: var(--fs-arcade-md);
-  text-transform: uppercase;
 }
-.tile.gap {
+.pattern :deep(.tile.gap) {
   background: var(--color-surface-sunken);
   border: 2px dashed var(--color-highlight);
-}
-.tile.space {
-  width: 16px;
-  background: none;
-  border: 0;
-  box-shadow: none;
-}
-@media (max-width: 480px) {
-  .tile {
-    width: 26px;
-    height: 34px;
-    font-size: var(--fs-arcade-sm);
-  }
 }
 .answer {
   display: flex;

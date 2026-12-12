@@ -15,6 +15,10 @@ export interface WordInfo {
   audio: string | null;
   definition: string | null;
   example: string | null;
+  /** first part of speech the API lists ("noun", "verb"…); missing in entries cached before round 6 */
+  partOfSpeech?: string | null;
+  /** first definition of that part of speech (English: the API has no Vietnamese) */
+  gloss?: string | null;
 }
 
 interface ApiPhonetic {
@@ -24,7 +28,7 @@ interface ApiPhonetic {
 interface ApiEntry {
   phonetic?: string;
   phonetics?: ApiPhonetic[];
-  meanings?: { definitions?: { definition?: string; example?: string }[] }[];
+  meanings?: { partOfSpeech?: string; definitions?: { definition?: string; example?: string }[] }[];
 }
 
 /** Pick the useful bits out of the API's answer; null when it has none. */
@@ -40,8 +44,11 @@ export function parseEntries(json: unknown): WordInfo | null {
   const withExample = defs.find((d) => d.example);
   const definition = (withExample ?? defs[0])?.definition ?? null;
   const example = withExample?.example ?? null;
+  const first = entries.flatMap((e) => e.meanings ?? []).find((m) => m.partOfSpeech || m.definitions?.length);
+  const partOfSpeech = first?.partOfSpeech?.trim() || null;
+  const gloss = first?.definitions?.find((d) => d.definition)?.definition ?? null;
   if (!ipa && !audio && !definition) return null;
-  return { ipa, audio, definition, example };
+  return { ipa, audio, definition, example, partOfSpeech, gloss };
 }
 
 type Cache = Record<string, WordInfo | null>;
@@ -69,7 +76,8 @@ export async function lookupWord(store: Store | null, term: string, fetcher: typ
   const t = norm(term);
   if (!t) return null;
   const hit = cachedInfo(store, t);
-  if (hit !== undefined) return hit;
+  // entries cached before round 6 lack the part of speech: ask once more
+  if (hit !== undefined && (hit === null || 'partOfSpeech' in hit)) return hit;
   let res: Response;
   try {
     res = await fetcher(DICTIONARY_URL + encodeURIComponent(t));
@@ -84,4 +92,21 @@ export async function lookupWord(store: Store | null, term: string, fetcher: typ
   const info = parseEntries(await res.json().catch(() => null));
   remember(store, t, info);
   return info;
+}
+
+/**
+ * Run `fn` over `items` with at most `limit` at a time (the chain review
+ * looks words up 3 at a time, to be gentle with the free API).
+ */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!, i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }

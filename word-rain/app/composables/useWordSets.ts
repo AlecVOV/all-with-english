@@ -112,11 +112,13 @@ export function useWordSets() {
    * the WordSet are deleted again, so no half-saved lesson (with a wrong
    * wordCount) is left behind to be saved a second time as a duplicate.
    */
-  async function createWordSet(title: string, words: WordInput[]) {
+  async function createWordSet(title: string, words: WordInput[], folderId?: string | null) {
     const wordSetId = newRecordId();
     const auth = await dataAuth();
     try {
-      await runOne(() => client.models.WordSet.create({ id: wordSetId, title, wordCount: words.length }, auth));
+      await runOne(() =>
+        client.models.WordSet.create({ id: wordSetId, title, wordCount: words.length, ...(folderId ? { folderId } : {}) }, auth),
+      );
     } catch (e) {
       throw new Error(`Không tạo được bài học (${(e as Error).message}), bấm lưu để thử lại.`);
     }
@@ -171,7 +173,7 @@ export function useWordSets() {
         ...auth,
       });
       if (page.errors?.length) {
-        throw new Error(page.errors.map((e) => e.message).join(', '));
+        throw new Error(page.errors.map((e: { message: string }) => e.message).join(', '));
       }
       all.push(...page.data);
       nextToken = page.nextToken;
@@ -215,7 +217,8 @@ export function useWordSets() {
    * can never leave the lesson empty: at worst it holds old + new words, and
    * saving again cleans that up (the old leftovers are re-read and deleted).
    */
-  async function updateWordSet(wordSetId: string, title: string, words: WordInput[]) {
+  /** `folderId`: undefined keeps the lesson's folder, null takes it out of any folder. */
+  async function updateWordSet(wordSetId: string, title: string, words: WordInput[], folderId?: string | null) {
     const existingWords = await listWordsOfSet(wordSetId);
 
     const { ids: newIds, failed } = await createWords(wordSetId, words);
@@ -228,7 +231,12 @@ export function useWordSets() {
 
     try {
       const auth = await dataAuth();
-      await runOne(() => client.models.WordSet.update({ id: wordSetId, title, wordCount: words.length }, auth));
+      await runOne(() =>
+        client.models.WordSet.update(
+          { id: wordSetId, title, wordCount: words.length, ...(folderId !== undefined ? { folderId } : {}) },
+          auth,
+        ),
+      );
     } catch (e) {
       const leftover = await deleteWords(newIds);
       const reason = `Không cập nhật được bài học (${(e as Error).message})`;

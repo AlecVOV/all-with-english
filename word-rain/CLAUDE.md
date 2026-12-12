@@ -39,7 +39,7 @@ Luồng sử dụng chính:
 - Lưu thành 1 **WordSet** record + danh sách **Word** con (xem schema mục 5).
 
 ### 3.2 Chơi Word Rain
-- Chọn 1 bài đã lưu → chọn **tốc độ rơi: Chậm / Vừa / Nhanh** → bắt đầu chơi (tốc độ được ghi nhớ ở `localStorage` cho lần chơi sau, mặc định "Vừa").
+- Chọn 1 bài đã lưu → chọn **tốc độ rơi: Chậm / Vừa / Nhanh / Siêu tốc** (round 6) → bắt đầu chơi (tốc độ được ghi nhớ ở `localStorage` cho lần chơi sau, mặc định "Vừa").
   - Mỗi mức tốc độ chỉnh cả tốc độ rơi (%/giây) lẫn nhịp độ xuất hiện từ mới (spawn interval), không chỉ tốc độ rơi — "Chậm" vừa rơi chậm hơn vừa giãn cách giữa các từ ra lâu hơn, để học sinh gõ chậm vẫn theo kịp.
 - Từ (hiển thị nghĩa hoặc từ, tuỳ chế độ) rơi từ trên xuống với tốc độ tăng dần theo điểm số, dựa trên mức tốc độ đã chọn.
 - Học sinh gõ vào ô input; gõ đúng từ đang rơi gần đáy nhất (hoặc từ trùng khớp) → từ đó biến mất, cộng điểm.
@@ -87,8 +87,22 @@ Luồng sử dụng chính:
 > - **Battle**: tự qua câu (`createAutoAdvance`, 5 giây, có Tạm dừng/Qua luôn), Wake Lock, boss và thanh máu chung trên điện thoại, màn kết thúc có người thắng.
 >   - 6 kiểu câu nằm trong JSON `questions` (không đổi schema), mỗi câu có `v` = `BATTLE_FORMAT`. App cũ gặp `v` lớn hơn thì báo "Cần cập nhật app".
 >   - Đáp án vẫn chỉ ở dạng băm. Kiểu chọn nghĩa và Đúng/Sai băm kèm số thứ tự câu.
-> - **Nối từ** (`/chain`, luật ở `utils/wordChain.ts`): danh sách từ `public/words/en-common.txt` lấy từ SCOWL (giấy phép ở `LICENSE-SCOWL.txt`), tải lúc cần. Chơi với máy có 3 mức. **PK online** dùng model `ChainMatch`: mọi lệnh ghi lượt kèm điều kiện `turnNo`; máy nhận tự kiểm nước đi của đối thủ (`reconcile`). Model này **chưa deploy** lần nào.
+> - **Nối từ** (`/chain`, luật ở `utils/wordChain.ts`): danh sách từ `public/words/en-common.txt` lấy từ SCOWL (giấy phép ở `LICENSE-SCOWL.txt`), tải lúc cần. Chơi với máy có 3 mức. **PK online** dùng model `ChainMatch`: mọi lệnh ghi lượt kèm điều kiện `turnNo`; máy nhận tự kiểm nước đi của đối thủ (`reconcile`). Model này **đã deploy** cùng PR #10 (Amplify job 14, 2026-12-11).
 > - **Huy hiệu**: 47 cái chia theo nhóm, mỗi cái có tiến độ. Không đổi id của 15 huy hiệu cũ (đã lưu trên máy học sinh).
+
+> **Cập nhật round 6:**
+> - **Ô gõ trên điện thoại**: `PixelInput` **không dùng `v-model` trên thẻ input** (Vue bỏ qua sự kiện input trong lúc IME "composition", mà bàn phím Samsung/Gboard soạn cả chữ Latin). Model cập nhật ở mọi sự kiện `input` (`utils/inputModel.ts`); trước khi gửi gọi `inputRef.commit()` để đọc thẳng ô. **Không bao giờ `disabled`/`readonly` ô gõ đang chơi** (Android đóng bàn phím): chặn gửi trong logic, nút gửi có `@pointerdown.prevent` để không lấy mất focus.
+>   - `--vvh` (plugin `viewport.client.ts`, từ `visualViewport`): chiều cao nhìn thấy trừ bàn phím. Khung chơi (Từ rơi, nối từ) cao đúng `--vvh` và gắn `data-fit-viewport` (plugin tự cuộn lại khi bàn phím mở/đóng).
+>   - Nghe chép: Enter khi ô trống chỉ "nghe lại" trên máy tính; trên màn cảm ứng không làm gì. `useSpeech` có `voiceStatus` / `speakFailed` / `prime()`.
+>   - `?debug=keys` (`KeyDebug.vue`): nhật ký keydown/beforeinput/input/composition để chụp trên máy thật.
+> - **Từ dài**: không bao giờ ngắt giữa từ. `utils/fitText.ts` (`fitFontSize`, `fitTileSize`, `blockLeft`), directive `v-fit-text` (plugin `fitText.client.ts`, đo font thật bằng canvas), component `LetterTiles` (ô chữ theo từng từ, tự thu nhỏ).
+> - **Từ rơi**: sai là bị phạt ở mọi kiểu (`penalizeWrong`: mất 1 tim ở chế độ 3 mạng, trừ `WRONG_POINTS` ở luyện tập, đếm vào `wrong`; trả lời rỗng hoặc lúc không có từ nào đang rơi thì không tính). Kết quả có `wrong`; lượt lưu cho giáo viên ghi `misses + wrong`. Tốc độ mới slow 2.2 / medium 3.3 / fast 4.8 / **turbo 6.6** %/s ("Siêu tốc").
+> - **Gõ theo** (`style: 'copy'`): khối hiện chữ tiếng Anh, `typedProgress` tô chữ đã gõ, chữ sai nháy đỏ, chỉ bắn khi đủ từ + Enter; vỡ khối hiện nghĩa + IPA + đọc to. Mở thẳng bằng `/play/<id>?style=copy`. "Đa tài" đếm loại hoạt động chứ không đếm kiểu chơi Từ rơi nên không đổi.
+> - **Nối từ**: ô gõ luôn render, không disable; chuỗi tự cuộn trong khung. Cho phép **cụm 2–4 từ** (a–z, dấu cách, `-`, `'`); nối theo chữ a–z cuối; điểm theo số chữ cái.
+>   - Từ đơn: kiểm bằng danh sách SCOWL. Cụm (hoặc từ có `-`/`'`): hợp lệ nếu có trong bài, hoặc khi dictionaryapi.dev tìm thấy. Không thấy/mất mạng → báo "chưa kiểm được cụm này", **không trừ tim**.
+>   - **PK online, cách hai máy ra cùng kết quả**: chỉ máy gửi tra API. Nước đi được ghi kèm `checked: true` (trong JSON `chain`, không đổi schema). Máy nhận (`reconcile`) **tin dấu `checked`** cho riêng việc "cụm có tồn tại", còn mọi phần cấu trúc (ký tự, số từ, số chữ, chữ đầu, trùng, điểm, cờ `lesson`) vẫn tự kiểm. Cụm không có `checked` và không có trong bài thì máy nhận bác bỏ (`unknown`). Không máy nào tra API khi nhận nước đi, nên kết quả không phụ thuộc mạng của máy nhận.
+>   - Sau ván (`ChainReview.vue`): bảng từ / loại từ / nghĩa / người nối / 🔊 / Tra; nghĩa tiếng Việt cho từ trong bài, định nghĩa tiếng Anh cho từ khác (tra 3 từ một lúc, có cache; cache cũ thiếu `partOfSpeech` thì tra lại một lần). "Tải xuống (.txt)": `chainToText` → `noi-tu-YYYY-MM-DD.txt`.
+> - **Thư mục bài học** (model `Folder`, field tuỳ chọn `WordSet.folderId`, hasMany/belongsTo): một cấp. Gọi bằng GraphQL thô (`useFolders.ts`), luôn theo `nextToken`; bài trong một thư mục đọc qua GSI của quan hệ (`getFolder { wordSets }`). Xoá thư mục = gỡ `folderId` khỏi các bài trước rồi mới xoá; bài trỏ tới thư mục không còn thì coi như chưa xếp. Không đọc được thư mục thì trang chủ vẫn hiện mọi bài như cũ. Bản mock để xem: `.playwright-mcp/mock6.js` (chặn mọi mutation, giả dictionaryapi.dev).
 
 ### 3.3 Flashcard Review
 - Chọn 1 bài đã lưu → vào chế độ flashcard.

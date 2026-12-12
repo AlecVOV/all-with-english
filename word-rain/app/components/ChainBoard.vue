@@ -8,7 +8,18 @@ const props = defineProps<{
   names: Record<Side, string>;
   /** the side this device plays */
   me: Side;
+  /** fill the parent's height; the chain list scrolls inside (game screen) */
+  fill?: boolean;
 }>();
+
+/** a word split around its first and last letters a–z, to highlight them ("give up" → g·ive u·p) */
+function ends(word: string) {
+  const first = word.search(/[a-z]/);
+  const lastMatch = word.match(/[a-z](?=[^a-z]*$)/);
+  const last = lastMatch?.index ?? -1;
+  if (first < 0 || last <= first) return { pre: word.slice(0, Math.max(0, first)), first: word.slice(Math.max(0, first)), mid: '', last: '', post: '' };
+  return { pre: word.slice(0, first), first: word[first]!, mid: word.slice(first + 1, last), last: word[last]!, post: word.slice(last + 1) };
+}
 const emit = defineEmits<{ pick: [word: string] }>();
 
 const need = computed(() => needLetter(props.state));
@@ -17,13 +28,15 @@ watch(
   () => props.state.chain.length,
   async () => {
     await nextTick();
-    list.value?.scrollTo({ top: list.value.scrollHeight });
+    // the newest word is always in view (only the list scrolls, never the page)
+    const el = list.value;
+    if (el) el.scrollTop = el.scrollHeight;
   },
 );
 </script>
 
 <template>
-  <div class="board">
+  <div class="board" :class="{ fill }">
     <div class="sides">
       <div v-for="side in (['A', 'B'] as const)" :key="side" class="side px-sunken" :class="{ turn: state.turn === side && !state.winner, me: side === me }">
         <p class="who">{{ names[side] }}<template v-if="side === me"> (em)</template></p>
@@ -44,7 +57,10 @@ watch(
     <ol ref="list" class="chain" aria-label="Chuỗi từ">
       <li v-for="(e, i) in state.chain" :key="i" :class="['by-' + e.by, { mine: e.by === me }]">
         <button type="button" class="word px-surface" :title="`Xem nghĩa của ${e.word}`" @click="emit('pick', e.word)">
-          <span class="w font-arcade"><span class="first">{{ e.word[0] }}</span>{{ e.word.slice(1, -1) }}<span class="last">{{ e.word.length > 1 ? e.word.at(-1) : '' }}</span></span>
+          <span class="w font-arcade"
+            >{{ ends(e.word).pre }}<span class="first">{{ ends(e.word).first }}</span>{{ ends(e.word).mid }}<span class="last">{{ ends(e.word).last }}</span
+            >{{ ends(e.word).post }}</span
+          >
           <span class="pts">+{{ e.points }}</span>
           <span v-if="e.lesson" class="lesson">từ bài học!</span>
         </button>
@@ -58,6 +74,33 @@ watch(
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
+}
+.board.fill {
+  min-height: 0;
+  gap: var(--sp-2);
+}
+.board.fill .chain {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+}
+.board.fill .need {
+  font-size: var(--fs-md);
+}
+/* small screens (keyboard open): slimmer score cards */
+@media (max-height: 560px) {
+  .board.fill .side {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--sp-2);
+    padding: 2px var(--sp-2);
+  }
+  .board.fill .letter {
+    min-width: 32px;
+    height: 32px;
+    font-size: var(--fs-arcade-md);
+  }
 }
 .sides {
   display: grid;
@@ -123,6 +166,7 @@ watch(
   justify-content: flex-end;
 }
 .word {
+  max-width: 100%;
   display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;

@@ -2,7 +2,8 @@
 /**
  * The phone's answer area for one battle question: type the word, pick one
  * of four (big buttons), or Đúng / Sai. One answer per question: the parent
- * disables it once sent.
+ * disables it once sent. The text field itself is never disabled (that
+ * closes a phone keyboard); sendTyped() ignores it while `disabled`.
  */
 import { nextTick, onMounted, ref } from 'vue';
 import type { BattleQuestion } from '../utils/battle';
@@ -11,12 +12,14 @@ const props = defineProps<{ q: BattleQuestion; disabled?: boolean }>();
 const emit = defineEmits<{ answer: [value: string | boolean] }>();
 
 const typed = ref('');
-const inputRef = ref<{ focus: () => void } | null>(null);
+const inputRef = ref<{ focus: () => void; commit: () => string } | null>(null);
 const typing = ['type', 'scramble', 'listen'].includes(props.q.kind);
 
 function sendTyped() {
-  if (props.disabled || !typed.value.trim()) return;
-  emit('answer', typed.value);
+  // read the field itself: a phone keyboard may still be composing the word
+  const value = inputRef.value?.commit() ?? typed.value;
+  if (props.disabled || !value.trim()) return;
+  emit('answer', value);
 }
 
 onMounted(() => typing && nextTick(() => inputRef.value?.focus()));
@@ -34,11 +37,11 @@ onMounted(() => typing && nextTick(() => inputRef.value?.focus()));
       autocorrect="off"
       spellcheck="false"
       enterkeyhint="send"
-      :disabled="disabled"
+      :aria-disabled="disabled || undefined"
       aria-label="Gõ từ tiếng Anh"
       placeholder="Gõ từ tiếng Anh..."
     />
-    <PixelButton type="submit" variant="primary" size="lg" :disabled="disabled">Bắn!</PixelButton>
+    <PixelButton type="submit" variant="primary" size="lg" :disabled="disabled" @pointerdown.prevent>Bắn!</PixelButton>
   </form>
 
   <div v-else-if="q.kind === 'truefalse'" class="tf" role="group" aria-label="Đúng hay sai">
@@ -57,7 +60,7 @@ onMounted(() => typing && nextTick(() => inputRef.value?.focus()));
       @click="emit('answer', opt)"
     >
       <span class="key font-arcade" aria-hidden="true">{{ 'ABCD'[i] }}</span>
-      <span class="opt" :class="{ en: q.kind === 'choice-word' }">{{ opt }}</span>
+      <span v-fit-text="{ min: 12 }" class="opt" :class="{ en: q.kind === 'choice-word' }">{{ opt }}</span>
     </PixelButton>
   </div>
 </template>
@@ -98,7 +101,7 @@ onMounted(() => typing && nextTick(() => inputRef.value?.focus()));
 }
 .opt {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
   white-space: normal;
   line-height: 1.1;
 }

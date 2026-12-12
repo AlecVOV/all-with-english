@@ -51,8 +51,10 @@ describe('word chain rules', () => {
   it('says why a word is refused', () => {
     const s = play(['apple']);
     expect(checkWord(s, 'Email ', dict)).toBeNull();
-    expect(checkWord(s, 'e-mail', dict)).toBe('letters');
+    expect(checkWord(s, 'e-mail', dict)).toBe('unverified'); // not in the word list: needs a lookup
     expect(checkWord(s, 'éclair', dict)).toBe('letters');
+    expect(checkWord(s, 'e2e', dict)).toBe('letters');
+    expect(checkWord(s, 'eat and drink and sleep', dict)).toBe('long');
     expect(checkWord(s, 'eg', dict)).toBe('short');
     expect(checkWord(s, 'knife', dict)).toBe('start');
     expect(checkWord(s, 'eqwzz', dict)).toBe('unknown');
@@ -93,9 +95,9 @@ describe('word chain rules', () => {
     expect(r.state.scores.A).toBe(40);
   });
 
-  it('adds the lesson’s single words to the dictionary', () => {
-    const lesson = lessonWordSet(['Chore', 'look after', "don't", 'go']);
-    expect([...lesson]).toEqual(['chore']);
+  it('takes the lesson’s words and phrases; only single words go into the word list', () => {
+    const lesson = lessonWordSet(['Chore', 'look after', "don’t", 'go', 'take care of somebody', 'a b c d e']);
+    expect([...lesson]).toEqual(['chore', 'look after', "don't", 'take care of somebody']);
     const d = makeDictionary(LIST, lesson);
     expect(d.has('chore')).toBe(true);
     expect(d.has('look after')).toBe(false);
@@ -105,6 +107,55 @@ describe('word chain rules', () => {
     const s = play(['apple', 'email', 'lick', 'knife']);
     expect(longestWord(s)).toBe(5);
     expect(longestWord(s, 'B')).toBe(5);
+  });
+});
+
+describe('phrases (round 6)', () => {
+  const lesson = lessonWordSet(['ice cream', 'give up']);
+
+  it('a lesson phrase is valid and chains on its last letter', () => {
+    const s = play(['tree']);
+    expect(needLetter(s)).toBe('e');
+    const r = playWord(s, 'Ice  Cream', dict, lesson);
+    expect(r.ok).toBe(false); // starts with i, not e
+    const t = play(['apple', 'egg']);
+    const ok = playWord(t, 'give up', dict, lesson);
+    expect(ok.ok && ok.entry).toMatchObject({ word: 'give up', lesson: true });
+    expect(needLetter(ok.state)).toBe('p');
+  });
+
+  it('the start/end letter skips punctuation', () => {
+    const s = play(['egg', 'gate']);
+    const r = playWord(s, "e-mail", dict, new Set(), new Set(['e-mail']));
+    expect(r.ok).toBe(true);
+    expect(needLetter(r.state)).toBe('l');
+  });
+
+  it('a phrase outside the lesson needs a lookup first, and costs no heart meanwhile', () => {
+    const s = play(['apple']);
+    const r = playWord(s, 'eat out', dict, lesson);
+    expect(r).toMatchObject({ ok: false, reason: 'unverified' });
+    expect(r.state).toBe(s);
+    const found = playWord(s, 'eat out', dict, lesson, new Set(['eat out']));
+    expect(found.ok && found.entry).toMatchObject({ word: 'eat out', checked: true, lesson: false });
+  });
+
+  it('scores letters only, not spaces', () => {
+    expect(wordPoints('ice cream', false)).toBe(10 + 2 * 8);
+    expect(wordPoints("don't", false)).toBe(10 + 2 * 4);
+  });
+
+  it('does not allow the same phrase twice, whatever the spacing or case', () => {
+    const s = playWord(play(['apple', 'egg']), 'give up', dict, lesson).state;
+    // B answers "pig" (ends in g), so "give up" would fit again
+    const t: ChainState = { ...s, chain: [...s.chain, { word: 'pig', by: 'B', points: 16, lesson: false }], turn: 'A' };
+    expect(checkWord(t, 'GIVE   UP', dict, lesson)).toBe('used');
+  });
+
+  it('measures phrases by their letters', () => {
+    const s = play(['apple', 'egg']);
+    const r = playWord(s, 'give up', dict, lesson);
+    expect(longestWord(r.state, 'A')).toBe(6);
   });
 });
 
@@ -151,7 +202,7 @@ describe('the computer', () => {
 });
 
 describe('the bundled word list', () => {
-  const file = readFileSync(join(__dirname, '../public/words/en-common.txt'), 'utf8').trim().split('\n');
+  const file = readFileSync(join(__dirname, '../public/words/en-common.txt'), 'utf8').trim().split(/\r?\n/);
 
   it('is a lowercase a–z list of 20–50 thousand words of 3+ letters', () => {
     expect(file.length).toBeGreaterThan(20_000);

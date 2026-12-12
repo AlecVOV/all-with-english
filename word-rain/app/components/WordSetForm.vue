@@ -1,23 +1,33 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import type { WordInput } from '../composables/useWordSets';
+import { sortFolders, UNFILED_LABEL, type FolderLike } from '../utils/folders';
 
 const props = withDefaults(
   defineProps<{
     initialTitle?: string;
     initialWords?: WordInput[];
     submitLabel?: string;
+    /** folders to file the lesson in; the picker is hidden when there are none */
+    folders?: FolderLike[];
+    initialFolderId?: string | null;
   }>(),
   {
     initialTitle: '',
     initialWords: () => [],
     submitLabel: 'Lưu bài học',
+    folders: () => [],
+    initialFolderId: null,
   }
 );
 
 const emit = defineEmits<{
-  submit: [title: string, words: WordInput[]];
+  /** folderId: '' = no folder; undefined when there was no picker (keep what the lesson has) */
+  submit: [title: string, words: WordInput[], folderId: string | null | undefined];
 }>();
+
+const sortedFolders = computed(() => sortFolders(props.folders));
+const folderId = ref(props.initialFolderId ?? '');
 
 const title = ref(props.initialTitle);
 const bulkText = ref(
@@ -99,7 +109,7 @@ function handleSubmit() {
   }
 
   submitting.value = true;
-  emit('submit', title.value.trim(), words.filter((w) => w.term));
+  emit('submit', title.value.trim(), words.filter((w) => w.term), props.folders.length ? folderId.value || null : undefined);
 }
 
 defineExpose({ setSubmitting: (v: boolean) => (submitting.value = v), setError: (msg: string) => (error.value = msg) });
@@ -109,6 +119,13 @@ defineExpose({ setSubmitting: (v: boolean) => (submitting.value = v), setError: 
   <form class="word-set-form" novalidate @submit.prevent="handleSubmit">
     <PixelPanel label="STAGE NAME">
       <PixelInput v-model="title" label="Tên bài học" placeholder="Ví dụ: Unit 1 - Family" required />
+      <label v-if="sortedFolders.length" class="folder-field">
+        <span>Thư mục</span>
+        <select v-model="folderId" class="px-select px-sunken">
+          <option value="">{{ UNFILED_LABEL }}</option>
+          <option v-for="f in sortedFolders" :key="f.id" :value="f.id">📁 {{ f.title }}</option>
+        </select>
+      </label>
     </PixelPanel>
 
     <PixelPanel label="WORDS">
@@ -229,5 +246,21 @@ defineExpose({ setSubmitting: (v: boolean) => (submitting.value = v), setError: 
     grid-row: 2 / span 2;
     height: 100%;
   }
+}
+.folder-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin-top: var(--sp-3);
+  font-size: var(--fs-md);
+}
+.px-select {
+  min-height: 48px;
+  padding: 0 var(--sp-2);
+  background: var(--color-surface-sunken);
+  color: var(--color-text);
+  border: var(--border) solid var(--color-border-dim);
+  font: inherit;
+  font-size: var(--fs-md);
 }
 </style>

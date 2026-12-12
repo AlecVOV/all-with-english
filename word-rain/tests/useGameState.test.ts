@@ -17,6 +17,7 @@ import {
   FREEZE_SECONDS,
   DOUBLE_SECONDS,
   LIFE_POINTS,
+  WRONG_POINTS,
   type GameWord,
   type PowerType,
 } from '../app/composables/useGameState';
@@ -115,13 +116,20 @@ describe('blockMask (first-letter hint)', () => {
 });
 
 describe('SPEED_PRESETS', () => {
-  it('orders slow < medium < fast, with fast at the old "slow" pace', () => {
-    const { slow, medium, fast } = SPEED_PRESETS;
-    expect(slow.base).toBeLessThan(medium.base);
-    expect(medium.base).toBeLessThan(fast.base);
-    expect(fast.base).toBe(3.5);
-    expect(slow.spawnIntervalMs).toBeGreaterThan(medium.spawnIntervalMs);
-    expect(medium.spawnIntervalMs).toBeGreaterThan(fast.spawnIntervalMs);
+  it('orders slow < medium < fast < turbo, in speed and in how often words come', () => {
+    const { slow, medium, fast, turbo } = SPEED_PRESETS;
+    for (const [a, b] of [[slow, medium], [medium, fast], [fast, turbo]] as const) {
+      expect(a.base).toBeLessThan(b.base);
+      expect(a.step).toBeLessThan(b.step);
+      expect(a.spawnIntervalMs).toBeGreaterThan(b.spawnIntervalMs);
+    }
+  });
+
+  it('medium lands a word in about 30 s (was about 40 s), slow stays under the old medium pace', () => {
+    const seconds = (base: number) => 100 / base;
+    expect(seconds(SPEED_PRESETS.medium.base)).toBeGreaterThan(25);
+    expect(seconds(SPEED_PRESETS.medium.base)).toBeLessThan(35);
+    expect(SPEED_PRESETS.slow.base).toBeLessThan(2.4); // the old medium
   });
 });
 
@@ -384,12 +392,24 @@ describe('lives rule (3 mạng)', () => {
     expect(game.cleared.value).toBe(1);
   });
 
-  it('a wrong answer costs no life', () => {
+  it('a wrong answer costs a life, like a word reaching the ground', () => {
     const game = useGameState();
     game.start([word('apple')], 'fast', { rule: 'lives' });
     game.submit('nope');
-    expect(game.lives.value).toBe(LIVES);
+    expect(game.lives.value).toBe(LIVES - 1);
+    expect(game.wrong.value).toBe(1);
+    expect(game.lastWrong.value?.penalty).toBe('life');
     game.reset();
+  });
+
+  it('losing the last life to wrong answers ends the round (lost, no boss)', () => {
+    const game = useGameState();
+    game.start([word('apple')], 'fast', { rule: 'lives' });
+    for (let i = 0; i < LIVES; i++) game.submit(`wrong${i}`);
+    expect(game.isFinished.value).toBe(true);
+    expect(game.isCompleted.value).toBe(false);
+    expect(game.outOfLives.value).toBe(true);
+    expect(game.wrong.value).toBe(LIVES);
   });
 
   it('can still be cleared with lives left', () => {
@@ -420,6 +440,57 @@ describe('lives rule (3 mạng)', () => {
     expect(game.leftAtEnd.value).toBe(2);
     game.finish(false); // a second finish changes nothing
     expect(game.leftAtEnd.value).toBe(2);
+  });
+});
+
+describe('wrong answers', () => {
+  it('practice: a wrong answer takes points, never below 0, and is counted', () => {
+    const game = useGameState();
+    game.start(['w0', 'w1', 'w2', 'w3'].map((t) => word(t)), 'slow');
+    vi.advanceTimersByTime(SPEED_PRESETS.slow.spawnIntervalMs * 4);
+    game.submit('w0');
+    game.submit('w1');
+    expect(game.points.value).toBe(2);
+    game.submit('nope');
+    expect(game.points.value).toBe(2 - WRONG_POINTS);
+    expect(game.lastWrong.value?.penalty).toBe('points');
+    for (let i = 0; i < 5; i++) game.submit('nope');
+    expect(game.points.value).toBe(0);
+    expect(game.wrong.value).toBe(6);
+    expect(game.isRunning.value).toBe(true);
+    game.reset();
+  });
+
+  it('typing, listening and picking a meaning cost the same', () => {
+    const typed = useGameState();
+    typed.start([word('apple')], 'fast', { rule: 'lives' });
+    typed.submit('pear');
+    const picked = useGameState();
+    picked.start([word('apple')], 'fast', { rule: 'lives' });
+    picked.submitMeaning('nghĩa của pear');
+    expect(picked.lives.value).toBe(typed.lives.value);
+    expect(picked.wrong.value).toBe(typed.wrong.value);
+    typed.reset();
+    picked.reset();
+  });
+
+  it('an empty answer is not wrong', () => {
+    const game = useGameState();
+    game.start([word('apple')], 'fast', { rule: 'lives' });
+    game.submit('   ');
+    expect(game.lives.value).toBe(LIVES);
+    expect(game.wrong.value).toBe(0);
+    game.reset();
+  });
+
+  it('pressing every button no longer clears a reverse round for free', () => {
+    const lesson = ['apple', 'pear', 'plum', 'fig'].map((t) => word(t));
+    const game = useGameState();
+    game.start(lesson, 'slow', { rule: 'lives' });
+    // the falling word is apple; try the three other meanings first
+    for (const m of ['nghĩa của pear', 'nghĩa của plum', 'nghĩa của fig']) game.submitMeaning(m);
+    expect(game.outOfLives.value).toBe(true);
+    expect(game.cleared.value).toBe(0);
   });
 });
 

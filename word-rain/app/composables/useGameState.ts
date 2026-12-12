@@ -31,11 +31,22 @@ export const FREEZE_SECONDS = 5;
 export const DOUBLE_SECONDS = 10;
 export const LIFE_POINTS = 5;
 
-export type GameSpeed = 'slow' | 'medium' | 'fast';
+export type GameSpeed = 'slow' | 'medium' | 'fast' | 'turbo';
+export const GAME_SPEEDS: readonly GameSpeed[] = ['slow', 'medium', 'fast', 'turbo'];
 
 /** practice: misses only go back to the queue; lives: the LIVES-th miss ends the round. */
 export type GameRule = 'practice' | 'lives';
 export const LIVES = 3;
+
+/**
+ * A wrong answer (a meaning button no falling word has, or a typed answer
+ * that matches no falling word) costs the same in every style: the combo,
+ * plus one life with the lives rule, or WRONG_POINTS points in practice
+ * (never below 0). Without it, pressing all four buttons always won.
+ */
+export const WRONG_POINTS = 1;
+export const WRONG_LIVES = 1;
+export type WrongPenalty = 'life' | 'points';
 
 export interface StartOptions {
   rule?: GameRule;
@@ -49,8 +60,44 @@ export interface StartOptions {
  * type: blocks show the meaning, type the English word.
  * reverse: blocks show the word, pick its meaning.
  * listen: blocks show only blanks; the lowest word is read aloud, type what you hear.
+ * copy (Gõ theo): blocks show the English word letter by letter; type it
+ *   (letters light up as they are typed), Enter fires once it is complete.
+ *   The broken block shows the meaning and IPA and says the word.
  */
-export type GameStyle = 'type' | 'reverse' | 'listen';
+export type GameStyle = 'type' | 'reverse' | 'listen' | 'copy';
+export const GAME_STYLES: readonly GameStyle[] = ['type', 'reverse', 'listen', 'copy'];
+
+export type LetterState = 'done' | 'wrong' | 'todo';
+
+export interface TypedProgress {
+  /** the term as compared (normalizeAnswer): one state per character of it */
+  text: string;
+  states: LetterState[];
+  /** characters typed correctly from the start */
+  matched: number;
+  /** something typed does not fit the term (the first wrong letter is states[matched]) */
+  wrong: boolean;
+  /** the whole term typed, nothing extra: Enter fires */
+  complete: boolean;
+}
+
+/**
+ * Gõ theo: how far `typed` follows `term`, letter by letter. Letters typed
+ * right are 'done'; the first letter that differs is 'wrong' (it flashes,
+ * the word is not wiped); the rest are 'todo'. Same comparison as answers
+ * (case, curly quotes, repeated spaces do not matter).
+ */
+export function typedProgress(term: string, typed: string): TypedProgress {
+  const text = normalizeAnswer(term);
+  // keep a trailing space: "look " is on its way to "look after"
+  const t = normalizeAnswer(typed + '.').slice(0, -1);
+  let matched = 0;
+  while (matched < t.length && matched < text.length && t[matched] === text[matched]) matched++;
+  const wrong = t.length > matched;
+  const states: LetterState[] = [...text].map((_, i) => (i < matched ? 'done' : i === matched && wrong ? 'wrong' : 'todo'));
+  if (wrong && matched >= text.length) states[text.length - 1] = 'wrong'; // typed past the end
+  return { text, states, matched, wrong, complete: matched === text.length && !wrong && text.length > 0 };
+}
 
 /** One "_" per letter of the term; spaces, hyphens and apostrophes stay ("don't" → "___'_"). */
 export function blankMask(term: string): string {
@@ -124,13 +171,6 @@ export function isPrefixMatch(term: string, typed: string): boolean {
 export const MIN_X_GAP = 30;
 
 /**
- * Students found the original "slow" (3.5 %/s) already fast, so it is now
- * "fast", and medium/slow fall slower still. Spawn intervals grow with the
- * fall time so a slow round isn't crowded with words.
- * Time for a word to cross the field at the start of a round:
- * fast ≈ 29 s, medium ≈ 42 s, slow ≈ 63 s.
- */
-/**
  * What the target block shows while the student types: the typed part of the
  * term, then one "_" per letter still to type. Spaces, hyphens and apostrophes
  * stay visible ("look after" + "lo" → "lo__ _____", "don't" + "do" → "do_'_").
@@ -173,12 +213,21 @@ export function blockMask(term: string, y: number, typed: string, isTarget: bool
   return y > HINT_FROM_Y ? maskTerm(term, normalizeAnswer(term).slice(0, 1)) : null;
 }
 
-export const SPEED_LABELS: Record<GameSpeed, string> = { slow: 'Chậm', medium: 'Vừa', fast: 'Nhanh' };
+export const SPEED_LABELS: Record<GameSpeed, string> = { slow: 'Chậm', medium: 'Vừa', fast: 'Nhanh', turbo: 'Siêu tốc' };
 
+/**
+ * Round 6: the old pace (medium ≈ 40 s for a word to land) bored students,
+ * so every level is about 35–40% faster with words coming sooner, and
+ * "Siêu tốc" is for the strong ones. Time for a word to cross the field at
+ * the start of a round (it speeds up by `step` %/s per word typed):
+ * slow ≈ 45 s, medium ≈ 30 s, fast ≈ 21 s, turbo ≈ 15 s.
+ * Slow stays slower than the old medium, for students who type slowly.
+ */
 export const SPEED_PRESETS: Record<GameSpeed, SpeedPreset> = {
-  slow: { base: 1.6, step: 0.08, spawnIntervalMs: 4600 },
-  medium: { base: 2.4, step: 0.12, spawnIntervalMs: 3800 },
-  fast: { base: 3.5, step: 0.18, spawnIntervalMs: 3200 },
+  slow: { base: 2.2, step: 0.1, spawnIntervalMs: 4000 },
+  medium: { base: 3.3, step: 0.15, spawnIntervalMs: 3000 },
+  fast: { base: 4.8, step: 0.22, spawnIntervalMs: 2400 },
+  turbo: { base: 6.6, step: 0.3, spawnIntervalMs: 1900 },
 };
 
 /** A falling word back to a plain queued word (no position, speed or power). */
@@ -205,6 +254,11 @@ export function useGameState() {
   const lastGain = ref(0);
   const multiplier = computed(() => comboMultiplier(combo.value));
   const misses = ref(0);
+  /** Wrong answers this round (see WRONG_POINTS); empty answers do not count. */
+  const wrong = ref(0);
+  /** What the last wrong answer cost, and a counter that changes each time (for effects). */
+  const lastWrong = ref<{ penalty: WrongPenalty; id: number } | null>(null);
+  let wrongCounter = 0;
   /** Ids of every word that reached the ground at least once this round, in first-miss order. */
   const missedIds = ref<string[]>([]);
   const startedAt = ref<number | null>(null);
@@ -314,6 +368,8 @@ export function useGameState() {
     cleared.value = 0;
     misses.value = 0;
     missedIds.value = [];
+    wrong.value = 0;
+    lastWrong.value = null;
     points.value = 0;
     combo.value = 0;
     maxCombo.value = 0;
@@ -414,7 +470,7 @@ export function useGameState() {
   /**
    * Try to match typed text against currently falling words (closest to
    * bottom wins). Returns the word that was hit, or null. A non-empty answer
-   * that hits nothing breaks the combo; an empty one is ignored.
+   * that hits nothing is a wrong answer (penalizeWrong); an empty one is ignored.
    */
   function submit(typed: string): FallingWord | null {
     if (!isRunning.value || isPaused.value) return null;
@@ -425,11 +481,28 @@ export function useGameState() {
 
   /**
    * Reverse mode: a meaning button was pressed. Hits the lowest falling word
-   * with that meaning; a meaning no falling word has breaks the combo.
+   * with that meaning; a meaning no falling word has is a wrong answer.
    */
   function submitMeaning(meaning: string): FallingWord | null {
     if (!isRunning.value || isPaused.value) return null;
     return hitLowest((w) => sameMeaning(w.meaning, meaning));
+  }
+
+  /** A wrong answer: combo lost, then a life (lives rule, the last one ends the round) or points. */
+  function penalizeWrong() {
+    combo.value = 0;
+    wrong.value += 1;
+    const penalty: WrongPenalty = lives.value !== null ? 'life' : 'points';
+    lastWrong.value = { penalty, id: ++wrongCounter };
+    if (lives.value !== null) {
+      lives.value = Math.max(0, lives.value - WRONG_LIVES);
+      if (lives.value === 0) {
+        outOfLives.value = true;
+        finish(false);
+      }
+    } else {
+      points.value = Math.max(0, points.value - WRONG_POINTS);
+    }
   }
 
   function hitLowest(matches: (w: FallingWord) => boolean): FallingWord | null {
@@ -437,7 +510,9 @@ export function useGameState() {
 
     const hit = candidates[0];
     if (!hit) {
-      combo.value = 0;
+      // nothing on screen to answer (between two words): not the player's fault
+      if (falling.value.length > 0) penalizeWrong();
+      else combo.value = 0;
       return null;
     }
 
@@ -481,6 +556,8 @@ export function useGameState() {
     cleared.value = 0;
     misses.value = 0;
     missedIds.value = [];
+    wrong.value = 0;
+    lastWrong.value = null;
     points.value = 0;
     combo.value = 0;
     maxCombo.value = 0;
@@ -513,6 +590,8 @@ export function useGameState() {
     lastGain,
     misses,
     missedIds,
+    wrong,
+    lastWrong,
     isRunning,
     isPaused,
     isCompleted,

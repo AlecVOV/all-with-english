@@ -9,7 +9,8 @@ const props = defineProps<{
   wordSetId: string;
   record?: HighScoreResult | null;
   /** saving the round for the teacher's progress page */
-  saveStatus?: 'saving' | 'saved' | 'failed' | null;
+  /** 'skipped' (no class code) shows nothing */
+  saveStatus?: 'saving' | 'saved' | 'failed' | 'skipped' | null;
   /** class the round was saved for; null when no class code was given */
   savedClass?: string | null;
 }>();
@@ -70,7 +71,7 @@ onBeforeUnmount(() => {
       {{ result.completed ? 'STAGE CLEAR!' : 'GAME OVER' }}
     </h2>
     <p v-if="result.completed" class="sub">
-      Xuất sắc! Bạn đã {{ result.style === 'reverse' ? 'chọn đúng nghĩa' : result.style === 'listen' ? 'nghe và chép đúng' : 'gõ đúng' }} hết các từ.
+      Xuất sắc! Bạn đã {{ result.style === 'reverse' ? 'chọn đúng nghĩa' : result.style === 'listen' ? 'nghe và chép đúng' : result.style === 'copy' ? 'gõ theo đúng' : 'gõ đúng' }} hết các từ.
     </p>
     <p v-else-if="result.outOfLives" class="sub ended-early">Hết mạng! Còn {{ result.left }} từ chưa hạ được.</p>
     <p v-else class="sub ended-early">Kết thúc sớm, còn {{ result.left }} từ chưa hạ được.</p>
@@ -114,6 +115,13 @@ onBeforeUnmount(() => {
         </dd>
       </div>
       <div class="row">
+        <dt class="font-arcade">WRONG</dt>
+        <dd class="font-arcade miss">
+          <span class="sr-only">{{ result.wrong ?? 0 }} lần {{ result.style === 'reverse' ? 'chọn' : 'gõ' }} sai</span>
+          <span aria-hidden="true">{{ pad(result.wrong ?? 0, 2) }}</span>
+        </dd>
+      </div>
+      <div class="row">
         <dt class="font-arcade">TIME</dt>
         <dd class="font-arcade">
           <span class="sr-only">{{ result.seconds }} giây</span>
@@ -131,6 +139,7 @@ onBeforeUnmount(() => {
     <p v-if="record?.best" class="record-note">
       Kỷ lục ở tốc độ {{ SPEED_LABELS[result.speed] }}<template v-if="result.style === 'reverse'">, chọn nghĩa</template
       ><template v-else-if="result.style === 'listen'">, nghe chép</template
+      ><template v-else-if="result.style === 'copy'">, gõ theo</template
       ><template v-if="result.rule === 'lives'">, {{ LIVES }} mạng</template>,
       chỉ lưu trên máy này.
     </p>
@@ -143,7 +152,7 @@ onBeforeUnmount(() => {
       Ôn {{ result.missedIds.length }} từ vừa trượt
     </PixelButton>
 
-    <p v-if="saveStatus" class="save-line" :class="saveStatus" role="status">
+    <p v-if="saveStatus && saveStatus !== 'skipped'" class="save-line" :class="saveStatus" role="status">
       <template v-if="saveStatus === 'saving'">Đang lưu kết quả…</template>
       <template v-else-if="saveStatus === 'saved' && savedClass">Đã lưu kết quả vào lớp {{ savedClass }}.</template>
       <template v-else-if="saveStatus === 'saved'">Đã lưu kết quả. Nhập mã lớp ở màn PRESS START để giáo viên thấy.</template>

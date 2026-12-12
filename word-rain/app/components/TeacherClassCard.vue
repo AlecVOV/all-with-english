@@ -14,7 +14,9 @@ const props = defineProps<{
   classroom: Classroom;
   assignments: Assignment[];
   results: GameResultRow[];
-  lessons: Array<{ id: string; title: string }>;
+  lessons: Array<{ id: string; title: string; folderId?: string | null }>;
+  /** to group the lesson picker by folder */
+  folders?: Array<{ id: string; title: string; order?: number | null }>;
   /** the class belongs to another teacher (admins see every class) */
   othersClass: boolean;
   /** this account may delete the assignment (its own, or any for an admin) */
@@ -141,7 +143,7 @@ async function refreshBoard() {
           <span>Bài học</span>
           <select v-model="lessonId" class="px-select px-sunken" required>
             <option value="" disabled>Chọn bài…</option>
-            <option v-for="l in lessons" :key="l.id" :value="l.id">{{ l.title }}</option>
+            <LessonOptions :lessons="lessons" :folders="folders" />
           </select>
         </label>
         <label class="field">

@@ -4,8 +4,15 @@
  * to the system font for long typing (bulk word lists), where a pixel font is
  * tiring to read. Extra attributes (placeholder, autocapitalize, aria-*, …)
  * go to the input element itself, not the wrapper.
+ *
+ * Not v-model on the element: Vue's v-model ignores input events while an IME
+ * is composing, and Samsung Keyboard (Gboard too, with suggestions on)
+ * composes plain Latin words, so the model stayed empty until a space or
+ * Enter. The model follows every input event instead (inputModel.ts), and
+ * submit handlers call commit() to read the field itself.
  */
 import { computed, ref, useAttrs, useId } from 'vue';
+import { inputValue } from '../utils/inputModel';
 
 defineOptions({ inheritAttrs: false });
 
@@ -33,7 +40,24 @@ const controlAttrs = computed(() => {
 });
 const el = ref<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
-defineExpose({ focus: () => el.value?.focus() });
+function sync(e: Event) {
+  const v = inputValue(e);
+  if (v !== null && v !== model.value) model.value = v;
+}
+
+/** The text in the field right now (read from the element), copied into the model. */
+function commit(): string {
+  const v = el.value ? el.value.value : model.value;
+  if (v !== model.value) model.value = v;
+  return v;
+}
+
+defineExpose({
+  // preventScroll: the game keeps its own layout in view (no jump on every refocus)
+  focus: () => el.value?.focus({ preventScroll: true }),
+  commit,
+  el,
+});
 </script>
 
 <template>
@@ -43,22 +67,26 @@ defineExpose({ focus: () => el.value?.focus() });
       v-if="multiline"
       :id="id"
       ref="el"
-      v-model="model"
+      :value="model"
       :rows="rows"
       class="px-input px-sunken"
       :class="{ readable }"
       :aria-describedby="hint ? `${id}-hint` : undefined"
       v-bind="controlAttrs"
+      @input="sync"
+      @compositionend="sync"
     />
     <input
       v-else
       :id="id"
       ref="el"
-      v-model="model"
+      :value="model"
       class="px-input px-sunken"
       :class="[{ readable }, `s-${size}`]"
       :aria-describedby="hint ? `${id}-hint` : undefined"
       v-bind="controlAttrs"
+      @input="sync"
+      @compositionend="sync"
     />
     <p v-if="hint" :id="`${id}-hint`" class="px-hint">{{ hint }}</p>
   </div>

@@ -9,6 +9,7 @@ const volumePct = computed({
   set: (v: number) => (volume.value = Math.min(100, Math.max(0, v)) / 100),
 });
 const sound = useSound();
+const speech = useSpeech();
 const route = useRoute();
 // applies the saved theme (data-theme on <html>) as soon as the app starts
 const { pickerOpen } = useTheme();
@@ -26,6 +27,7 @@ function bootDone(role: 'student' | 'teacher' | null) {
 // the first tap or key press anywhere.
 function unlockAudio() {
   sound.unlock();
+  speech.prime();
   window.removeEventListener('pointerdown', unlockAudio);
   window.removeEventListener('keydown', unlockAudio);
 }
@@ -112,6 +114,7 @@ function toggleMusic() {
     <div :inert="booting">
       <NuxtPage />
     </div>
+    <KeyDebug v-if="route.query.debug === 'keys'" />
     <BadgeToast />
     <ThemeParticles />
     <ThemeDialog />

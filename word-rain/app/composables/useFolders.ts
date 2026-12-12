@@ -1,0 +1,178 @@
+import { generateClient } from 'aws-amplify/data';
+import type { Schema } from '../../amplify/data/resource';
+import { newRecordId, runInBatches, runOne, summarizeFailures, type MutationResult } from '../utils/mutationBatch';
+import { browserStore, readJson, writeJson } from '../utils/localStore';
+import { isOffline } from '../utils/lessonCache';
+import { dataAuth } from './useTeacher';
+
+/**
+ * Lesson folders (Folder model, see amplify/data/resource.ts (◊)). Plain
+ * GraphQL like the other newer models, so it does not depend on the model
+ * introspection in amplify_outputs.json. Every list follows nextToken to the
+ * end. Students read; teachers/admins create, rename, reorder and delete.
+ * Filing a lesson is a WordSet update (anyone who may edit lessons).
+ */
+const client = generateClient<Schema>();
+
+export interface Folder {
+  id: string;
+  title: string;
+  order?: number | null;
+  description?: string | null;
+  color?: string | null;
+  createdAt?: string | null;
+}
+export interface FolderLesson {
+  id: string;
+  title: string;
+  wordCount?: number | null;
+  folderId?: string | null;
+  createdAt?: string | null;
+}
+
+const FIELDS = 'id title order description color createdAt';
+const LESSON_FIELDS = 'id title wordCount folderId createdAt';
+
+const LIST = /* GraphQL */ `
+  query ListFolders($limit: Int, $nextToken: String) {
+    listFolders(limit: $limit, nextToken: $nextToken) {
+      items { ${FIELDS} }
+      nextToken
+    }
+  }
+`;
+// Goes through the Folder.wordSets relationship: a Query on the GSI the
+// hasMany creates on WordSet.folderId, so only this folder's lessons are read.
+const FOLDER_WITH_LESSONS = /* GraphQL */ `
+  query FolderWithLessons($id: ID!, $limit: Int, $nextToken: String) {
+    getFolder(id: $id) {
+      ${FIELDS}
+      wordSets(limit: $limit, nextToken: $nextToken) {
+        items { ${LESSON_FIELDS} }
+        nextToken
+      }
+    }
+  }
+`;
+const CREATE = /* GraphQL */ `
+  mutation CreateFolder($input: CreateFolderInput!) {
+    createFolder(input: $input) { ${FIELDS} }
+  }
+`;
+const UPDATE = /* GraphQL */ `
+  mutation UpdateFolder($input: UpdateFolderInput!) {
+    updateFolder(input: $input) { ${FIELDS} }
+  }
+`;
+const DELETE = /* GraphQL */ `
+  mutation DeleteFolder($input: DeleteFolderInput!) {
+    deleteFolder(input: $input) { id }
+  }
+`;
+const FILE_LESSON = /* GraphQL */ `
+  mutation FileLesson($input: UpdateWordSetInput!) {
+    updateWordSet(input: $input) { id folderId }
+  }
+`;
+
+function messageOf(e: unknown): string {
+  const errs = (e as { errors?: { message: string }[] })?.errors;
+  if (Array.isArray(errs) && errs.length) return errs.map((x) => x.message).join(', ');
+  return (e as Error)?.message ?? String(e);
+}
+
+async function gql<T>(query: string, variables: object): Promise<T> {
+  const auth = await dataAuth();
+  try {
+    const res = (await client.graphql({ query, variables: variables as never, ...auth })) as { data: T };
+    return res.data;
+  } catch (e) {
+    throw new Error(messageOf(e));
+  }
+}
+
+/** A mutation as runOne/runInBatches expect it (errors in the result, retried on throttling). */
+async function mutation(query: string, variables: object): Promise<MutationResult> {
+  const auth = await dataAuth();
+  try {
+    return (await client.graphql({ query, variables: variables as never, ...auth })) as unknown as MutationResult;
+  } catch (e) {
+    const errors = (e as { errors?: { message: string; errorType?: string }[] })?.errors;
+    if (errors) return { data: null, errors } as MutationResult;
+    throw e;
+  }
+}
+
+const CACHE_KEY = 'wordrain:folders';
+
+export function useFolders() {
+  /** Every folder (unsorted: see sortFolders). Offline: the copy from the last visit, or none. */
+  async function listFolders(): Promise<Folder[]> {
+    try {
+      const all: Folder[] = [];
+      let nextToken: string | null = null;
+      do {
+        const data: { listFolders: { items: Folder[]; nextToken: string | null } } = await gql(LIST, { limit: 1000, nextToken });
+        all.push(...data.listFolders.items);
+        nextToken = data.listFolders.nextToken;
+      } while (nextToken);
+      writeJson(browserStore(), CACHE_KEY, all);
+      return all;
+    } catch (e) {
+      if (isOffline()) return readJson<Folder[]>(browserStore(), CACHE_KEY, []);
+      throw e;
+    }
+  }
+
+  /** A folder and all its lessons (newest first). Null when the folder does not exist. */
+  async function getFolderWithLessons(id: string): Promise<{ folder: Folder; lessons: FolderLesson[] } | null> {
+    let folder: Folder | null = null;
+    const lessons: FolderLesson[] = [];
+    let nextToken: string | null = null;
+    do {
+      const data: { getFolder: (Folder & { wordSets: { items: FolderLesson[]; nextToken: string | null } | null }) | null } = await gql(
+        FOLDER_WITH_LESSONS,
+        { id, limit: 1000, nextToken },
+      );
+      if (!data.getFolder) return null;
+      const { wordSets, ...rest } = data.getFolder;
+      folder = rest;
+      lessons.push(...(wordSets?.items ?? []));
+      nextToken = wordSets?.nextToken ?? null;
+    } while (nextToken);
+    lessons.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+    return { folder: folder!, lessons };
+  }
+
+  async function createFolder(input: { title: string; order: number; description?: string | null; color?: string | null }): Promise<Folder> {
+    const title = input.title.trim();
+    if (!title) throw new Error('Thư mục cần có tên.');
+    const data = await gql<{ createFolder: Folder }>(CREATE, { input: { id: newRecordId(), ...input, title } });
+    return data.createFolder;
+  }
+
+  async function updateFolder(input: { id: string; title?: string; order?: number; description?: string | null; color?: string | null }): Promise<Folder> {
+    if (input.title !== undefined && !input.title.trim()) throw new Error('Thư mục cần có tên.');
+    const data = await gql<{ updateFolder: Folder }>(UPDATE, { input: input.title === undefined ? input : { ...input, title: input.title.trim() } });
+    return data.updateFolder;
+  }
+
+  /** Put lessons in a folder (null: take them out). Throws with the lessons that failed. */
+  async function fileLessons(lessonIds: readonly string[], folderId: string | null) {
+    const { failed } = await runInBatches([...lessonIds], (id) => mutation(FILE_LESSON, { input: { id, folderId } }));
+    if (failed.length) throw new Error(`Không chuyển được ${failed.length}/${lessonIds.length} bài (${summarizeFailures(failed)}). Thử lại nhé.`);
+  }
+
+  /**
+   * Delete a folder without deleting any lesson: its lessons are taken out
+   * first (folderId null), and the folder goes only if that worked. Lessons
+   * are re-read from the folder itself, so none is missed.
+   */
+  async function deleteFolder(id: string) {
+    const found = await getFolderWithLessons(id);
+    if (found?.lessons.length) await fileLessons(found.lessons.map((l) => l.id), null);
+    await runOne(() => mutation(DELETE, { input: { id } }));
+  }
+
+  return { listFolders, getFolderWithLessons, createFolder, updateFolder, fileLessons, deleteFolder };
+}

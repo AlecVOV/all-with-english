@@ -46,7 +46,7 @@ function messageOf(e: unknown): string {
 
 async function gql<T>(query: string, variables: object): Promise<T> {
   const auth = await dataAuth();
-  const res = (await client.graphql({ query, variables, ...auth })) as { data: T };
+  const res = (await client.graphql({ query, variables: variables as never, ...auth })) as { data: T };
   return res.data;
 }
 

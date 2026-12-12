@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue';
-import type { GameWord } from '../../composables/useGameState';
+import { GAME_STYLES, type GameStyle, type GameWord } from '../../composables/useGameState';
 import type { GameResult } from '../../components/WordRainGame.vue';
 import { recordScore, scoreVariant, type HighScoreResult } from '../../utils/highScore';
 import { loadProfile, type SaveOutcome } from '../../composables/useGameResults';
@@ -27,6 +27,11 @@ const gameKey = ref(0); // bump to force-remount the game component on replay
 const achievements = useAchievements();
 
 const wordSetId = computed(() => String(route.params.id));
+/** ?style=copy (games page): preselected on the first screen only, a replay keeps the student's choice */
+const initialStyle = computed(() => {
+  const q = route.query.style;
+  return gameKey.value === 0 && typeof q === 'string' && (GAME_STYLES as readonly string[]).includes(q) ? (q as GameStyle) : undefined;
+});
 
 async function load() {
   loading.value = true;
@@ -52,7 +57,8 @@ function handleFinished(r: GameResult) {
     cleared: r.cleared,
     maxCombo: r.maxCombo,
     completed: r.completed,
-    misses: r.misses,
+    // a "flawless" round has no word on the ground and no wrong answer
+    misses: r.misses + (r.wrong ?? 0),
     rule: r.rule,
     style: r.style,
     bossWon: !!r.boss?.won,
@@ -76,7 +82,8 @@ async function saveForTeacher(r: GameResult) {
       speed: r.speed,
       points: r.points,
       cleared: r.cleared,
-      misses: r.misses,
+      // the teacher's "lần sai": words that hit the ground plus wrong answers
+      misses: r.misses + (r.wrong ?? 0),
       seconds: r.seconds,
       completed: r.completed,
       missedIds: r.missedIds,
@@ -114,7 +121,7 @@ onMounted(load);
 
       <StageResult v-else-if="result" :result="result" :record="record" :save-status="saveStatus" :saved-class="savedClass" :word-set-id="wordSetId" @replay="playAgain" />
 
-      <WordRainGame v-else :key="gameKey" :words="words" @finished="handleFinished">
+      <WordRainGame v-else :key="gameKey" :words="words" :initial-style="initialStyle" @finished="handleFinished">
         <template #before>
           <StudentCard />
         </template>

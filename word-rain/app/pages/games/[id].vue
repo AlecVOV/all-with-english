@@ -10,6 +10,7 @@ const { title, words, loading, error, load } = useLessonWords(() => wordSetId.va
 
 const GAMES = computed(() => [
   { to: `/play/${wordSetId.value}`, name: 'WORD RAIN', vi: 'Từ rơi', desc: 'Gõ từ trước khi nó chạm đất, cuối bài đánh boss.', tone: 'rain' },
+  { to: `/play/${wordSetId.value}?style=copy`, name: 'COPY', vi: 'Gõ theo', desc: 'Từ rơi hiện sẵn chữ: gõ theo từng chữ, vỡ khối thì nghe đọc và xem nghĩa.', tone: 'copy' },
   { to: `/match/${wordSetId.value}`, name: 'MATCH', vi: 'Ghép cặp', desc: 'Lật thẻ, ghép từ tiếng Anh với nghĩa của nó.', tone: 'match' },
   { to: `/spell/${wordSetId.value}`, name: 'SPELL', vi: 'Điền chữ', desc: 'Từ bị che mất vài chữ cái, gõ lại cả từ.', tone: 'spell' },
   { to: `/chain?lesson=${wordSetId.value}`, name: 'CHAIN', vi: 'Nối từ', desc: 'Nối từ với máy hoặc với bạn. Từ trong bài được ×2 điểm.', tone: 'chain' },
@@ -98,6 +99,9 @@ onMounted(async () => {
 }
 .rain .name {
   color: var(--color-highlight);
+}
+.copy .name {
+  color: var(--color-success);
 }
 .match .name {
   color: var(--color-info);

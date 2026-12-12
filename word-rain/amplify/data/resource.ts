@@ -7,6 +7,7 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
  * | Model      | guest                    | teachers                    | admins        |
  * |------------|--------------------------|-----------------------------|---------------|
  * | WordSet    | create, read, update     | everything                  | everything    |
+ * | Folder     | read                     | everything (◊)              | everything    |
  * | Word       | everything (*)           | everything                  | everything    |
  * | Classroom  | read (to look up a code) | everything on their own (†) | everything    |
  * | GameResult | create only              | read, delete their own (‡)  | read, delete  |
@@ -15,6 +16,13 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
  * | BattlePlayer | create, read, update   | read, delete                | read, delete  |
  * | ChainMatch | create, read, update     | everything (∆)              | everything    |
  *
+ * (◊) Folder: one level only (folder → lessons, no folder in a folder). A
+ *     lesson joins a folder through WordSet.folderId, an optional field, so
+ *     lessons saved before folders existed simply have none ("Chưa xếp thư
+ *     mục"). Putting a lesson in a folder is a WordSet update, so guests may
+ *     do it too (same rule as editing a lesson). Deleting a folder first
+ *     sets folderId to null on its lessons (the app does it), never deletes
+ *     a lesson; a lesson pointing to a missing folder counts as unfiled.
  * (*) Editing a lesson replaces its words (delete old, create new), so guests
  *     keep delete on Word; only deleting a whole lesson needs a teacher.
  * (†) Classroom.owner is the teacher's Cognito `sub` (identityClaim('sub')).
@@ -49,11 +57,27 @@ const schema = a.schema({
       title: a.string().required(),
       wordCount: a.integer().default(0),
       words: a.hasMany('Word', 'wordSetId'),
+      /** optional (◊): the folder the lesson is filed in */
+      folderId: a.id(),
+      folder: a.belongsTo('Folder', 'folderId'),
     })
     .authorization((allow) => [
       allow.guest().to(['create', 'read', 'update']),
       allow.groups(['teachers', 'admins']),
     ]),
+
+  /** A folder of lessons on the home page, e.g. "Từ vựng lớp 9" (◊). */
+  Folder: a
+    .model({
+      title: a.string().required(),
+      /** position on the home page, smallest first */
+      order: a.integer().default(0),
+      description: a.string(),
+      /** optional colour role for the card: info | success | warm | accent | danger */
+      color: a.string(),
+      wordSets: a.hasMany('WordSet', 'folderId'),
+    })
+    .authorization((allow) => [allow.guest().to(['read']), allow.groups(['teachers', 'admins'])]),
 
   Word: a
     .model({

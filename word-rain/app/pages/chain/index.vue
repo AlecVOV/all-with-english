@@ -4,7 +4,7 @@
  * letter of the one before. Rules in utils/wordChain.ts; the word list is
  * loaded on demand (useWordList). Words from the chosen lesson score double.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
   computerMove,
   DEFAULT_SECONDS,
@@ -14,7 +14,9 @@ import {
   longestWord,
   makeDictionary,
   newGame,
+  normalizeWord,
   playWord,
+  checkWord,
   rareFinish,
   SECONDS_CHOICES,
   timeOut,
@@ -23,6 +25,8 @@ import {
   type Difficulty,
 } from '../../utils/wordChain';
 import { loadWordList } from '../../composables/useWordList';
+import { lookupWord } from '../../utils/dictionary';
+import { browserStore } from '../../utils/localStore';
 
 const route = useRoute();
 const { listWordSets, getWordSetWithWords } = useWordSets();
@@ -35,7 +39,9 @@ const mode = ref<'cpu' | 'online'>(route.query.room ? 'online' : 'cpu');
 const level = ref<Difficulty>('medium');
 const seconds = ref<number>(DEFAULT_SECONDS);
 const lessonId = ref(typeof route.query.lesson === 'string' ? route.query.lesson : '');
-const lessons = ref<Array<{ id: string; title: string }>>([]);
+const lessons = ref<Array<{ id: string; title: string; folderId?: string | null }>>([]);
+const folders = ref<Array<{ id: string; title: string; order?: number | null }>>([]);
+const { listFolders } = useFolders();
 
 const phase = ref<'setup' | 'loading' | 'play' | 'over'>('setup');
 const error = ref('');
@@ -45,10 +51,15 @@ const feedback = ref<{ ok: boolean; text: string } | null>(null);
 const thinking = ref(false);
 const shake = ref(false);
 const picked = ref<string | null>(null);
-const inputRef = ref<{ focus: () => void } | null>(null);
+const inputRef = ref<{ focus: () => void; commit: () => string } | null>(null);
+const matchRef = ref<HTMLElement | null>(null);
+/** a phrase is being looked up in the dictionary API */
+const checking = ref(false);
 
 let dict: Dictionary | null = null;
 let lessonSet = new Set<string>();
+/** phrases the dictionary API found this game (see wordChain.ts) */
+const verified = new Set<string>();
 const meanings = new Map<string, string>();
 
 const names = computed(() => ({ A: 'Em', B: `Máy (${DIFFICULTY_LABELS[level.value]})` }));
@@ -65,7 +76,18 @@ function startTurn() {
   deadline = Date.now() + seconds.value * 1000;
   timeLeft.value = seconds.value;
   if (state.value.turn === 'B') computerTurn();
-  else setTimeout(() => inputRef.value?.focus(), 50);
+  else keepFocus();
+}
+
+/**
+ * The answer field is rendered for the whole game and never disabled, so on
+ * a phone the keyboard stays open between turns (a field focused from code,
+ * outside a tap, does not open it again). The computer's turn only blocks
+ * sending; the player may already type the next word.
+ */
+function keepFocus() {
+  const input = matchRef.value?.querySelector('input');
+  if (input && document.activeElement !== input) inputRef.value?.focus();
 }
 
 function tick() {
@@ -89,15 +111,30 @@ function afterMove() {
 
 // ---------- moves ----------
 
-function submit() {
-  if (!myTurn.value || !dict || !typed.value.trim()) return;
-  const r = playWord(state.value, typed.value, dict, lessonSet);
+async function submit() {
+  const raw = inputRef.value?.commit() ?? typed.value;
+  if (!myTurn.value || !dict || !raw.trim() || checking.value) return;
+  const word = normalizeWord(raw);
+  // a phrase outside the lesson: ask the dictionary first (no heart at stake)
+  if (checkWord(state.value, word, dict, new Set([...lessonSet, ...verified])) === 'unverified') {
+    checking.value = true;
+    feedback.value = { ok: true, text: `Đang kiểm “${word}” trong từ điển…` };
+    const info = await lookupWord(browserStore(), word).catch(() => null);
+    checking.value = false;
+    if (!info) {
+      feedback.value = { ok: false, text: `“${word}”: ${INVALID_TEXT.unverified} (không thấy trong từ điển, hoặc mất mạng). Không mất tim, thử từ khác nhé.` };
+      return;
+    }
+    verified.add(word);
+    if (!myTurn.value) return; // the clock ran out meanwhile
+  }
+  const r = playWord(state.value, word, dict, lessonSet, verified);
   state.value = r.state;
   if (!r.ok) {
     sound.wrong();
     shake.value = true;
     setTimeout(() => (shake.value = false), 250);
-    feedback.value = { ok: false, text: `“${typed.value.trim()}”: ${INVALID_TEXT[r.reason]}. Mất 1 tim.` };
+    feedback.value = { ok: false, text: `“${word}”: ${INVALID_TEXT[r.reason]}. Mất 1 tim.` };
     typed.value = '';
     if (state.value.winner) finish();
     return;
@@ -137,9 +174,10 @@ async function start() {
     if (lessonId.value) {
       const { words } = await getWordSetWithWords(lessonId.value, { offlineCopy: true });
       lessonSet = lessonWordSet(words.map((w) => w.term));
-      for (const w of words) meanings.set(w.term.trim().toLowerCase(), w.meaning);
+      for (const w of words) meanings.set(normalizeWord(w.term), w.meaning);
     }
     dict = makeDictionary(list, lessonSet);
+    verified.clear();
   } catch (e) {
     error.value = `Không tải được từ điển (${(e as Error).message}).`;
     phase.value = 'setup';
@@ -154,6 +192,8 @@ async function start() {
   if (clock) clearInterval(clock);
   clock = setInterval(tick, 200);
   startTurn();
+  // the board fits the visible height: show all of it (the field sits at the bottom)
+  void nextTick(() => matchRef.value?.scrollIntoView({ block: 'start' }));
 }
 
 function finish() {
@@ -180,7 +220,9 @@ function finish() {
 
 onMounted(async () => {
   try {
-    lessons.value = (await listWordSets({ offlineCopy: true })).map((x) => ({ id: x.id, title: x.title }));
+    const [sets, f] = await Promise.all([listWordSets({ offlineCopy: true }), listFolders().catch(() => [])]);
+    lessons.value = sets.map((x) => ({ id: x.id, title: x.title, folderId: x.folderId }));
+    folders.value = f;
   } catch {
     // playing without a lesson still works
   }
@@ -221,25 +263,28 @@ onBeforeUnmount(() => {
           <span>Bài học (từ trong bài được ×2 điểm)</span>
           <select v-model="lessonId" class="px-select px-sunken">
             <option value="">Không chọn bài</option>
-            <option v-for="l in lessons" :key="l.id" :value="l.id">{{ l.title }}</option>
+            <LessonOptions :lessons="lessons" :folders="folders" />
           </select>
         </label>
         <PixelButton variant="success" size="lg" :disabled="phase === 'loading'" @click="start">{{ phase === 'loading' ? 'Đang tải từ điển…' : '▶ Bắt đầu' }}</PixelButton>
       </template>
-      <ChainOnline v-else :lesson-id="lessonId" :lessons="lessons" @update:lesson-id="(v: string) => (lessonId = v)" />
+      <ChainOnline v-else :lesson-id="lessonId" :lessons="lessons" :folders="folders" @update:lesson-id="(v: string) => (lessonId = v)" />
       <p v-if="error" class="alert" role="alert">{{ error }}</p>
     </PixelPanel>
 
-    <!-- ===== play / over ===== -->
-    <template v-else>
-      <ChainBoard :state="state" :names="names" me="A" @pick="(w) => (picked = w)" />
-
-      <div v-if="phase === 'play'" class="turn">
+    <!-- ===== play: score, chain (scrolls), answer field at the bottom; fits the visible height ===== -->
+    <div v-else-if="phase === 'play'" ref="matchRef" class="match" data-fit-viewport>
+      <ChainBoard class="match-board" :state="state" :names="names" me="A" fill @pick="(w) => (picked = w)" />
+      <div class="turn">
         <div class="timer" role="timer" :aria-label="`Còn ${Math.ceil(timeLeft)} giây`">
           <span class="timer-fill" :class="{ urgent: timeLeft <= 4 }" :style="{ width: `${(timeLeft / seconds) * 100}%` }" />
         </div>
-        <p v-if="thinking" class="thinking" role="status">Máy đang nghĩ<span class="blink">…</span></p>
-        <form v-else class="answer" :class="{ shake }" @submit.prevent="submit">
+        <p class="status-line" :class="{ ok: !thinking && feedback?.ok, bad: !thinking && feedback && !feedback.ok }" role="status">
+          <template v-if="thinking">Máy đang nghĩ<span class="blink">…</span></template>
+          <template v-else-if="feedback">{{ feedback.ok ? '✓' : '✗' }} {{ feedback.text }}</template>
+          <template v-else>Lượt của em!</template>
+        </p>
+        <form class="answer" :class="{ shake, waiting: !myTurn }" @submit.prevent="submit">
           <PixelInput
             ref="inputRef"
             v-model="typed"
@@ -250,30 +295,33 @@ onBeforeUnmount(() => {
             autocorrect="off"
             spellcheck="false"
             enterkeyhint="send"
-            :disabled="!myTurn"
-            aria-label="Gõ một từ tiếng Anh"
-            placeholder="Gõ một từ tiếng Anh..."
+            :aria-disabled="!myTurn || undefined"
+            aria-label="Gõ một từ hoặc cụm từ tiếng Anh"
+            :placeholder="myTurn ? 'Gõ một từ hoặc cụm từ...' : 'Chờ máy...'"
           />
-          <PixelButton type="submit" variant="primary" size="lg" :disabled="!myTurn">Nối!</PixelButton>
+          <PixelButton type="submit" variant="primary" size="lg" :disabled="!myTurn || checking" @pointerdown.prevent>Nối!</PixelButton>
         </form>
-        <p v-if="feedback" class="feedback" :class="{ ok: feedback.ok }" role="status">{{ feedback.ok ? '✓' : '✗' }} {{ feedback.text }}</p>
       </div>
+    </div>
 
-      <PixelPanel v-else tone="accent" class="over" role="status">
+    <!-- ===== over ===== -->
+    <template v-else>
+      <ChainBoard :state="state" :names="names" me="A" @pick="(w) => (picked = w)" />
+      <PixelPanel tone="accent" class="over" role="status">
         <p class="over-head font-arcade" :class="{ win: state.winner === 'A' }">{{ state.winner === 'A' ? 'YOU WIN!' : 'GAME OVER' }}</p>
         <p>
           {{ state.winner === 'A' ? 'Em thắng máy' : 'Máy thắng' }} ở mức {{ DIFFICULTY_LABELS[level] }} ·
           chuỗi {{ state.chain.length }} từ · em được <strong>{{ state.scores.A }}</strong> điểm.
         </p>
-        <p class="muted">Bấm vào một từ trong chuỗi để xem nghĩa và nghe phát âm.</p>
         <div class="actions">
           <PixelButton variant="primary" size="lg" @click="start">▶ Chơi lại</PixelButton>
           <PixelButton @click="phase = 'setup'">Đổi cài đặt</PixelButton>
         </div>
       </PixelPanel>
+      <ChainReview :key="state.turnNo" :chain="state.chain" :names="names" me="A" :meanings="meanings" class="review" @pick="(w) => (picked = w)" />
     </template>
 
-    <WordInfoDialog :word="picked" :meaning="picked ? meanings.get(picked) : null" @close="picked = null" />
+    <WordInfoDialog :word="picked" :meaning="picked ? meanings.get(normalizeWord(picked)) : null" @close="picked = null" />
   </main>
 </template>
 
@@ -317,10 +365,40 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: var(--fs-md);
 }
-.turn {
+/* the game: exactly the visible height (--vvh, keyboard excluded); the
+   chain list takes what is left and scrolls, the field stays at the bottom */
+.match {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
+  height: var(--vvh);
+  padding: var(--sp-2) 0;
+}
+.match-board {
+  flex: 1 1 auto;
+}
+.turn {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.status-line {
+  min-height: 1.2em;
+  font-size: var(--fs-md);
+  line-height: 1.1;
+  text-align: center;
+}
+.status-line.ok {
+  color: var(--color-success);
+}
+.status-line.bad {
+  color: var(--color-warm);
+}
+.answer.waiting :deep(.px-input) {
+  border-style: dashed;
+}
+.review {
   margin-top: var(--sp-4);
 }
 .timer {
@@ -336,11 +414,6 @@ onBeforeUnmount(() => {
 }
 .timer-fill.urgent {
   background: var(--color-bar-danger);
-}
-.thinking {
-  min-height: 56px;
-  font-size: var(--fs-lg);
-  text-align: center;
 }
 .answer {
   display: flex;
@@ -361,13 +434,6 @@ onBeforeUnmount(() => {
   .answer.shake {
     animation: shake-x 0.25s steps(4);
   }
-}
-.feedback {
-  color: var(--color-warm);
-  font-size: var(--fs-md);
-}
-.feedback.ok {
-  color: var(--color-success);
 }
 .over {
   display: flex;
