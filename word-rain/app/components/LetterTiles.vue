@@ -6,14 +6,14 @@
  * (fitTileSize); `width` fixes it, otherwise the element's own width is used.
  * Parents style tiles with :deep(.tile) and `tileClass`.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, type HTMLAttributes } from 'vue';
 import { fitTileSize } from '../utils/fitText';
 
 const props = withDefaults(
   defineProps<{
     text: string;
     /** extra classes for the tile at index i (index into the whole text, spaces included) */
-    tileClass?: (ch: string, i: number) => unknown;
+    tileClass?: (ch: string, i: number) => HTMLAttributes['class'];
     /** what a tile shows (default: the letter; '_' and ' ' show nothing) */
     show?: (ch: string, i: number) => string;
     width?: number;

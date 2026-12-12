@@ -171,7 +171,7 @@ export function useWordSets() {
         ...auth,
       });
       if (page.errors?.length) {
-        throw new Error(page.errors.map((e) => e.message).join(', '));
+        throw new Error(page.errors.map((e: { message: string }) => e.message).join(', '));
       }
       all.push(...page.data);
       nextToken = page.nextToken;

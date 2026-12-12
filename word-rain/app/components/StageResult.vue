@@ -9,7 +9,8 @@ const props = defineProps<{
   wordSetId: string;
   record?: HighScoreResult | null;
   /** saving the round for the teacher's progress page */
-  saveStatus?: 'saving' | 'saved' | 'failed' | null;
+  /** 'skipped' (no class code) shows nothing */
+  saveStatus?: 'saving' | 'saved' | 'failed' | 'skipped' | null;
   /** class the round was saved for; null when no class code was given */
   savedClass?: string | null;
 }>();
@@ -151,7 +152,7 @@ onBeforeUnmount(() => {
       Ôn {{ result.missedIds.length }} từ vừa trượt
     </PixelButton>
 
-    <p v-if="saveStatus" class="save-line" :class="saveStatus" role="status">
+    <p v-if="saveStatus && saveStatus !== 'skipped'" class="save-line" :class="saveStatus" role="status">
       <template v-if="saveStatus === 'saving'">Đang lưu kết quả…</template>
       <template v-else-if="saveStatus === 'saved' && savedClass">Đã lưu kết quả vào lớp {{ savedClass }}.</template>
       <template v-else-if="saveStatus === 'saved'">Đã lưu kết quả. Nhập mã lớp ở màn PRESS START để giáo viên thấy.</template>

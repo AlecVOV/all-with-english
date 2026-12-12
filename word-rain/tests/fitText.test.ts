@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { blockLeft, fitFontSize, fitTileSize, longestWord } from '../app/utils/fitText';
+import { blockLeft, fitFontSize, fitTileSize, longestToken } from '../app/utils/fitText';
 
-describe('longestWord', () => {
+describe('longestToken', () => {
   it('picks the longest space-separated word; hyphenated words stay whole', () => {
-    expect(longestWord('environmentally friendly')).toBe('environmentally');
-    expect(longestWord('take care of somebody')).toBe('somebody');
-    expect(longestWord('well-known fact')).toBe('well-known');
-    expect(longestWord('  ')).toBe('');
+    expect(longestToken('environmentally friendly')).toBe('environmentally');
+    expect(longestToken('take care of somebody')).toBe('somebody');
+    expect(longestToken('well-known fact')).toBe('well-known');
+    expect(longestToken('  ')).toBe('');
   });
 });
 
@@ -39,7 +39,7 @@ describe('fitFontSize', () => {
     for (const text of ['responsibility', 'environmentally friendly', 'take care of somebody', 'a']) {
       for (const width of [120, 180, 240, 330]) {
         const size = fitFontSize(text, width, { charEm: 0.5, maxPx: 24, minPx: 10 });
-        if (size > 10) expect([...longestWord(text)].length * size * 0.5).toBeLessThanOrEqual(width);
+        if (size > 10) expect([...longestToken(text)].length * size * 0.5).toBeLessThanOrEqual(width);
       }
     }
   });

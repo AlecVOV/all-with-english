@@ -7,7 +7,7 @@
  */
 
 /** The longest space-separated word of a text (hyphenated words count as one). */
-export function longestWord(text: string): string {
+export function longestToken(text: string): string {
   let best = '';
   for (const w of text.trim().split(/\s+/)) if ([...w].length > [...best].length) best = w;
   return best;
@@ -30,7 +30,7 @@ export interface FitOptions {
  * only the longest single word has to fit on one line.
  */
 export function fitFontSize(text: string, maxWidth: number, { charEm = 1, spacingPx = 0, maxPx = 24, minPx = 10 }: FitOptions = {}): number {
-  const letters = [...longestWord(text)].length;
+  const letters = [...longestToken(text)].length;
   if (!letters || !(maxWidth > 0) || !(charEm > 0)) return maxPx;
   const size = (maxWidth - letters * spacingPx) / (letters * charEm);
   return Math.max(minPx, Math.min(maxPx, Math.floor(size)));
@@ -41,7 +41,7 @@ export function fitFontSize(text: string, maxWidth: number, { charEm = 1, spacin
  * longest word's tiles fit on one row of `maxWidth` px with `gapPx` between.
  */
 export function fitTileSize(text: string, maxWidth: number, { maxPx = 36, minPx = 14, gapPx = 4 } = {}): number {
-  const letters = [...longestWord(text)].length;
+  const letters = [...longestToken(text)].length;
   if (!letters || !(maxWidth > 0)) return maxPx;
   const size = (maxWidth - (letters - 1) * gapPx) / letters;
   return Math.max(minPx, Math.min(maxPx, Math.floor(size)));

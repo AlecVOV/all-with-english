@@ -12,7 +12,7 @@
  * themselves (that would shrink forever), hence the parent by default.
  */
 import type { Directive } from 'vue';
-import { fitFontSize, longestWord } from '../utils/fitText';
+import { fitFontSize, longestToken } from '../utils/fitText';
 
 interface FitBinding {
   width?: number;
@@ -44,7 +44,7 @@ function fit(el: HTMLElement, opts: FitBinding = {}) {
   el.style.fontSize = '';
   const style = getComputedStyle(el);
   const max = opts.max ?? parseFloat(style.fontSize);
-  const word = longestWord(text);
+  const word = longestToken(text);
   if (!word) return;
   const spacing = parseFloat(style.letterSpacing) || 0;
   const own = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);

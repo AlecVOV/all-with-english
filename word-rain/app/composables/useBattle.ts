@@ -76,7 +76,7 @@ function messageOf(e: unknown): string {
 async function gql<T>(query: string, variables: object): Promise<T> {
   const auth = await dataAuth();
   try {
-    const res = (await client.graphql({ query, variables, ...auth })) as { data: T };
+    const res = (await client.graphql({ query, variables: variables as never, ...auth })) as { data: T };
     return res.data;
   } catch (e) {
     throw new Error(messageOf(e));
@@ -88,7 +88,7 @@ async function mutate<T>(query: string, variables: object): Promise<T> {
   let data: T | undefined;
   try {
     await runOne(async () => {
-      const res = (await client.graphql({ query, variables, ...auth })) as { data: T };
+      const res = (await client.graphql({ query, variables: variables as never, ...auth })) as { data: T };
       data = res.data;
       return res as unknown as MutationResult;
     });
@@ -104,7 +104,7 @@ type Unsub = { unsubscribe: () => void };
 async function subscribe<T>(query: string, variables: object, onData: (d: T) => void, onFail: () => void): Promise<Unsub | null> {
   const auth = await dataAuth();
   try {
-    const obs = client.graphql({ query, variables, ...auth }) as unknown as {
+    const obs = client.graphql({ query, variables: variables as never, ...auth }) as unknown as {
       subscribe: (o: { next: (v: { data: T }) => void; error: (e: unknown) => void }) => Unsub;
     };
     return obs.subscribe({ next: (v) => v?.data && onData(v.data), error: () => onFail() });
