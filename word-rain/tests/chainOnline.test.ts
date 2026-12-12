@@ -37,7 +37,7 @@ vi.mock('aws-amplify/data', () => ({
 vi.mock('aws-amplify/auth', () => ({ fetchAuthSession: vi.fn(async () => ({ tokens: undefined })), signIn: vi.fn(), confirmSignIn: vi.fn(), signOut: vi.fn() }));
 
 import { isConditionFailure, useChainMatch } from '../app/composables/useChainMatch';
-import { HEARTS, makeDictionary, playWord, reconcile, rowToState, statePatch, timeOut, wordPoints, type ChainState } from '../app/utils/wordChain';
+import { HEARTS, makeDictionary, newGame, playWord, reconcile, rowToState, statePatch, timeOut, wordPoints, type ChainState } from '../app/utils/wordChain';
 
 const dict = makeDictionary(['apple', 'email', 'lick', 'kick', 'knife', 'egg', 'gate']);
 const lesson = new Set(['email']);
@@ -138,6 +138,27 @@ describe('checking the other device’s move', () => {
     const s = playWord(start(), 'email', dict, lesson).state;
     expect('winner' in statePatch(s)).toBe(false);
     expect(statePatch({ ...s, winner: 'A' })).toMatchObject({ winner: 'A', status: 'ended' });
+  });
+
+  it('a phrase marked checked by the sender is accepted by the receiver without a lookup', () => {
+    const prev = newGame('A');
+    const sender = playWord(prev, 'eat out', dict, new Set(), new Set(['eat out']));
+    expect(sender.ok).toBe(true);
+    const r = reconcile(prev, sender.state, dict, new Set());
+    expect(r.rejected).toBeNull();
+  });
+
+  it('an unchecked phrase outside the lesson is rejected the same on both devices', () => {
+    const prev = newGame('A');
+    const forged = { ...prev, chain: [{ word: 'eat out', by: 'A' as const, points: wordPoints('eat out', false), lesson: false }], turn: 'B' as const, turnNo: 1 };
+    const r = reconcile(prev, forged, dict, new Set());
+    expect(r.rejected).toMatchObject({ word: 'eat out', reason: 'unknown' });
+  });
+
+  it('checked never vouches for a structural mistake', () => {
+    const prev = newGame('A');
+    const bad = { ...prev, chain: [{ word: 'a b', by: 'A' as const, points: wordPoints('a b', false), lesson: false, checked: true }], turn: 'B' as const, turnNo: 1 };
+    expect(reconcile(prev, bad, dict, new Set()).rejected?.reason).toBe('short');
   });
 
   it('round-trips a state through the row fields', () => {

@@ -6,13 +6,17 @@
  * loses a heart) and reported. A missed turn is penalised by whichever device
  * notices first (conditional write on turnNo).
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { lookupWord } from '../utils/dictionary';
+import { browserStore } from '../utils/localStore';
 import { loadProfile } from '../composables/useGameResults';
 import { loadWordList } from '../composables/useWordList';
 import { makeQr, type QrCode } from '../utils/qr';
 import {
+  checkWord,
   DEFAULT_SECONDS,
   INVALID_TEXT,
+  normalizeWord,
   lessonWordSet,
   longestWord,
   makeDictionary,
@@ -57,8 +61,14 @@ const typed = ref('');
 const picked = ref<string | null>(null);
 const qr = ref<QrCode | null>(null);
 const shake = ref(false);
+const inputRef = ref<{ focus: () => void; commit: () => string } | null>(null);
+const matchRef = ref<HTMLElement | null>(null);
+/** a phrase is being looked up before it is sent */
+const checking = ref(false);
 let dict: Dictionary | null = null;
 let lessonSet = new Set<string>();
+/** phrases the dictionary API found on this device (sent with `checked`) */
+const verified = new Set<string>();
 const meanings = new Map<string, string>();
 let stop: (() => void) | null = null;
 let clock: ReturnType<typeof setInterval> | null = null;
@@ -77,12 +87,13 @@ async function loadDictionary(wordSetId: string | null | undefined) {
     try {
       const { words } = await getWordSetWithWords(wordSetId, { offlineCopy: true });
       lessonSet = lessonWordSet(words.map((w) => w.term));
-      for (const w of words) meanings.set(w.term.trim().toLowerCase(), w.meaning);
+      for (const w of words) meanings.set(normalizeWord(w.term), w.meaning);
     } catch {
       // the lesson is gone: play on without its bonus
     }
   }
   dict = makeDictionary(list, lessonSet);
+  verified.clear();
 }
 
 // ---------- room ----------
@@ -142,6 +153,14 @@ function enter(r: MatchRow) {
   clock = setInterval(tick, 250);
 }
 
+// once the game starts, show the whole board (it fits the visible height)
+watch(
+  () => row.value?.status,
+  (now, before) => {
+    if (now === 'playing' && before !== 'playing') void nextTick(() => matchRef.value?.scrollIntoView({ block: 'start' }));
+  },
+);
+
 /** A newer row from the other device (or our own echo). */
 function onRow(next: MatchRow) {
   const prev = state.value;
@@ -160,6 +179,7 @@ function onRow(next: MatchRow) {
     void api.writeTurn(next.id, fresh.turnNo, { ...statePatch(r.state) });
   } else if (fresh.chain.length > prev.chain.length && fresh.chain.at(-1)!.by !== me.value) {
     sound.key();
+    notice.value = ''; // the status line goes back to "Lượt của em!"
   }
   if (r.state.winner) finish();
 }
@@ -188,10 +208,25 @@ async function penalise(s: ChainState) {
 const deadlineFrom = (now: number) => new Date(now + (row.value?.seconds ?? DEFAULT_SECONDS) * 1000).toISOString();
 
 async function submit() {
-  const s = state.value;
-  if (!myTurn.value || !s || !dict || !row.value || busy.value || !typed.value.trim()) return;
-  const r = playWord(s, typed.value, dict, lessonSet);
-  const word = typed.value.trim();
+  const raw = inputRef.value?.commit() ?? typed.value;
+  if (!myTurn.value || !state.value || !dict || !row.value || busy.value || checking.value || !raw.trim()) return;
+  const word = normalizeWord(raw);
+  // a phrase outside the lesson: this device looks it up once and marks the
+  // move `checked`; the other device trusts that mark (reconcile)
+  if (checkWord(state.value, word, dict, new Set([...lessonSet, ...verified])) === 'unverified') {
+    checking.value = true;
+    notice.value = `Đang kiểm “${word}” trong từ điển…`;
+    const info = await lookupWord(browserStore(), word).catch(() => null);
+    checking.value = false;
+    if (!info) {
+      notice.value = `“${word}”: ${INVALID_TEXT.unverified} (không thấy trong từ điển, hoặc mất mạng). Không mất tim, thử từ khác nhé.`;
+      return;
+    }
+    verified.add(word);
+    if (!myTurn.value) return;
+  }
+  const s = state.value!;
+  const r = playWord(s, word, dict, lessonSet, verified);
   typed.value = '';
   busy.value = true;
   if (!r.ok) {
@@ -306,39 +341,51 @@ onBeforeUnmount(() => {
 
     <!-- ===== playing / over ===== -->
     <template v-else-if="state">
-      <ChainBoard :state="state" :names="names" :me="me" @pick="(w) => (picked = w)" />
-      <template v-if="row.status === 'playing' && !state.winner">
-        <div class="timer" role="timer" :aria-label="`Còn ${Math.ceil(timeLeft)} giây`">
-          <span class="timer-fill" :class="{ urgent: timeLeft <= 4 }" :style="{ width: `${(timeLeft / row.seconds) * 100}%` }" />
+      <!-- the field stays on screen (and focused) through both players' turns -->
+      <div v-if="row.status === 'playing' && !state.winner" ref="matchRef" class="match" data-fit-viewport>
+        <ChainBoard class="match-board" :state="state" :names="names" :me="me" fill @pick="(w) => (picked = w)" />
+        <div class="turn">
+          <div class="timer" role="timer" :aria-label="`Còn ${Math.ceil(timeLeft)} giây`">
+            <span class="timer-fill" :class="{ urgent: timeLeft <= 4 }" :style="{ width: `${(timeLeft / row.seconds) * 100}%` }" />
+          </div>
+          <p class="status-line" role="status">
+            <template v-if="notice">{{ notice }}</template>
+            <template v-else-if="myTurn">Lượt của em!</template>
+            <template v-else>{{ names[me === 'A' ? 'B' : 'A'] }} đang nghĩ<span class="blink">…</span></template>
+          </p>
+          <form class="answer" :class="{ shake, waiting: !myTurn }" @submit.prevent="submit">
+            <PixelInput
+              ref="inputRef"
+              v-model="typed"
+              size="lg"
+              class="answer-input"
+              autocomplete="off"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              enterkeyhint="send"
+              :aria-disabled="!myTurn || undefined"
+              aria-label="Gõ một từ hoặc cụm từ tiếng Anh"
+              :placeholder="myTurn ? 'Lượt của em: gõ một từ...' : 'Chờ bạn... (gõ trước được)'"
+            />
+            <PixelButton type="submit" variant="primary" size="lg" :disabled="busy || checking || !myTurn" @pointerdown.prevent>Nối!</PixelButton>
+          </form>
         </div>
-        <form v-if="myTurn" class="answer" :class="{ shake }" @submit.prevent="submit">
-          <PixelInput
-            v-model="typed"
-            size="lg"
-            class="answer-input"
-            autocomplete="off"
-            autocapitalize="off"
-            autocorrect="off"
-            spellcheck="false"
-            enterkeyhint="send"
-            aria-label="Gõ một từ tiếng Anh"
-            placeholder="Lượt của em: gõ một từ..."
-          />
-          <PixelButton type="submit" variant="primary" size="lg" :disabled="busy">Nối!</PixelButton>
-        </form>
-        <p v-else class="wait" role="status">{{ names[me === 'A' ? 'B' : 'A'] }} đang nghĩ<span class="blink">…</span></p>
+      </div>
+      <template v-else>
+        <ChainBoard :state="state" :names="names" :me="me" @pick="(w) => (picked = w)" />
+        <PixelPanel tone="accent" class="over" role="status">
+          <p class="over-head font-arcade" :class="{ win: state.winner === me }">{{ state.winner === me ? 'YOU WIN!' : 'GAME OVER' }}</p>
+          <p>{{ state.winner ? `${names[state.winner]} thắng` : 'Hết ván' }} · chuỗi {{ state.chain.length }} từ · em được <strong>{{ state.scores[me] }}</strong> điểm.</p>
+          <PixelButton variant="primary" @click="leave">Ván mới</PixelButton>
+        </PixelPanel>
+        <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+        <ChainReview :key="state.turnNo" :chain="state.chain" :names="names" :me="me" :meanings="meanings" @pick="(w) => (picked = w)" />
       </template>
-      <PixelPanel v-else tone="accent" class="over" role="status">
-        <p class="over-head font-arcade" :class="{ win: state.winner === me }">{{ state.winner === me ? 'YOU WIN!' : 'GAME OVER' }}</p>
-        <p>{{ state.winner ? `${names[state.winner]} thắng` : 'Hết ván' }} · chuỗi {{ state.chain.length }} từ · em được <strong>{{ state.scores[me] }}</strong> điểm.</p>
-        <p class="muted">Bấm vào một từ để xem nghĩa và nghe phát âm.</p>
-        <PixelButton variant="primary" @click="leave">Ván mới</PixelButton>
-      </PixelPanel>
-      <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     </template>
 
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
-    <WordInfoDialog :word="picked" :meaning="picked ? meanings.get(picked) : null" @close="picked = null" />
+    <WordInfoDialog :word="picked" :meaning="picked ? meanings.get(normalizeWord(picked)) : null" @close="picked = null" />
   </div>
 </template>
 
@@ -434,10 +481,30 @@ onBeforeUnmount(() => {
     animation: shake-x 0.25s steps(4);
   }
 }
-.wait {
-  min-height: 56px;
-  font-size: var(--fs-lg);
+.match {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  height: var(--vvh);
+  padding: var(--sp-2) 0;
+}
+.match-board {
+  flex: 1 1 auto;
+}
+.turn {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.status-line {
+  min-height: 1.2em;
+  font-size: var(--fs-md);
+  line-height: 1.1;
   text-align: center;
+}
+.answer.waiting :deep(.px-input) {
+  border-style: dashed;
 }
 .notice {
   color: var(--color-warm);

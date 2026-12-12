@@ -137,6 +137,8 @@ describe('dictionary', () => {
       audio: 'https://api.dictionaryapi.dev/media/pronunciations/en/apple-us.mp3',
       definition: 'Something.',
       example: 'She ate an apple.',
+      partOfSpeech: null,
+      gloss: 'A fruit.',
     });
     expect(parseEntries({ title: 'No Definitions Found' })).toBeNull();
     expect(parseEntries([{}])).toBeNull();
