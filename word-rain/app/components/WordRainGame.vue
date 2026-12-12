@@ -1300,7 +1300,7 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
           spellcheck="false"
           enterkeyhint="send"
           :aria-label="bossPhase ? 'Gõ lại từ đúng để đánh boss' : listen ? 'Gõ từ vừa nghe' : copy ? 'Gõ theo từ đang rơi, đủ từ thì Enter' : 'Gõ từ tiếng Anh'"
-          :placeholder="bossPhase ? 'Gõ từ đúng...' : listen ? 'Gõ từ vừa nghe...' : copy ? 'Gõ theo từ đang rơi...' : 'Gõ từ tiếng Anh...'"
+          :placeholder="bossPhase ? 'Gõ từ đúng...' : listen ? 'Gõ từ vừa nghe...' : copy ? 'Gõ theo...' : 'Gõ từ tiếng Anh...'"
         />
         <button
           v-if="listen"

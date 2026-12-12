@@ -92,7 +92,7 @@ onBeforeUnmount(() => observer?.disconnect());
   place-items: center;
   width: var(--tile);
   height: calc(var(--tile) * 1.2);
-  font-size: calc(var(--tile) * 0.45);
+  font-size: calc(var(--tile) * 0.55);
   text-transform: uppercase;
   line-height: 1;
 }
