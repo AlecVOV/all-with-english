@@ -82,6 +82,7 @@ export function request(ctx) {
   if (decision === 'reject' && !reason) util.error('Từ chối cần ghi lý do.', 'BadRequest');
 
   const before = ctx.stash.before;
+  if (before.status === 'deleted') util.error('Bài này đã bị xoá.', 'Conflict');
   const current = before.version || 0;
   const version = current + 1;
   const now = util.time.nowISO8601();

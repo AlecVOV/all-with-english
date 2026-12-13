@@ -11,9 +11,9 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
  *
  * | Model          | guest+                  | editor (no group)       | teachers                    | admins       |
  * |----------------|-------------------------|-------------------------|-----------------------------|--------------|
- * | WordSet        | read                    | read                    | read, delete                | read, delete |
- * |  (writes)      | -                       | createLesson (pending), saveLesson | + review/restore/setFolder | same |
- * | Word (legacy)  | read                    | read                    | everything                  | everything   |
+ * | WordSet        | read                    | read                    | read                        | read, delete |
+ * |  (writes)      | -                       | createLesson (pending), saveLesson | + review/restore/setFolder/deleteLesson | same |
+ * | Word (legacy)  | read                    | read                    | read                        | everything   |
  * | WordSetRevision| read (no email/sub)     | read (no email/sub)     | read                        | read         |
  * | Folder         | read                    | read                    | everything but classIds (◊) | same         |
  * |  (classIds)    | read                    | read                    | setFolderClasses: own classes (◊◊) | any class |
@@ -39,6 +39,10 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
  *     lists only once a teacher approves them; a missing status = approved
  *     (every lesson from before round 8).
  *     A revision's editor email and sub are readable by teachers/admins only.
+ *     (audit D2) Deleting is deleteLesson: status "deleted" + a "delete"
+ *     revision, so it can be undone from the history (restoreLesson).
+ *     Teachers lost the plain deleteWordSet (and every write on Word), which
+ *     left no trace; admins keep them for a real clean-up.
  * (◊) Folder: one level only (folder → lessons). Filing a lesson goes
  *     through setLessonFolder (teachers/admins). Deleting a folder first
  *     takes its lessons out; a lesson pointing to a missing folder counts as
@@ -96,7 +100,7 @@ const schema = a.schema({
       items: a.json(),
       /** (L) bumps on every save; writes are conditional on it */
       version: a.integer(),
-      /** (L) pending | approved | rejected; null = approved */
+      /** (L) pending | approved | rejected | deleted (D2); null = approved */
       status: a.string(),
       createdByName: a.string(),
       createdBySub: a.string(),
@@ -107,7 +111,8 @@ const schema = a.schema({
     .authorization((allow) => [
       allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
       allow.authenticated().to(['read']),
-      allow.groups(['teachers', 'admins']).to(['read', 'delete']),
+      allow.groups(['teachers']).to(['read']),
+      allow.groups(['admins']).to(['read', 'delete']),
     ]),
 
   /** (L) One saved change of a lesson, with the whole lesson before and after. */
@@ -116,7 +121,7 @@ const schema = a.schema({
       wordSetId: a.id().required(),
       /** when (the index sorts a lesson's history by it) */
       at: a.datetime().required(),
-      /** create | edit | approve | reject | restore */
+      /** create | edit | approve | reject | restore | delete */
       action: a.string().required(),
       /** the lesson's version after this change */
       version: a.integer(),
@@ -175,7 +180,9 @@ const schema = a.schema({
     .authorization((allow) => [
       allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
       allow.authenticated().to(['read']),
-      allow.groups(['teachers', 'admins']),
+      // (audit D2) nothing writes Word rows since round 8; teachers deleting them left no trace
+      allow.groups(['teachers']).to(['read']),
+      allow.group('admins'),
     ]),
 
   Classroom: a
@@ -433,6 +440,21 @@ const schema = a.schema({
     .handler([
       a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadRevision.js' }),
       a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/restoreLesson.js' }),
+    ]),
+
+  /**
+   * (audit D2) Teachers/admins: delete a lesson so that it can come back.
+   * Status "deleted" + a "delete" revision in one transaction; undone with
+   * restoreLesson. Conditional on the version read in step 1.
+   */
+  deleteLesson: a
+    .mutation()
+    .arguments({ id: a.id().required(), editorName: a.string() })
+    .returns(a.ref('WordSet'))
+    .authorization((allow) => [allow.groups(['teachers', 'admins'])])
+    .handler([
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadLesson.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/deleteLesson.js' }),
     ]),
 
   /** Teachers/admins: file a lesson in a folder (null: take it out). Not a content change: no revision. */

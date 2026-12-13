@@ -9,7 +9,7 @@ import type { Classroom } from '../../composables/useClassrooms';
 import { sortAssignments, type Assignment } from '../../composables/useAssignments';
 import type { GameResultRow } from '../../composables/useGameResults';
 import type { Folder } from '../../composables/useFolders';
-import { isApproved, lessonStatus } from '../../utils/lessonDiff';
+import { isApproved, isDeleted, lessonStatus } from '../../utils/lessonDiff';
 import type { ClassMemberRow } from '../../composables/useAccountProfile';
 import { leaderboardOf, parseBoard, sameBoard } from '../../utils/classroom';
 
@@ -37,6 +37,8 @@ function patchFolderClasses(folderId: string, classIds: string[]) {
 const extrasError = ref('');
 /** lessons waiting for review (badge on "Duyệt bài") */
 const pendingCount = ref(0);
+/** (audit D2) deleted lessons, newest first: each comes back from its history page */
+const deletedLessons = ref<Array<{ id: string; title: string }>>([]);
 /** students with an account, per class (ClassMember rows the teacher may read) */
 const members = ref<ClassMemberRow[]>([]);
 const membersOf = (classId: string) => members.value.filter((m) => m.classId === classId);
@@ -137,6 +139,10 @@ async function loadExtras() {
     // only approved lessons can be given or filed; the rest wait on /teacher/duyet
     lessons.value = all.filter(isApproved).map((x) => ({ id: x.id, title: x.title, folderId: x.folderId, createdAt: x.createdAt }));
     pendingCount.value = all.filter((x) => lessonStatus(x) === 'pending').length;
+    deletedLessons.value = all
+      .filter(isDeleted)
+      .sort((x, y) => (y.updatedAt ?? '').localeCompare(x.updatedAt ?? ''))
+      .map((x) => ({ id: x.id, title: x.title }));
     // who has an account: a nice-to-have, never blocks the page
     void useAccountProfile()
       .listMembers()
@@ -278,6 +284,14 @@ onMounted(async () => {
           <PixelButton to="/battle/host" variant="danger">⚔ Thi đấu cả lớp</PixelButton>
           <PixelButton @click="logout">Đăng xuất</PixelButton>
         </div>
+        <details v-if="deletedLessons.length" class="deleted-lessons">
+          <summary>🗑 Bài đã xoá ({{ deletedLessons.length }}): mở lịch sử để khôi phục</summary>
+          <ul>
+            <li v-for="l in deletedLessons" :key="l.id">
+              <NuxtLink :to="`/lich-su/${l.id}`">{{ l.title }}</NuxtLink>
+            </li>
+          </ul>
+        </details>
       </PixelPanel>
 
       <h2 class="section-title font-arcade">CLASSES</h2>
@@ -370,6 +384,13 @@ onMounted(async () => {
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-4);
+}
+.deleted-lessons {
+  margin-top: var(--sp-3);
+  color: var(--color-text-muted);
+}
+.deleted-lessons a {
+  color: var(--color-info);
 }
 .who-actions {
   display: flex;

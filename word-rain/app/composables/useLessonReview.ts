@@ -16,7 +16,7 @@ export interface Revision {
   id: string;
   wordSetId: string;
   at: string;
-  action: 'create' | 'edit' | 'approve' | 'reject' | 'restore' | string;
+  action: 'create' | 'edit' | 'approve' | 'reject' | 'restore' | 'delete' | string;
   version?: number | null;
   editorName?: string | null;
   /** teachers/admins only */
@@ -32,6 +32,7 @@ export const ACTION_LABEL: Record<string, string> = {
   approve: 'Duyệt',
   reject: 'Từ chối',
   restore: 'Khôi phục',
+  delete: 'Xoá bài',
 };
 
 const BASE = 'id wordSetId at action version editorName summary before after';

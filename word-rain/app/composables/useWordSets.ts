@@ -1,14 +1,22 @@
 import { generateClient } from 'aws-amplify/data';
 import type { Schema } from '../../amplify/data/resource';
-import { newRecordId, runInBatches, runOne, summarizeFailures, type MutationResult } from '../utils/mutationBatch';
+import { newRecordId, runOne, type MutationResult } from '../utils/mutationBatch';
 import { dataAuth, lessonAuth } from './useTeacher';
 import { ref } from 'vue';
+import { isDeleted, isInReview } from '../utils/lessonDiff';
 import { browserStore } from '../utils/localStore';
 import { isOffline, loadLesson, loadList, saveLesson, saveList } from '../utils/lessonCache';
 import { isApproved, lessonSizeProblem, lessonStatus, parseItems, type LessonItem, type LessonStatus } from '../utils/lessonDiff';
 
 /** The page shows lessons from this browser's offline copy (no connection). */
 export const usingOfflineCopy = ref(false);
+
+/** (audit D2) the lesson exists but was deleted: pages show it as not found */
+export class LessonDeletedError extends Error {
+  constructor() {
+    super('Bài học này đã bị xoá.');
+  }
+}
 
 /**
  * Lessons (WordSet). Since round 8 the words live in WordSet.items (JSON)
@@ -88,14 +96,10 @@ const SET_FOLDER = /* GraphQL */ `
     setLessonFolder(id: $id, folderId: $folderId) { id folderId }
   }
 `;
-const DELETE_SET = /* GraphQL */ `
-  mutation DeleteWordSet($input: DeleteWordSetInput!) {
-    deleteWordSet(input: $input) { id }
-  }
-`;
-const DELETE_WORD = /* GraphQL */ `
-  mutation DeleteWord($input: DeleteWordInput!) {
-    deleteWord(input: $input) { id }
+/** (audit D2) a soft delete: status "deleted" + a revision, undone from the lesson's history */
+const DELETE_LESSON = /* GraphQL */ `
+  mutation DeleteLesson($id: ID!, $editorName: String) {
+    deleteLesson(id: $id, editorName: $editorName) { id status version }
   }
 `;
 
@@ -149,7 +153,8 @@ async function legacyWords(wordSetId: string): Promise<LessonWord[]> {
   return all.sort((a, b) => a.order - b.order);
 }
 
-export type LessonFilter = 'approved' | 'pending' | 'all';
+/** pending: the review queue (pending and rejected); deleted: the lessons deleteLesson hid; all: everything */
+export type LessonFilter = 'approved' | 'pending' | 'deleted' | 'all';
 
 export function useWordSets() {
   /**
@@ -172,7 +177,8 @@ export function useWordSets() {
     }
     const status = opts.status ?? 'approved';
     if (status === 'all') return all;
-    return all.filter((l) => (status === 'approved' ? isApproved(l) : lessonStatus(l) !== 'approved'));
+    const keep = status === 'approved' ? isApproved : status === 'deleted' ? isDeleted : isInReview;
+    return all.filter(keep);
   }
 
   /** A list call returns one page, so follow nextToken to the end. */
@@ -188,10 +194,15 @@ export function useWordSets() {
     return all.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
   }
 
-  /** A lesson and its words; `offlineCopy` as in listWordSets (never for the edit page). */
-  async function getWordSetWithWords(wordSetId: string, opts: { offlineCopy?: boolean } = {}) {
+  /**
+   * A lesson and its words; `offlineCopy` as in listWordSets (never for the
+   * edit page). A deleted lesson is "not found", except with `withDeleted`
+   * (its history page, old results on the progress page).
+   */
+  async function getWordSetWithWords(wordSetId: string, opts: { offlineCopy?: boolean; withDeleted?: boolean } = {}) {
     try {
       const lesson = await fetchLesson(wordSetId);
+      if (isDeleted(lesson.wordSet) && !opts.withDeleted) throw new LessonDeletedError();
       if (opts.offlineCopy) saveLesson(browserStore(), lesson);
       usingOfflineCopy.value = false;
       return lesson;
@@ -254,21 +265,19 @@ export function useWordSets() {
   }
 
   /**
-   * Teachers/admins: delete a lesson. Old-style lessons first lose their
-   * Word rows; the lesson goes only if every one is gone, so no Word is
-   * orphaned. Its revisions stay (history).
+   * Teachers/admins: delete a lesson (audit D2). Nothing is erased: the
+   * lesson is marked "deleted" with a revision, hidden from every list, and
+   * comes back from its history page (/lich-su/<id>). Its Word rows stay.
    */
-  async function deleteWordSet(wordSetId: string) {
+  async function deleteWordSet(wordSetId: string, editorName?: string) {
     const auth = await dataAuth();
-    const words = await legacyWords(wordSetId);
-    const { failed } = await runInBatches(
-      words.map((w) => w.id),
-      (id) => mutation(DELETE_WORD, { input: { id } }, auth),
-    );
-    if (failed.length > 0) {
-      throw new Error(`Không xoá được ${failed.length}/${words.length} từ (${summarizeFailures(failed)}). Bài học chưa bị xoá, thử lại sau.`);
+    try {
+      await runOne(() => mutation(DELETE_LESSON, { id: wordSetId, editorName: editorName || null }, auth));
+    } catch (e) {
+      // a retry after a lost response finds it already deleted: that is the outcome wanted
+      if (/đã bị xoá rồi/.test((e as Error).message)) return;
+      throw e;
     }
-    await runOne(() => mutation(DELETE_SET, { input: { id: wordSetId } }, auth));
   }
 
   return { listWordSets, getWordSetWithWords, createWordSet, updateWordSet, setLessonFolder, deleteWordSet };

@@ -143,6 +143,7 @@ export function request(ctx) {
   const who = caller(ctx);
   if (!who.sub) util.error('Cần đăng nhập bằng email để sửa bài.', 'Unauthorized');
   const before = ctx.stash.before;
+  if (before.status === 'deleted') util.error('Bài này đã bị xoá. Khôi phục bài trong lịch sử trước khi sửa.', 'Conflict');
   const current = before.version || 0;
   if (ctx.args.expectedVersion !== current) {
     util.error('Bài vừa được người khác sửa. Tải lại trang để xem bản mới rồi sửa tiếp.', 'Conflict');

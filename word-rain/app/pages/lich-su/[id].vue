@@ -8,7 +8,7 @@
 import { computed, onMounted, ref } from 'vue';
 import type { Lesson } from '../../composables/useWordSets';
 import { ACTION_LABEL, type Revision } from '../../composables/useLessonReview';
-import { lessonStatus, STATUS_LABEL } from '../../utils/lessonDiff';
+import { isDeleted, lessonStatus, STATUS_LABEL } from '../../utils/lessonDiff';
 
 const route = useRoute();
 const teacher = useTeacher();
@@ -33,7 +33,7 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    const [{ wordSet }, revs] = await Promise.all([getWordSetWithWords(id.value), listRevisions(id.value)]);
+    const [{ wordSet }, revs] = await Promise.all([getWordSetWithWords(id.value, { withDeleted: true }), listRevisions(id.value)]);
     lesson.value = wordSet;
     revisions.value = revs;
   } catch (e) {
@@ -43,6 +43,10 @@ async function load() {
   }
 }
 
+/** (audit D2) the lesson was deleted: the newest "delete" revision brings it back as it was */
+const deleted = computed(() => !!lesson.value && isDeleted(lesson.value));
+const deleteRevision = computed(() => revisions.value.find((r) => r.action === 'delete') ?? null);
+
 async function restore(rev: Revision) {
   if (!lesson.value) return;
   confirming.value = null;
@@ -50,7 +54,10 @@ async function restore(rev: Revision) {
   message.value = null;
   try {
     await restoreLesson(lesson.value.id, rev.id, lesson.value.version ?? 0, profile.value.name);
-    message.value = { ok: true, text: `Đã khôi phục bản lúc ${fmt(rev.at)}. Bản trước khi khôi phục vẫn nằm trong lịch sử.` };
+    message.value = {
+      ok: true,
+      text: rev.action === 'delete' ? 'Đã khôi phục bài. Bài hiện lại ở các danh sách như trước khi xoá.' : `Đã khôi phục bản lúc ${fmt(rev.at)}. Bản trước khi khôi phục vẫn nằm trong lịch sử.`,
+    };
     await load();
   } catch (e) {
     message.value = { ok: false, text: (e as Error).message };
@@ -81,8 +88,12 @@ onMounted(async () => {
       <template v-else-if="lesson">
         <p class="lead">
           <strong>{{ lesson.title }}</strong> · {{ STATUS_LABEL[lessonStatus(lesson)] }} · phiên bản {{ lesson.version ?? 0 }}
-          <NuxtLink :to="`/edit/${lesson.id}`" class="link">Sửa ►</NuxtLink>
+          <NuxtLink v-if="!deleted" :to="`/edit/${lesson.id}`" class="link">Sửa ►</NuxtLink>
         </p>
+        <PixelPanel v-if="deleted" tone="sunken" class="deleted-bar">
+          <p>🗑 Bài này đã bị xoá: học sinh không thấy bài và link của bài không mở được. Khôi phục để đưa bài về như trước khi xoá.</p>
+          <PixelButton v-if="deleteRevision" variant="success" :disabled="busy" @click="restore(deleteRevision)">↺ Khôi phục bài đã xoá</PixelButton>
+        </PixelPanel>
         <p v-if="message" :class="message.ok ? 'ok' : 'alert'" role="status">{{ message.text }}</p>
         <PixelPanel v-if="!revisions.length" tone="sunken">
           <p>Bài này chưa có lịch sử: bài tạo trước khi có nhật ký, chưa ai sửa từ đó. PITR của DynamoDB vẫn khôi phục được (xem DEPLOY.md).</p>
@@ -128,6 +139,9 @@ onMounted(async () => {
 .link {
   margin-left: var(--sp-2);
   color: var(--color-info);
+}
+.deleted-bar {
+  margin-bottom: var(--sp-4);
 }
 .ok {
   margin-bottom: var(--sp-4);

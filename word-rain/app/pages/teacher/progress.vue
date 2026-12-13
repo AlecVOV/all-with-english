@@ -84,7 +84,8 @@ async function loadWordsOf(wordSetIds: Iterable<string>) {
   await Promise.all(
     todo.map(async (id) => {
       try {
-        const { words: list } = await getWordSetWithWords(id);
+        // a deleted lesson's old results still name their words
+        const { words: list } = await getWordSetWithWords(id, { withDeleted: true });
         for (const w of list) words.set(w.id, { term: w.term, meaning: w.meaning });
         wordsLoaded.add(id);
       } catch {

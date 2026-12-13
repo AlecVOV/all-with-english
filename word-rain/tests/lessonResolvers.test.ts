@@ -11,6 +11,7 @@ import * as review from '../amplify/data/lessons/reviewLesson.js';
 import * as loadRev from '../amplify/data/lessons/loadRevision.js';
 import * as restore from '../amplify/data/lessons/restoreLesson.js';
 import * as folder from '../amplify/data/lessons/setLessonFolder.js';
+import * as del from '../amplify/data/lessons/deleteLesson.js';
 
 const API = 'api123';
 const items = [
@@ -223,5 +224,78 @@ describe('lesson size (audit D1): refused with a clear message, before DynamoDB 
     };
     loadRev.response(r);
     expect(() => restore.request(r)).toThrow(/quá dài để lưu/);
+  });
+});
+
+describe('deleteLesson (audit D2): a soft delete with a revision', () => {
+  const run = (identity: unknown, before = lesson()) => {
+    const c = ctx({ id: 'L1', editorName: 'Cô Hoa' }, identity);
+    c.result = before;
+    load.response(c);
+    return c;
+  };
+
+  it('marks the lesson deleted and keeps it whole in a "delete" revision, in one transaction', () => {
+    const c = run(teacher);
+    const req = del.request(c);
+    expect(req.operation).toBe('TransactWriteItems');
+    const [up, rev] = req.transactItems;
+    expect(up.operation).toBe('UpdateItem');
+    expect(up.update.expressionValues).toMatchObject({ ':s': 'deleted', ':nv': 4 });
+    expect(up.condition.expressionValues).toMatchObject({ ':v': 3 });
+    expect(rev.attributeValues).toMatchObject({ action: 'delete', wordSetId: 'L1', version: 4, editorName: 'Cô Hoa', editorEmail: 't@x.vn' });
+    expect(rev.attributeValues.before).toMatchObject({ title: 'Unit 1', items, status: 'approved' });
+    expect(del.response(c)).toMatchObject({ id: 'L1', status: 'deleted', version: 4 });
+  });
+
+  it('only staff may delete, and not twice', () => {
+    expect(() => del.request(run(editor))).toThrow(/Chỉ giáo viên/);
+    expect(() => del.request(run(teacher, lesson({ status: 'deleted' })))).toThrow(/đã bị xoá rồi/);
+  });
+
+  it('a deleted lesson cannot be edited or reviewed', () => {
+    const s = ctx({ id: 'L1', title: 'T', items, expectedVersion: 3 }, editor, { before: lesson({ status: 'deleted' }) });
+    expect(() => save.request(s)).toThrow(/đã bị xoá/);
+    const r = ctx({ id: 'L1', decision: 'approve' }, teacher, { before: lesson({ status: 'deleted' }) });
+    expect(() => review.request(r)).toThrow(/đã bị xoá/);
+  });
+});
+
+describe('restoreLesson brings a deleted lesson back (audit D2)', () => {
+  const loadedWith = (current: Record<string, unknown>, revision: Record<string, unknown>) => {
+    const c = ctx({ id: 'L1', revisionId: revision.id, expectedVersion: current.version ?? 0 }, teacher);
+    c.result = { data: { [`WordSet-${API}-NONE`]: [current], [`WordSetRevision-${API}-NONE`]: [revision] } };
+    loadRev.response(c);
+    return c;
+  };
+
+  it('from its delete revision: as it was before, with its old status', () => {
+    const rev = { id: 'R9', wordSetId: 'L1', at: 'x', action: 'delete', version: 4, before: { title: 'Unit 1', items, status: 'pending' }, after: { title: 'Unit 1', items, status: 'deleted' } };
+    const req = restore.request(loadedWith(lesson({ status: 'deleted', version: 4 }), rev));
+    const [up, out] = req.transactItems;
+    expect(up.update.expression).toContain('#s = :s');
+    expect(up.update.expressionValues).toMatchObject({ ':s': 'pending', ':i': items, ':nv': 5 });
+    expect(out.attributeValues).toMatchObject({ action: 'restore', after: { status: 'pending' } });
+    expect(out.attributeValues.summary).toMatch(/bài đã xoá/);
+  });
+
+  it('a lesson from before round 8 (words in Word rows) comes back with its words untouched', () => {
+    const rev = { id: 'R9', wordSetId: 'L1', at: 'x', action: 'delete', before: { title: 'Old', items: null, status: null } };
+    const req = restore.request(loadedWith({ id: 'L1', title: 'Old', status: 'deleted', version: 1 }, rev));
+    const up = req.transactItems[0];
+    expect(up.update.expression).toBe('SET #t = :t, #v = :nv, #u = :u REMOVE #s');
+    expect(up.update.expressionValues).not.toHaveProperty(':i');
+  });
+
+  it('from an older edit: the words of that edit, and approved again', () => {
+    const rev = { id: 'R2', wordSetId: 'L1', at: 'x', action: 'edit', after: { title: 'Unit 1 cũ', items: [items[0]], status: 'approved' } };
+    const req = restore.request(loadedWith(lesson({ status: 'deleted', version: 4 }), rev));
+    expect(req.transactItems[0].update.expressionValues).toMatchObject({ ':s': 'approved', ':wc': 1 });
+  });
+
+  it('a lesson that is not deleted keeps its status, as before', () => {
+    const rev = { id: 'R2', wordSetId: 'L1', at: 'x', action: 'edit', after: { title: 'T', items, status: 'approved' } };
+    const req = restore.request(loadedWith(lesson({ status: 'pending' }), rev));
+    expect(req.transactItems[0].update.expressionValues).toMatchObject({ ':s': 'pending' });
   });
 });

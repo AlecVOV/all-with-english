@@ -4,7 +4,7 @@ import { BADGES, liveStreak, loadStreak, loadUnlocked } from '../utils/achieveme
 import { browserStore } from '../utils/localStore';
 import { UNFILED_LABEL } from '../utils/folders';
 import { homeSections, visibleLessons } from '../utils/folderAccess';
-import { isApproved } from '../utils/lessonDiff';
+import { isApproved, isInReview } from '../utils/lessonDiff';
 import type { Folder } from '../composables/useFolders';
 
 const { listWordSets, deleteWordSet } = useWordSets();
@@ -39,7 +39,7 @@ async function load() {
     // round 8: only approved lessons are on the main list; the rest wait on /cho-duyet
     wordSets.value = sets.filter(isApproved);
     // (pending lessons in a class folder count only for those who see that folder)
-    pendingCount.value = visibleLessons(sets.filter((l) => !isApproved(l)), list, viewer.value).length;
+    pendingCount.value = visibleLessons(sets.filter(isInReview), list, viewer.value).length;
     folders.value = list;
   } catch (e: any) {
     error.value = e.message ?? 'Không tải được danh sách bài học';
@@ -61,7 +61,7 @@ async function handleDelete() {
   deleteError.value = '';
   deletingId.value = id;
   try {
-    await deleteWordSet(id);
+    await deleteWordSet(id, profile.value.name);
     wordSets.value = wordSets.value.filter((w) => w.id !== id);
   } catch (e: any) {
     // Keep the list on screen: a failed delete must not look like a failed load.
@@ -172,6 +172,7 @@ onMounted(load);
     </template>
     <ConfirmDeleteDialog
       :title="pendingDelete?.title ?? null"
+      detail="sẽ bị ẩn khỏi mọi danh sách và link chia sẻ. Giáo viên khôi phục được trong lịch sử của bài (khu giáo viên → Bài đã xoá)."
       @confirm="handleDelete"
       @cancel="pendingDelete = null"
     />
