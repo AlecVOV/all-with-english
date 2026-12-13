@@ -22,6 +22,9 @@ const justMade = typeof route.query.moi === 'string' ? route.query.moi : null;
 
 const pending = computed(() => lessons.value.filter((l) => lessonStatus(l) === 'pending'));
 const rejected = computed(() => lessons.value.filter((l) => lessonStatus(l) === 'rejected'));
+/** (audit 1.7) approved lessons with an editor's change waiting: students still see the approved words */
+const suggested = computed(() => lessons.value.filter((l) => lessonStatus(l) === 'approved' && !!l.suggestionId));
+const justSuggested = route.query.suggested === '1';
 const fmt = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString('vi-VN') : '');
 
 async function toggle(id: string) {
@@ -60,6 +63,7 @@ onMounted(async () => {
     <NuxtLink to="/" class="back-link">◄ Danh sách bài học</NuxtLink>
     <h1 class="page-title">Đang chờ duyệt</h1>
     <p v-if="justMade" class="ok" role="status">✓ Đã gửi bài. Bài sẽ hiện ở danh sách chính khi giáo viên duyệt.</p>
+    <p v-if="justSuggested" class="ok" role="status">✓ Đã gửi đề xuất sửa. Bài đang dùng giữ nguyên cho tới khi giáo viên áp dụng đề xuất.</p>
     <p class="lead">
       Bài do học sinh tạo, chờ giáo viên kiểm tra. Ai cũng xem được danh sách từ; thấy chỗ sai thì bấm <strong>Sửa</strong> (cần đăng nhập email, mỗi lần sửa đều được ghi lại).
       <NuxtLink v-if="isTeacher" to="/teacher/duyet">Trang duyệt bài của giáo viên ►</NuxtLink>
@@ -68,19 +72,28 @@ onMounted(async () => {
     <p v-if="loading" class="status" role="status">Đang tải<span class="blink">_</span></p>
     <p v-else-if="error" class="alert" role="alert">{{ error }}</p>
     <template v-else>
-      <PixelPanel v-if="!pending.length && !rejected.length" tone="sunken"><p>Không có bài nào đang chờ duyệt.</p></PixelPanel>
-      <section v-for="group in [{ key: 'p', title: '', list: pending }, { key: 'r', title: 'Bị từ chối (sửa lại rồi bài sẽ chờ duyệt lại)', list: rejected }]" :key="group.key">
+      <PixelPanel v-if="!pending.length && !rejected.length && !suggested.length" tone="sunken"><p>Không có bài nào đang chờ duyệt.</p></PixelPanel>
+      <section
+        v-for="group in [
+          { key: 'p', title: '', list: pending },
+          { key: 's', title: 'Đề xuất sửa (bài vẫn dùng bản đã duyệt cho tới khi giáo viên áp dụng)', list: suggested },
+          { key: 'r', title: 'Bị từ chối (sửa lại rồi bài sẽ chờ duyệt lại)', list: rejected },
+        ]"
+        :key="group.key"
+      >
         <h2 v-if="group.title && group.list.length" class="h2">{{ group.title }}</h2>
         <ul class="list">
           <li v-for="l in group.list" :key="l.id" class="item px-surface" :class="{ fresh: l.id === justMade }">
             <div class="head">
               <h3 class="title">{{ l.title }}</h3>
-              <span class="badge" :class="lessonStatus(l)">{{ STATUS_LABEL[lessonStatus(l)] }}</span>
+              <span v-if="group.key === 's'" class="badge pending">Đề xuất sửa</span>
+              <span v-else class="badge" :class="lessonStatus(l)">{{ STATUS_LABEL[lessonStatus(l)] }}</span>
             </div>
             <p class="meta">
               <span class="font-arcade num">{{ l.wordCount ?? 0 }}</span> từ
               <template v-if="l.createdByName"> · tạo bởi {{ l.createdByName }}</template>
               <template v-if="l.createdAt"> · {{ fmt(l.createdAt) }}</template>
+              <template v-if="group.key === 's'"> · đề xuất bởi {{ l.suggestedByName || 'Ẩn danh' }}<template v-if="l.suggestedAt">, {{ fmt(l.suggestedAt) }}</template></template>
             </p>
             <p v-if="l.rejectReason" class="reason">Lý do từ chối: {{ l.rejectReason }}</p>
             <div class="actions">

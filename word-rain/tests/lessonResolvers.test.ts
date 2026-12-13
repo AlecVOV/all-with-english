@@ -79,13 +79,14 @@ describe('saveLesson', () => {
 
   it('writes the lesson and a revision with before/after, conditional on the version', () => {
     const next = [items[0], { id: 'w2', term: 'family', meaning: 'gia đình, họ hàng' }, { id: 'w3', term: 'school', meaning: 'trường' }];
-    const { c, req } = run({ title: 'Unit 1', items: next, expectedVersion: 3, editorName: 'Lan' }, editor);
+    // (audit 1.7) a direct edit of an approved lesson: a teacher's (an editor's is a suggestion, tested below)
+    const { c, req } = run({ title: 'Unit 1', items: next, expectedVersion: 3, editorName: 'Lan' }, teacher);
     const [up, rev] = req.transactItems;
     expect(up.operation).toBe('UpdateItem');
     expect(up.condition.expression).toBe('#v = :v');
     expect(up.condition.expressionValues).toEqual({ ':v': 3 });
     expect(up.update.expressionValues).toMatchObject({ ':nv': 4, ':wc': 3 });
-    expect(rev.attributeValues).toMatchObject({ action: 'edit', version: 4, summary: '+1 từ, sửa 1 nghĩa', editorSub: 'sub-ed' });
+    expect(rev.attributeValues).toMatchObject({ action: 'edit', version: 4, summary: '+1 từ, sửa 1 nghĩa', editorSub: 'sub-t' });
     expect(rev.attributeValues.before.items).toEqual(items);
     expect(rev.attributeValues.after.items).toEqual(next);
     expect(save.response(c)).toMatchObject({ version: 4, wordCount: 3 });
@@ -96,14 +97,14 @@ describe('saveLesson', () => {
   });
 
   it('a lesson from before round 8 (no version, words in Word rows) can be saved once with version 0', () => {
-    const { req } = run({ title: 'Unit 1', items, expectedVersion: 0 }, editor, { id: 'L1', title: 'Unit 1', wordCount: 2 } as never);
+    const { req } = run({ title: 'Unit 1', items, expectedVersion: 0 }, teacher, { id: 'L1', title: 'Unit 1', wordCount: 2 } as never);
     expect(req.transactItems[0].condition.expression).toContain('attribute_not_exists(#v)');
     expect(req.transactItems[1].attributeValues.summary).toBe('lưu theo cách mới, 2 từ');
     expect(req.transactItems[1].attributeValues.before.items).toBeNull();
   });
 
   it('an editor’s change to a rejected lesson sends it back for review', () => {
-    const { req } = run({ title: 'T', items, expectedVersion: 3 }, editor, lesson({ status: 'rejected' }));
+    const { req } = run({ title: 'T', items, expectedVersion: 3 }, editor, lesson({ status: 'rejected', createdBySub: 'sub-ed' }));
     expect(req.transactItems[0].update.expressionValues[':s']).toBe('pending');
   });
 
@@ -369,5 +370,71 @@ describe('limits for self-registered editors (audit 1.6)', () => {
     c.error = { message: 'cancelled', type: 'DynamoDB:TransactionCanceledException' };
     c.result = { cancellationReasons: [{ type: 'None' }, { type: 'None' }, { type: 'ConditionalCheckFailed' }] };
     expect(() => create.response(c)).toThrow(/quá nhiều lần trong một giờ/);
+  });
+});
+
+describe('an editor\u2019s change to a live lesson is a suggestion (audit 1.7)', () => {
+  const edited = [{ id: 'w1', term: 'apple', meaning: 'trái táo' }];
+  const saveAs = (identity: unknown, before: Record<string, unknown>) => save.request(ctx({ id: 'L1', title: 'Unit 1', items: edited, expectedVersion: 3 }, identity, { before }));
+
+  it('an approved lesson stays as it is: only a "suggest" revision and a mark on the lesson', () => {
+    const req = saveAs(editor, lesson());
+    const [up, rev, quota] = req.transactItems;
+    expect(up.update.expression).toBe('SET #sid = :sid, #sby = :sby, #sat = :sat');
+    expect(up.update.expressionValues).not.toHaveProperty(':items');
+    expect(up.condition.expressionValues).toMatchObject({ ':v': 3 });
+    expect(rev.attributeValues).toMatchObject({ action: 'suggest', version: 3, after: { items: edited } });
+    expect(rev.attributeValues.summary).toMatch(/^Đề xuất: /);
+    expect(quota.table).toBe(`UserProfile-${API}-NONE`);
+    expect(up.update.expressionValues[':sid']).toBe(rev.attributeValues.id);
+  });
+
+  it('own pending or rejected lesson: changed at once, as before; someone else\u2019s pending one: a suggestion', () => {
+    const own = lesson({ status: 'pending', createdBySub: 'sub-ed' });
+    expect(saveAs(editor, own).transactItems[1].attributeValues.action).toBe('edit');
+    expect(saveAs(editor, { ...own, status: 'rejected' }).transactItems[1].attributeValues.action).toBe('edit');
+    expect(saveAs(editor, { ...own, createdBySub: 'someone' }).transactItems[1].attributeValues.action).toBe('suggest');
+    // teachers: always at once
+    expect(saveAs(teacher, lesson()).transactItems[1].attributeValues.action).toBe('edit');
+  });
+});
+
+describe('reviewSuggestion: a teacher applies or drops it (audit 1.7)', () => {
+  const suggest = { id: 'S1', wordSetId: 'L1', at: 'x', action: 'suggest', editorName: 'Lan', summary: 'Đề xuất: sửa 1 nghĩa', after: { title: 'Unit 1', items: [items[0]] } };
+  const loaded = (current: Record<string, unknown>, revision: Record<string, unknown> = suggest, args: Record<string, unknown> = {}) => {
+    const c = ctx({ id: 'L1', revisionId: revision.id, decision: 'apply', expectedVersion: current.version ?? 0, reviewerName: 'Cô Hoa', ...args }, teacher);
+    c.result = { data: { [`WordSet-${API}-NONE`]: [current], [`WordSetRevision-${API}-NONE`]: [revision] } };
+    loadRev.response(c);
+    return c;
+  };
+
+  it('apply: the suggested words go live, version + 1, an "edit" revision, the mark removed', async () => {
+    const reviewSuggestion = await import('../amplify/data/lessons/reviewSuggestion.js');
+    const c = loaded(lesson({ suggestionId: 'S1' }));
+    const req = reviewSuggestion.request(c);
+    const [up, rev] = req.transactItems;
+    expect(up.update.expression).toContain('REMOVE #sid, #sby, #sat');
+    expect(up.update.expressionValues).toMatchObject({ ':i': [items[0]], ':nv': 4 });
+    expect(up.condition.expression).toContain('#sid2 = :sid');
+    expect(rev.attributeValues).toMatchObject({ action: 'edit', version: 4 });
+    expect(rev.attributeValues.summary).toMatch(/Áp dụng đề xuất của Lan/);
+    expect(reviewSuggestion.response(c)).toMatchObject({ version: 4, suggestionId: null });
+  });
+
+  it('discard: only the mark goes, with a "discard" revision; the words do not change', async () => {
+    const reviewSuggestion = await import('../amplify/data/lessons/reviewSuggestion.js');
+    const req = reviewSuggestion.request(loaded(lesson({ suggestionId: 'S1' }), suggest, { decision: 'discard' }));
+    expect(req.transactItems[0].update.expression).toBe('SET #u = :u REMOVE #sid, #sby, #sat');
+    expect(req.transactItems[1].attributeValues).toMatchObject({ action: 'discard', version: 3 });
+  });
+
+  it('refuses a suggestion already handled, a revision that is not one, an old page, and non-staff', async () => {
+    const reviewSuggestion = await import('../amplify/data/lessons/reviewSuggestion.js');
+    expect(() => reviewSuggestion.request(loaded(lesson({ suggestionId: 'OTHER' })))).toThrow(/đã được xử lý/);
+    expect(() => reviewSuggestion.request(loaded(lesson({ suggestionId: 'S1' }), { ...suggest, action: 'edit' }))).toThrow(/đã được xử lý/);
+    expect(() => reviewSuggestion.request(loaded(lesson({ suggestionId: 'S1' }), suggest, { expectedVersion: 1 }))).toThrow(/vừa được sửa/);
+    const c = loaded(lesson({ suggestionId: 'S1' }));
+    c.identity = editor;
+    expect(() => reviewSuggestion.request(c)).toThrow(/Chỉ giáo viên/);
   });
 });

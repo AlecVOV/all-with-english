@@ -73,6 +73,11 @@ async function handleSubmit(title: string, words: WordInput[], folderId: string 
       router.push('/teacher/duyet');
       return;
     }
+    // (audit 1.7) an editor's change to someone else's or an approved lesson waits for a teacher: the lesson did not change
+    if (!isTeacher.value && saved.suggestionId && (saved.version ?? 0) === (current.version ?? 0)) {
+      router.push({ path: '/cho-duyet', query: { suggested: '1' } });
+      return;
+    }
     router.push(lessonStatus(saved) === 'approved' ? '/' : '/cho-duyet');
   } catch (e: any) {
     formRef.value?.setError(e.message ?? 'Có lỗi xảy ra, thử lại nhé');

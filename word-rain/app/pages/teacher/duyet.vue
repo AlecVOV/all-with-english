@@ -18,7 +18,7 @@ const { isTeacher } = teacher;
 const { listWordSets, getWordSetWithWords } = useWordSets();
 const { listFolders } = useFolders();
 const { viewer, ready: viewerReady } = useLessonViewer();
-const { listRevisions, reviewLesson } = useLessonReview();
+const { listRevisions, reviewLesson, reviewSuggestion } = useLessonReview();
 const { profile } = useProfile();
 
 interface Card {
@@ -38,6 +38,30 @@ const ready = ref(false);
 const loading = ref(true);
 const error = ref('');
 const cards = ref<Card[]>([]);
+
+/** (audit 1.7) an editor's change to a live lesson, waiting: the words students see are still the approved ones */
+interface Suggestion {
+  lesson: Lesson;
+  revision: Revision | null;
+  busy: boolean;
+  error: string;
+  done: '' | 'applied' | 'discarded';
+}
+const suggestions = ref<Suggestion[]>([]);
+
+async function decideSuggestion(s: Suggestion, decision: 'apply' | 'discard') {
+  if (!s.revision) return;
+  s.busy = true;
+  s.error = '';
+  try {
+    await reviewSuggestion(s.lesson.id, s.revision.id, decision, s.lesson.version ?? 0, profile.value.name);
+    s.done = decision === 'apply' ? 'applied' : 'discarded';
+  } catch (e) {
+    s.error = (e as Error).message;
+  } finally {
+    s.busy = false;
+  }
+}
 const folders = ref<Folder[]>([]);
 const fmt = (iso?: string | null) => (iso ? new Date(iso).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 
@@ -48,7 +72,16 @@ async function load() {
     const [lessons, f] = await Promise.all([listWordSets({ status: 'pending' }), listFolders().catch(() => null), viewerReady()]);
     // round 9: community + this teacher's classes (an admin: everything), utils/folderAccess
     folders.value = sortFolders(visibleFolders(f ?? [], viewer.value));
-    const waiting = visibleLessons(lessons, f, viewer.value).filter((l) => lessonStatus(l) === 'pending');
+    const visible = visibleLessons(lessons, f, viewer.value);
+    const waiting = visible.filter((l) => lessonStatus(l) === 'pending');
+    suggestions.value = await Promise.all(
+      visible
+        .filter((l) => lessonStatus(l) === 'approved' && !!l.suggestionId)
+        .map(async (lesson) => {
+          const revisions = await listRevisions(lesson.id).catch(() => [] as Revision[]);
+          return { lesson, revision: revisions.find((r) => r.id === lesson.suggestionId) ?? null, busy: false, error: '', done: '' as const };
+        }),
+    );
     cards.value = await Promise.all(
       waiting.map(async (lesson) => {
         const [{ words }, revisions] = await Promise.all([getWordSetWithWords(lesson.id), listRevisions(lesson.id).catch(() => [] as Revision[])]);
@@ -110,8 +143,34 @@ onMounted(async () => {
       <p class="lead">Bài học sinh tạo hoặc sửa lại, chưa hiện ở danh sách chính. <NuxtLink to="/cho-duyet">Xem như học sinh ►</NuxtLink></p>
       <p v-if="loading" class="status" role="status">Đang tải<span class="blink">_</span></p>
       <p v-else-if="error" class="alert" role="alert">{{ error }}</p>
-      <PixelPanel v-else-if="!cards.length" tone="sunken"><p>Không có bài nào chờ duyệt. 🎉</p></PixelPanel>
-      <ul v-else class="cards">
+      <section v-if="!loading && !error && suggestions.length" class="suggestions">
+        <h2 class="h2">Đề xuất sửa bài đang dùng</h2>
+        <p class="lead">Học sinh vẫn thấy bản đã duyệt cho tới khi bạn áp dụng đề xuất.</p>
+        <ul class="cards">
+          <li v-for="s in suggestions" :key="s.lesson.id" class="card px-surface" :class="s.done === 'applied' ? 'approved' : s.done === 'discarded' ? 'rejected' : ''">
+            <div class="head">
+              <h2 class="title">{{ s.lesson.title }}</h2>
+              <NuxtLink :to="`/lich-su/${s.lesson.id}`" class="link">Lịch sử ►</NuxtLink>
+            </div>
+            <p class="meta">
+              Đề xuất bởi {{ s.lesson.suggestedByName || 'Ẩn danh' }}<template v-if="s.revision?.editorEmail"> ({{ s.revision.editorEmail }})</template>, {{ fmt(s.lesson.suggestedAt) }}
+              <template v-if="s.revision"> · {{ s.revision.summary }}</template>
+              <template v-if="s.revision?.after?.title && s.revision.after.title !== s.lesson.title"> · tên mới: “{{ s.revision.after.title }}”</template>
+            </p>
+            <LessonWordsDiff v-if="s.revision?.after?.items" :after="s.revision.after.items" :before="s.revision.before?.items ?? null" />
+            <p v-else class="alert">Không đọc được đề xuất này.</p>
+            <p v-if="s.done" class="done" role="status">{{ s.done === 'applied' ? '✓ Đã áp dụng: học sinh thấy bản mới.' : '✗ Đã bỏ đề xuất.' }}</p>
+            <div v-else class="decide">
+              <PixelButton variant="success" :disabled="s.busy || !s.revision" @click="decideSuggestion(s, 'apply')">✓ Áp dụng</PixelButton>
+              <PixelButton variant="danger" :disabled="s.busy || !s.revision" @click="decideSuggestion(s, 'discard')">✗ Bỏ</PixelButton>
+              <p v-if="s.error" class="alert" role="alert">{{ s.error }}</p>
+            </div>
+          </li>
+        </ul>
+        <h2 class="h2">Bài mới chờ duyệt</h2>
+      </section>
+      <PixelPanel v-if="!loading && !error && !cards.length" tone="sunken"><p>Không có bài nào chờ duyệt. 🎉</p></PixelPanel>
+      <ul v-if="!loading && !error && cards.length" class="cards">
         <li v-for="c in cards" :key="c.lesson.id" class="card px-surface" :class="c.done">
           <div class="head">
             <h2 class="title">{{ c.lesson.title }}</h2>
@@ -145,6 +204,12 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.suggestions {
+  margin-bottom: var(--sp-6);
+}
+.h2 {
+  margin: var(--sp-4) 0 var(--sp-2);
+}
 .lead {
   margin-bottom: var(--sp-6);
   color: var(--color-text-muted);

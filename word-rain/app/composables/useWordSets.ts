@@ -34,6 +34,10 @@ export interface Lesson {
   wordCount?: number | null;
   folderId?: string | null;
   createdAt?: string | null;
+  /** (audit 1.7) an editor's change waiting for a teacher (the revision id); the words students see are unchanged */
+  suggestionId?: string | null;
+  suggestedByName?: string | null;
+  suggestedAt?: string | null;
   updatedAt?: string | null;
   status?: string | null;
   version?: number | null;
@@ -52,7 +56,7 @@ export interface LessonWord {
   order: number;
 }
 
-const FIELDS = 'id title wordCount folderId createdAt updatedAt status version createdByName rejectReason reviewedByName reviewedAt';
+const FIELDS = 'id title wordCount folderId createdAt updatedAt status version createdByName rejectReason reviewedByName reviewedAt suggestionId suggestedByName suggestedAt';
 
 const LIST = /* GraphQL */ `
   query ListLessons($limit: Int, $nextToken: String) {
@@ -177,7 +181,9 @@ export function useWordSets() {
     }
     const status = opts.status ?? 'approved';
     if (status === 'all') return all;
-    const keep = status === 'approved' ? isApproved : status === 'deleted' ? isDeleted : isInReview;
+    // the review queue also holds approved lessons with a suggestion waiting (audit 1.7)
+    const inQueue = (l: Lesson) => isInReview(l) || (isApproved(l) && !!l.suggestionId);
+    const keep = status === 'approved' ? isApproved : status === 'deleted' ? isDeleted : inQueue;
     return all.filter(keep);
   }
 

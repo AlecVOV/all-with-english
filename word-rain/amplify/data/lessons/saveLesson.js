@@ -168,6 +168,68 @@ function versionCondition(version) {
   return { expression: '#v = :v', expressionNames: { '#v': 'version' }, expressionValues: util.dynamodb.toMapValues({ ':v': version }) };
 }
 
+/**
+ * (audit 1.7) Who changes a lesson at once: teachers/admins always; an editor
+ * only their own lesson while it is pending or rejected. Anyone else's change
+ * (above all to an approved lesson students already use) becomes a
+ * suggestion: the lesson stays as it is until a teacher applies it.
+ */
+function directEdit(who, before) {
+  if (who.staff) return true;
+  const status = before.status || 'approved';
+  return before.createdBySub === who.sub && (status === 'pending' || status === 'rejected');
+}
+
+/**
+ * The suggestion: a "suggest" revision (lesson now → proposed), and the
+ * lesson only remembers which revision is waiting (suggestionId). The words
+ * students see do not change; the version does not move.
+ */
+function suggestion(ctx, who, before, current, title, items, now) {
+  const name = cleanName(ctx.args.editorName);
+  const revision = {
+    id: util.autoId(),
+    __typename: 'WordSetRevision',
+    wordSetId: before.id,
+    at: now,
+    action: 'suggest',
+    version: current,
+    editorName: name,
+    editorSub: who.sub,
+    summary: 'Đề xuất: ' + summarize(before.title, Array.isArray(before.items) ? before.items : null, title, items),
+    before: snapshot(before),
+    after: { title: title, items: items, status: before.status || null, folderId: before.folderId || null },
+    createdAt: now,
+    updatedAt: now,
+  };
+  if (who.email) revision.editorEmail = who.email;
+  const marks = { suggestionId: revision.id, suggestedByName: name, suggestedAt: now };
+  ctx.stash.saved = Object.assign({}, before, marks);
+  return {
+    operation: 'TransactWriteItems',
+    transactItems: [
+      {
+        table: table(ctx, 'WordSet'),
+        operation: 'UpdateItem',
+        key: util.dynamodb.toMapValues({ id: before.id }),
+        update: {
+          expression: 'SET #sid = :sid, #sby = :sby, #sat = :sat',
+          expressionNames: { '#sid': 'suggestionId', '#sby': 'suggestedByName', '#sat': 'suggestedAt' },
+          expressionValues: util.dynamodb.toMapValues({ ':sid': revision.id, ':sby': name, ':sat': now }),
+        },
+        condition: versionCondition(current),
+      },
+      {
+        table: table(ctx, 'WordSetRevision'),
+        operation: 'PutItem',
+        key: util.dynamodb.toMapValues({ id: revision.id }),
+        attributeValues: util.dynamodb.toMapValues(revision),
+      },
+      quotaItem(ctx, who),
+    ],
+  };
+}
+
 export function request(ctx) {
   const who = caller(ctx);
   if (!who.sub) util.error('Cần đăng nhập bằng email để sửa bài.', 'Unauthorized');
@@ -181,6 +243,7 @@ export function request(ctx) {
   const items = cleanItems(ctx.args.items);
   checkSize(before.items, items);
   const now = util.time.nowISO8601();
+  if (!directEdit(who, before)) return suggestion(ctx, who, before, current, title, items, now);
   const version = current + 1;
   let status = before.status || null;
   if (!who.staff && status === 'rejected') status = 'pending';

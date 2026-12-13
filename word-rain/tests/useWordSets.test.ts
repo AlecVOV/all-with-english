@@ -180,6 +180,10 @@ describe('writing lessons', () => {
     const w = await fresh();
     expect((await w.listWordSets()).map((l) => l.id)).toEqual(['a']);
     expect((await w.listWordSets({ status: 'pending' })).map((l) => l.id)).toEqual(['p']);
+    // (audit 1.7) an approved lesson with a suggestion waiting is in the review queue too, and still on the main list
+    api.sets.set('s', { id: 's', title: 'S', items: '[]', suggestionId: 'rev-1', createdAt: '2026-12-04' });
+    expect((await w.listWordSets({ status: 'pending' })).map((l) => l.id)).toEqual(['p', 's'].sort((x, y) => (x === 's' ? -1 : 1)));
+    expect((await w.listWordSets()).map((l) => l.id)).toContain('s');
     expect((await w.listWordSets({ status: 'deleted' })).map((l) => l.id)).toEqual(['d']);
     await expect(w.getWordSetWithWords('d')).rejects.toThrow(/đã bị xoá/);
     expect((await w.getWordSetWithWords('d', { withDeleted: true })).wordSet.id).toBe('d');

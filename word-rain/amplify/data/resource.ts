@@ -12,7 +12,7 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
  * | Model          | guest+                  | editor (no group)       | teachers                    | admins       |
  * |----------------|-------------------------|-------------------------|-----------------------------|--------------|
  * | WordSet        | read                    | read                    | read                        | read, delete |
- * |  (writes)      | -                       | createLesson (pending), saveLesson | + review/restore/setFolder/deleteLesson | same |
+ * |  (writes)      | -                       | createLesson (pending, ≤5), saveLesson (own pending/rejected; else a suggestion) | + review/restore/setFolder (own folders)/deleteLesson/reviewSuggestion | same, any folder |
  * | Word (legacy)  | read                    | read                    | read                        | everything   |
  * | WordSetRevision| read (no email/sub)     | read (no email/sub)     | read                        | read         |
  * | Folder         | read                    | read                    | everything but classIds (◊) | same         |
@@ -107,6 +107,10 @@ const schema = a.schema({
       rejectReason: a.string(),
       reviewedByName: a.string(),
       reviewedAt: a.datetime(),
+      /** (audit 1.7) an editor's change waiting for a teacher: the "suggest" revision's id (the words above stay live) */
+      suggestionId: a.id(),
+      suggestedByName: a.string(),
+      suggestedAt: a.datetime(),
     })
     // (audit 1.6) createLesson counts an editor's pending lessons with a Query (at most 5 at a time)
     .secondaryIndexes((index) => [index('createdBySub').queryField('lessonsByCreator')])
@@ -123,7 +127,7 @@ const schema = a.schema({
       wordSetId: a.id().required(),
       /** when (the index sorts a lesson's history by it) */
       at: a.datetime().required(),
-      /** create | edit | approve | reject | restore | delete */
+      /** create | edit | approve | reject | restore | delete | suggest | discard */
       action: a.string().required(),
       /** the lesson's version after this change */
       version: a.integer(),
@@ -483,6 +487,23 @@ const schema = a.schema({
     .handler([
       a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadRevision.js' }),
       a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/restoreLesson.js' }),
+    ]),
+
+  /** (audit 1.7) Teachers/admins: apply an editor's suggestion to the lesson, or drop it. */
+  reviewSuggestion: a
+    .mutation()
+    .arguments({
+      id: a.id().required(),
+      revisionId: a.id().required(),
+      decision: a.string().required(),
+      expectedVersion: a.integer().required(),
+      reviewerName: a.string(),
+    })
+    .returns(a.ref('WordSet'))
+    .authorization((allow) => [allow.groups(['teachers', 'admins'])])
+    .handler([
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadRevision.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/reviewSuggestion.js' }),
     ]),
 
   /**
