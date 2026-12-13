@@ -248,6 +248,8 @@ const schema = a.schema({
       /** the shared boss's health, set when the battle starts */
       bossHp: a.integer(),
       owner: a.string(),
+      /** (audit C3) epoch seconds: DynamoDB TTL deletes the room some time after (rows from older apps have none) */
+      expiresAt: a.timestamp(),
     })
     // (audit C2) find a room by its code with a Query, not a scan
     .secondaryIndexes((index) => [index('code').queryField('battlesByCode')])
@@ -272,6 +274,8 @@ const schema = a.schema({
       lastCorrect: a.boolean(),
       /** points the last answer earned */
       lastPoints: a.integer(),
+      /** (audit C3) epoch seconds: DynamoDB TTL deletes the row some time after */
+      expiresAt: a.timestamp(),
     })
     // (audit C1) a battle's players with a Query on battleId, not a scan of every battle's players
     .secondaryIndexes((index) => [index('battleId').queryField('playersByBattle')])
@@ -305,6 +309,8 @@ const schema = a.schema({
       wordSetId: a.id(),
       /** 'A' | 'B' */
       winner: a.string(),
+      /** (audit C3) epoch seconds: DynamoDB TTL deletes the room some time after */
+      expiresAt: a.timestamp(),
     })
     // (audit C2) find a room by its code with a Query, not a scan
     .secondaryIndexes((index) => [index('code').queryField('chainMatchesByCode')])

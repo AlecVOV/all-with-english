@@ -1,6 +1,7 @@
 import { generateClient } from 'aws-amplify/data';
 import type { Schema } from '../../amplify/data/resource';
 import { newRecordId } from '../utils/mutationBatch';
+import { roomExpiresAt } from '../utils/rooms';
 import { HEARTS, type MatchRow } from '../utils/wordChain';
 import { generateClassCode, normalizeClassCode } from './useClassrooms';
 import { dataAuth } from './useTeacher';
@@ -89,6 +90,7 @@ export function useChainMatch() {
       scoreB: 0,
       seconds: input.seconds,
       wordSetId: input.wordSetId || null,
+      expiresAt: roomExpiresAt(),
     };
     try {
       return (await gql<{ createChainMatch: MatchRow }>(CREATE, { input: row })).createChainMatch;

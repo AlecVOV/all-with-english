@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  */
 const api = vi.hoisted(() => ({
   calls: [] as Array<{ op: string; variables: any }>,
+  created: [] as any[],
   rows: {} as Record<string, any[]>,
   pageSize: 2,
 }));
@@ -20,6 +21,10 @@ vi.mock('aws-amplify/data', () => ({
       const op = fieldOf(req.query);
       api.calls.push({ op, variables: req.variables });
       const all = api.rows[op];
+      if (op === 'createBattlePlayer' || op === 'createBattle') {
+        api.created.push(req.variables.input);
+        return { data: { [op]: req.variables.input } };
+      }
       if (!all) throw new Error(`unexpected operation ${op}`);
       const start = req.variables.nextToken ? Number(req.variables.nextToken) : 0;
       const items = all.slice(start, start + api.pageSize);
@@ -37,11 +42,13 @@ vi.mock('aws-amplify/auth', () => ({
 
 import { useBattle } from '../app/composables/useBattle';
 import { useChainMatch } from '../app/composables/useChainMatch';
+import { ROOM_TTL_SECONDS, roomExpiresAt } from '../app/utils/rooms';
 
 const isScan = (op: string) => /^list[A-Z]/.test(op);
 
 beforeEach(() => {
   api.calls = [];
+  api.created = [];
   api.rows = {};
   api.pageSize = 2;
 });
@@ -82,5 +89,21 @@ describe('finding a room by its code (C2)', () => {
     expect(await useBattle().findBattleByCode('nope')).toBeNull();
     expect(await useChainMatch().findOpenMatch('nope')).toBeNull();
     expect(api.calls).toEqual([]);
+  });
+});
+
+describe('room rows expire (C3)', () => {
+  it('roomExpiresAt is epoch seconds, two days ahead', () => {
+    expect(roomExpiresAt(Date.UTC(2026, 11, 14, 0, 0, 0, 999))).toBe(Date.UTC(2026, 11, 16) / 1000);
+    expect(ROOM_TTL_SECONDS).toBe(172_800);
+  });
+
+  it('a battle and its players are made with expiresAt', async () => {
+    const before = Math.floor(Date.now() / 1000) + ROOM_TTL_SECONDS;
+    const battle = useBattle();
+    await battle.createBattle({ id: 'b1', wordSetId: 'w', title: 't', questionCount: 1, seconds: 20, questions: [] });
+    await battle.joinBattle('b1', 'Lan');
+    expect(api.created).toHaveLength(2);
+    for (const row of api.created) expect(row.expiresAt).toBeGreaterThanOrEqual(before);
   });
 });

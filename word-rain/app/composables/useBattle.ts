@@ -4,6 +4,7 @@ import { newRecordId, runOne, type MutationResult } from '../utils/mutationBatch
 import { generateClassCode, normalizeClassCode } from './useClassrooms';
 import { dataAuth, useTeacher } from './useTeacher';
 import type { BattleQuestion, BattleStatus } from '../utils/battle';
+import { roomExpiresAt } from '../utils/rooms';
 
 /**
  * Live class battle over AppSync (see amplify/data/resource.ts ¶). The host
@@ -166,6 +167,7 @@ export function useBattle() {
       questions: JSON.stringify(input.questions),
       // round 8: create comes from the teachers group, not the owner rule, so the owner is sent
       owner: useTeacher().session.value?.sub ?? null,
+      expiresAt: roomExpiresAt(),
     };
     // a retried create may come back without data: read it instead
     return (await mutate<{ createBattle: Battle } | undefined>(CREATE_BATTLE, { input: row }))?.createBattle ?? (await mustGet(row.id));
@@ -191,7 +193,15 @@ export function useBattle() {
   }
 
   async function joinBattle(battleId: string, name: string): Promise<BattlePlayer> {
-    const input = { id: newRecordId(), battleId, name: name.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 40), score: 0, hits: 0, answeredIndex: -1 };
+    const input = {
+      id: newRecordId(),
+      battleId,
+      name: name.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 40),
+      score: 0,
+      hits: 0,
+      answeredIndex: -1,
+      expiresAt: roomExpiresAt(),
+    };
     return (await mutate<{ createBattlePlayer: BattlePlayer } | undefined>(CREATE_PLAYER, { input }))?.createBattlePlayer ?? { ...input };
   }
 

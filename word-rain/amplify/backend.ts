@@ -41,6 +41,12 @@ const { amplifyDynamoDbTables } = backend.data.resources.cfnResources;
 for (const model of ['WordSet', 'Word', 'Folder', 'WordSetRevision', 'UserProfile', 'Classroom', 'GameResult', 'Assignment']) {
   amplifyDynamoDbTables[model].pointInTimeRecoveryEnabled = true;
 }
+// (audit C3) ...and DynamoDB deletes them by itself, free of charge, some time
+// after their expiresAt (epoch seconds the app sets when it makes the row,
+// app/utils/rooms.ts). Rows without expiresAt (older apps) are kept.
+for (const model of ['Battle', 'BattlePlayer', 'ChainMatch']) {
+  amplifyDynamoDbTables[model].timeToLiveAttribute = { attributeName: 'expiresAt', enabled: true };
+}
 
 // ---------- lesson writes (data/resource.ts, note L) ----------
 // One DynamoDB data source on the WordSet table that may also write the
