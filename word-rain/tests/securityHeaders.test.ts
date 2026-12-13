@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest';
  * format). A wrong header can take the live app down, so this checks the
  * safety rules of that file as text (no YAML parser in the dependencies).
  */
-const file = readFileSync(join(__dirname, '../../customHttp.yml'), 'utf8');
+// git may check the file out with CRLF line ends (Windows): compare text with LF only
+const file = readFileSync(join(__dirname, '../../customHttp.yml'), 'utf8').replace(/\r\n/g, '\n');
 const wordRain = file.slice(file.indexOf('appRoot: word-rain'), file.indexOf('appRoot: reading-iellts'));
 const csp = /key: Content-Security-Policy-Report-Only\s+value: "([^"]+)"/.exec(wordRain)?.[1] ?? '';
 
