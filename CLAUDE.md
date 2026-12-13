@@ -13,7 +13,8 @@
 | `reading-iellts/` | Vite static, không backend. Tên thư mục viết đúng như vậy (`iellts`), đừng "sửa chính tả" — `amplify.yml` trỏ theo tên này |
 | `amplify.yml` (gốc repo) | Build spec monorepo cho cả 2 app; mỗi app Amplify chọn phần của mình qua env var `AMPLIFY_MONOREPO_APP_ROOT` |
 | AWS | account `677276113002`, region **`ap-southeast-1`** (luôn truyền `--region ap-southeast-1`) |
-| Amplify app word-rain (**đang dùng**) | ID `d2eu1mn2ux8xtn` (`word-rain-v2`), nhánh `main`, URL https://main.d2eu1mn2ux8xtn.amplifyapp.com — nối repo, **push `main` là tự deploy** |
+| Amplify app word-rain (**đang dùng**) | ID `d2eu1mn2ux8xtn` (`word-rain-v2`), nhánh `main`, URL https://word-rain.chilonthon.com (round 9; địa chỉ cũ https://main.d2eu1mn2ux8xtn.amplifyapp.com vẫn chạy, có banner chuyển nhà) — nối repo, **push `main` là tự deploy** |
+| DNS `chilonthon.com` | Route 53 cùng account (zone `Z0587891YUXNJL0MMKU8`). `chilonthon.com`/`www` thuộc app portfolio `d21kdgth3ccglp`, `photo.` thuộc `d9tbb9ql4bwpu` — không đụng. Không có wildcard |
 | Backend stack word-rain | `amplify-d2eu1mn2ux8xtn-main-branch-a76328653a` — bảng `WordSet/Word-igy63z6akfdvnp565snosapwue-NONE`, dữ liệu thật của học sinh |
 | Service role | `AmplifyWordRainServiceRole` (policy `AmplifyBackendDeployFullAccess`), gắn vào app word-rain |
 
@@ -31,6 +32,8 @@ Lịch sử chuyển app và các lỗi build đã gặp: xem `word-rain/DEPLOY.
 ## 3. Việc còn lại
 
 - `wordCount` của Unit 1 (60, thực tế 64) và Unit 2 (15, thực tế 40) sẽ tự đúng khi người dùng lưu lại bài đó qua web — không cần sửa tay.
+- **Round 9 (tên miền):** sau khi merge, gán `word-rain.chilonthon.com` cho app (lệnh trong `word-rain/DEPLOY.md`, mục "Tên miền") — đổi tài nguyên AWS, phải hỏi trước.
+- **Thư mục lớp chỉ lọc ở giao diện** (khách vẫn đọc được mọi bài qua API). Đề xuất khoá thật ở `word-rain/CLAUDE.md` (round 9), chờ người dùng quyết.
 - **Deploy reading-iellts** (khi người dùng yêu cầu): Amplify Console → Create new app → GitHub → `all-with-english`, nhánh `main` → tick **"My app is a monorepo"**, root `reading-iellts`. Nếu có route phía client thì thêm rewrite SPA giống word-rain.
 
 ## 4. Ghi chú kỹ thuật cần nhớ
