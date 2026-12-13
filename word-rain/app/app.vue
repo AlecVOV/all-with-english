@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import { usingOfflineCopy } from './composables/useWordSets';
+import { bootRoute, loadRole, saveRole } from './utils/role';
+import { browserStore } from './utils/localStore';
+import { isOldHost } from './utils/moveHouse';
 
 const { soundOn, musicOn, volume } = useSettings();
 /** The slider works in whole percent, the setting in 0–1. */
@@ -19,10 +22,19 @@ const { pickerOpen } = useTheme();
 // The landing page (/gioi-thieu) is for visitors from a shared link: no boot screen there.
 const booting = ref(!route.path.startsWith('/gioi-thieu'));
 const askRole = ref(false);
+/** round 9: a signed-in teacher who chose "Giáo viên" before goes straight to /teacher */
+const straightToTeacher = ref(false);
 function bootDone(role: 'student' | 'teacher' | null) {
   booting.value = false;
-  if (role === 'teacher') void navigateTo('/teacher');
+  if (role) saveRole(browserStore(), role);
+  if (role === 'teacher' || (role === null && straightToTeacher.value)) void navigateTo('/teacher');
 }
+// teachers/admins: "Quản lý lớp" on every page (StaffBar); it follows the session, so signing out hides it at once
+const { isTeacher, ensureSession } = useTeacher();
+const showStaffBar = computed(() => isTeacher.value && !booting.value && !route.path.startsWith('/gioi-thieu'));
+// round 9: the old address shows "Word Rain đã chuyển…" (MoveBanner decides by hostname)
+const onOldHost = ref(false);
+const moveBannerShown = ref(false);
 
 // Browsers allow audio only after a user gesture: create the AudioContext on
 // the first tap or key press anywhere.
@@ -35,6 +47,16 @@ function unlockAudio() {
 
 onMounted(() => {
   askRole.value = route.path === '/';
+  onOldHost.value = isOldHost(location.hostname);
+  if (askRole.value && loadRole(browserStore()) === 'teacher') {
+    // the boot screen asks only after PRESS START and loading: the session is known by then
+    void ensureSession().then(() => {
+      if (bootRoute(loadRole(browserStore()), isTeacher.value) === 'teacher') {
+        straightToTeacher.value = true;
+        askRole.value = false;
+      }
+    });
+  }
   window.addEventListener('pointerdown', unlockAudio);
   window.addEventListener('keydown', unlockAudio);
 });
@@ -52,7 +74,7 @@ function toggleMusic() {
 </script>
 
 <template>
-  <div>
+  <div :class="{ 'has-staff-bar': showStaffBar, 'has-move-banner': moveBannerShown && !showStaffBar }">
     <NuxtRouteAnnouncer />
     <BootScreen v-if="booting" :ask-role="askRole" @done="bootDone" />
     <div class="audio-controls" :inert="booting">
@@ -113,12 +135,15 @@ function toggleMusic() {
       <PixelButton class="theme-btn" variant="info" size="sm" block @click="pickerOpen = true">🎨 Đổi theme</PixelButton>
     </div>
     <div :inert="booting">
+      <StaffBar v-if="showStaffBar" />
+      <MoveBanner v-if="onOldHost" :below-corner="!showStaffBar" @shown="(v: boolean) => (moveBannerShown = v)" />
       <NuxtPage />
     </div>
     <KeyDebug v-if="route.query.debug === 'keys'" />
     <BadgeToast />
     <ThemeParticles />
     <ThemeDialog />
+    <MoveImport :active="!booting" />
     <p v-if="usingOfflineCopy" class="offline-bar" role="status">Đang offline: dùng bài đã lưu trên máy. Kết quả chưa gửi được cho giáo viên.</p>
   </div>
 </template>

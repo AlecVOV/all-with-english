@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { absoluteUrl, landingHeadTags, LANDING_META, withLandingHead } from '../app/utils/landing';
 
-const SITE = 'https://main.d2eu1mn2ux8xtn.amplifyapp.com/';
+const SITE = 'https://word-rain.chilonthon.com/';
 
 describe('landing share tags', () => {
   it('has every tag Zalo/Facebook read, with absolute URLs', () => {
     const tags = landingHeadTags(SITE);
     for (const t of ['<title>', 'name="description"', 'og:title', 'og:description', 'og:image"', 'og:url', 'og:image:width" content="1200"', 'og:image:height" content="630"'])
       expect(tags).toContain(t);
-    expect(tags).toContain('content="https://main.d2eu1mn2ux8xtn.amplifyapp.com/gioi-thieu"');
-    expect(tags).toContain('content="https://main.d2eu1mn2ux8xtn.amplifyapp.com/landing/og.png"');
+    expect(tags).toContain('content="https://word-rain.chilonthon.com/gioi-thieu"');
+    expect(tags).toContain('content="https://word-rain.chilonthon.com/landing/og.png"');
   });
 
   it('replaces the app’s generic title and description instead of adding a second one', () => {

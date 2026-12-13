@@ -6,8 +6,9 @@ export default defineNuxtConfig({
   runtimeConfig: {
     public: {
       // absolute links in the landing page's share tags (og:url, og:image);
-      // NUXT_PUBLIC_SITE_URL overrides it (e.g. a custom domain later)
-      siteUrl: 'https://main.d2eu1mn2ux8xtn.amplifyapp.com',
+      // NUXT_PUBLIC_SITE_URL overrides it. Share tags always use this domain,
+      // even when the page is opened on the old main.d2eu1mn2ux8xtn.amplifyapp.com
+      siteUrl: 'https://word-rain.chilonthon.com',
     },
   },
   nitro: {

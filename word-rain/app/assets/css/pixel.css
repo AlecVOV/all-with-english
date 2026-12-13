@@ -206,6 +206,14 @@ select {
   /* top padding clears the sound and volume buttons in the corner */
   padding: var(--sp-16) var(--sp-4) var(--sp-12);
 }
+/* teachers/admins: the staff bar already clears the corner buttons */
+.has-staff-bar .page {
+  padding-top: var(--sp-4);
+}
+/* old address (round 9): the move banner already clears them */
+.has-move-banner .page {
+  padding-top: var(--sp-4);
+}
 /* the play page: a wider playground */
 .page.page-wide {
   max-width: 1120px;
