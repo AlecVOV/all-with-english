@@ -183,3 +183,45 @@ describe('setLessonFolder', () => {
     expect(folder.request(ctx({ id: 'L1', folderId: null }, teacher)).update.expression).toBe('SET #u = :u REMOVE #f');
   });
 });
+
+describe('lesson size (audit D1): refused with a clear message, before DynamoDB fails', () => {
+  // 1000 words of the longest allowed term + meaning, Vietnamese: about 1.2 MB, far over 400 KB
+  const huge = Array.from({ length: 1000 }, (_, i) => ({ id: `w${i}`, term: `từ ${i} `.padEnd(120, 'ạ'), meaning: 'nghĩa '.padEnd(300, 'ệ') }));
+  // about 120 KB: under the list limit, but two of them do not fit one revision
+  const big = Array.from({ length: 400 }, (_, i) => ({ id: `w${i}`, term: `word ${i}`, meaning: 'nghĩa '.padEnd(90, 'ệ') }));
+  // the 300-word lesson a teacher might really make
+  const normal = Array.from({ length: 300 }, (_, i) => ({ id: `w${i}`, term: `word number ${i}`, meaning: `nghĩa tiếng Việt của từ số ${i}` }));
+
+  it('createLesson and saveLesson refuse a list over the limit, and take a normal big one', () => {
+    expect(() => create.request(ctx({ id: 'L9', title: 'T', items: huge }, editor))).toThrow(/quá dài để lưu.*tối đa 150 KB/);
+    expect(create.request(ctx({ id: 'L9', title: 'T', items: normal }, editor)).operation).toBe('TransactWriteItems');
+    const c = ctx({ id: 'L1', title: 'T', items: huge, expectedVersion: 3 }, editor, { before: lesson() });
+    expect(() => save.request(c)).toThrow(/quá dài để lưu/);
+  });
+
+  it('saveLesson refuses when the old and new lists together would not fit the revision', () => {
+    // a lesson saved before the limit existed, about 250 KB
+    const old = Array.from({ length: 800 }, (_, i) => ({ id: `o${i}`, term: `old ${i}`, meaning: 'nghĩa '.padEnd(90, 'ệ') }));
+    const c = ctx({ id: 'L1', title: 'T', items: big, expectedVersion: 3 }, editor, { before: lesson({ items: old }) });
+    expect(() => save.request(c)).toThrow(/lịch sử/);
+    // the same new list over a small old one is fine
+    const ok = ctx({ id: 'L1', title: 'T', items: big, expectedVersion: 3 }, editor, { before: lesson() });
+    expect(save.request(ok).operation).toBe('TransactWriteItems');
+  });
+
+  it('reviewLesson and restoreLesson check the revision they write', () => {
+    const c = ctx({ id: 'L1', decision: 'approve' }, teacher);
+    c.result = lesson({ status: 'pending', items: huge });
+    load.response(c);
+    expect(() => review.request(c)).toThrow(/quá dài để lưu|lịch sử/);
+    const r = ctx({ id: 'L1', revisionId: 'R1', expectedVersion: 3 }, teacher);
+    r.result = {
+      data: {
+        [`WordSet-${API}-NONE`]: [lesson()],
+        [`WordSetRevision-${API}-NONE`]: [{ id: 'R1', wordSetId: 'L1', at: 'x', after: { title: 'T', items: huge } }],
+      },
+    };
+    loadRev.response(r);
+    expect(() => restore.request(r)).toThrow(/quá dài để lưu/);
+  });
+});

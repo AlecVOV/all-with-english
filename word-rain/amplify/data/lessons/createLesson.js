@@ -10,6 +10,36 @@
  */
 import { util } from '@aws-appsync/utils';
 
+/**
+ * (audit D1) DynamoDB stores at most 400 KB in one item, and a revision holds
+ * the word list twice (before and after). MAX_ITEMS_BYTES must match
+ * LESSON_MAX_BYTES in app/utils/lessonDiff.ts.
+ */
+const MAX_ITEMS_BYTES = 150000;
+const MAX_REVISION_BYTES = 360000;
+
+/** Upper bound of a word list's UTF-8 size: JSON length + 2 bytes per non-ASCII character (as itemsBytes in the app). */
+function itemsBytes(items) {
+  if (!Array.isArray(items)) return 0;
+  const json = JSON.stringify(items);
+  return json.length + 2 * json.replace(/[\x00-\x7f]/g, '').length;
+}
+
+function kb(n) {
+  return Math.ceil(n / 1000);
+}
+
+/** The new list fits, and so does the revision holding the old and the new one. */
+function checkSize(beforeItems, afterItems) {
+  const after = itemsBytes(afterItems);
+  if (after > MAX_ITEMS_BYTES) {
+    util.error('Bài quá dài để lưu (khoảng ' + kb(after) + ' KB, tối đa ' + kb(MAX_ITEMS_BYTES) + ' KB). Hãy tách thành nhiều bài hoặc rút gọn phần nghĩa.', 'BadRequest');
+  }
+  if (after + itemsBytes(beforeItems) > MAX_REVISION_BYTES) {
+    util.error('Bài quá lớn để lưu kèm lịch sử sửa. Hãy tách thành nhiều bài.', 'BadRequest');
+  }
+}
+
 const MAX_WORDS = 1000;
 
 /** Gen 2 table names: <Model>-<apiId>-NONE (the pipeline puts the API id in the stash). */
@@ -65,6 +95,7 @@ export function request(ctx) {
   if (!who.sub) util.error('Cần đăng nhập bằng email để tạo bài.', 'Unauthorized');
   const title = cleanTitle(ctx.args.title);
   const items = cleanItems(ctx.args.items);
+  checkSize(null, items);
   const now = util.time.nowISO8601();
   const status = who.staff ? 'approved' : 'pending';
   const name = cleanName(ctx.args.creatorName);
