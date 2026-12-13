@@ -3,7 +3,7 @@
 Ghi lại toàn bộ lệnh đã chạy để deploy backend (Amplify Gen 2: Cognito guest + AppSync + DynamoDB) và frontend (Amplify Hosting, static) lên region **Singapore (ap-southeast-1)**, account AWS `677276113002`.
 
 - **App ID:** `d2eu1mn2ux8xtn` (tên `word-rain-v2`)
-- **URL:** https://main.d2eu1mn2ux8xtn.amplifyapp.com
+- **URL:** https://word-rain.chilonthon.com (tên miền riêng, round 9 — xem mục "Tên miền word-rain.chilonthon.com"). Địa chỉ mặc định https://main.d2eu1mn2ux8xtn.amplifyapp.com vẫn chạy song song.
 - **Region:** ap-southeast-1
 - **Cách deploy:** tự động — app nối repo GitHub `AlecVOV/all-with-english` (monorepo, root `word-rain`), mỗi lần push `main` Amplify chạy `amplify.yml` ở gốc repo (backend `ampx pipeline-deploy` + frontend `npm run generate`). Không cần chạy tay lệnh nào.
 - **App cũ:** `d32yqkh16ilzqk` (deploy thủ công, không nối được repo vì Amplify đòi xoá nhánh `main` — tức là xoá luôn backend). Dữ liệu đã chép nguyên sang app mới ngày 2026-09-27 (3 bài, 153 từ, giữ nguyên ID), sau đó app cũ và stack `amplify-d32yqkh16ilzqk-main-branch-ee15bf4951` đã bị xoá. Các mục 1–7 bên dưới là lịch sử deploy tay của app cũ.
@@ -134,11 +134,83 @@ aws amplify update-app --region ap-southeast-1 --app-id d2eu1mn2ux8xtn --custom-
 Chưa chạy lệnh trên thì `/gioi-thieu` vẫn mở được (app tự hiện trang), nhưng ảnh `.webp` trên trang bị hỏng và link chia sẻ không có ảnh xem trước. Kiểm tra sau khi chạy:
 
 ```bash
-curl -s https://main.d2eu1mn2ux8xtn.amplifyapp.com/gioi-thieu | grep -o 'og:image" content="[^"]*'
-curl -sI https://main.d2eu1mn2ux8xtn.amplifyapp.com/landing/rain.webp | grep -i content-type   # image/webp
+curl -s https://word-rain.chilonthon.com/gioi-thieu | grep -o 'og:image" content="[^"]*'
+curl -sI https://word-rain.chilonthon.com/landing/rain.webp | grep -i content-type   # image/webp
 ```
 
 Facebook giữ bản xem trước cũ một thời gian; muốn làm mới thì dán link vào https://developers.facebook.com/tools/debug/ và bấm "Scrape Again".
+
+## Tên miền word-rain.chilonthon.com (round 9)
+
+### Kiểm tra trước (chỉ đọc, 2026-12-13)
+
+- DNS của `chilonthon.com` nằm ở **Route 53 cùng account** (hosted zone `Z0587891YUXNJL0MMKU8`, public).
+- Portfolio `it-portfolio` (`d21kdgth3ccglp`) gán `chilonthon.com` + `www`, **không** có wildcard (`enableAutoSubDomain: false`, không có bản ghi `*`). App `photography-portfolio` (`d9tbb9ql4bwpu`) gán riêng `photo.chilonthon.com` theo đúng kiểu sẽ dùng ở đây (tên miền = subdomain, prefix rỗng). Không đụng hai app này.
+- App word-rain `d2eu1mn2ux8xtn` chưa có domain nào; service role `AmplifyWordRainServiceRole` vẫn gắn đúng.
+- Cognito: client `304gci00s3ds5oaa95ku1ntuo6` không dùng Hosted UI/OAuth (callback chỉ là `https://example.com` mặc định, `amplify_outputs.json` không có mục `oauth`); đăng nhập email OTP và mật khẩu đi thẳng qua API → **không cần thêm callback/logout URL**.
+- Không có biến `NUXT_PUBLIC_SITE_URL` trên app/nhánh: `siteUrl` trong `nuxt.config.ts` là nguồn duy nhất của thẻ `og:url`/`og:image`/canonical.
+
+### Gán tên miền (chạy SAU khi round 9 đã merge và deploy xong)
+
+```bash
+# 1. gán subdomain cho nhánh main, chứng chỉ do Amplify cấp (ACM, miễn phí)
+aws amplify create-domain-association --region ap-southeast-1 --app-id d2eu1mn2ux8xtn \
+  --domain-name word-rain.chilonthon.com \
+  --sub-domain-settings '[{"prefix":"","branchName":"main"}]' \
+  --certificate-settings type=AMPLIFY_MANAGED
+
+# 2. theo dõi: PENDING_VERIFICATION → PENDING_DEPLOYMENT → AVAILABLE (thường 15–45 phút)
+aws amplify get-domain-association --region ap-southeast-1 --app-id d2eu1mn2ux8xtn \
+  --domain-name word-rain.chilonthon.com \
+  --query 'domainAssociation.{status:domainStatus,reason:statusReason,cert:certificate.certificateVerificationDNSRecord,sub:subDomains[].dnsRecord}'
+```
+
+Hosted zone ở Route 53 cùng account nên Amplify **tự tạo** 2 bản ghi (như đã làm cho `photo.chilonthon.com`):
+1. CNAME xác minh chứng chỉ `_<hash>.word-rain.chilonthon.com → _<hash>.<...>.acm-validations.aws.`
+2. Bản ghi trỏ `word-rain.chilonthon.com → <id>.cloudfront.net` (Amplify tạo ALIAS A).
+
+Nếu sau ~1 giờ vẫn `PENDING_VERIFICATION` và `list-resource-record-sets` không có 2 bản ghi trên, thêm tay đúng 2 CNAME lấy từ lệnh theo dõi (`cert` = bản ghi xác minh, `sub` = bản ghi trỏ subdomain):
+
+```bash
+aws route53 list-resource-record-sets --hosted-zone-id Z0587891YUXNJL0MMKU8 \
+  --query "ResourceRecordSets[?contains(Name, 'word-rain')]"
+# rồi UPSERT (thay <...> bằng giá trị thật):
+aws route53 change-resource-record-sets --hosted-zone-id Z0587891YUXNJL0MMKU8 --change-batch '{"Changes":[
+ {"Action":"UPSERT","ResourceRecordSet":{"Name":"<tên CNAME xác minh>","Type":"CNAME","TTL":300,"ResourceRecords":[{"Value":"<giá trị CNAME xác minh>"}]}},
+ {"Action":"UPSERT","ResourceRecordSet":{"Name":"word-rain.chilonthon.com","Type":"CNAME","TTL":300,"ResourceRecords":[{"Value":"<id>.cloudfront.net"}]}}]}'
+```
+
+Kiểm tra khi `AVAILABLE`:
+
+```bash
+curl -s https://word-rain.chilonthon.com/gioi-thieu | grep -o 'og:url" content="[^"]*'      # .../word-rain.chilonthon.com/gioi-thieu
+curl -s https://word-rain.chilonthon.com/gioi-thieu | grep -o 'canonical" href="[^"]*'
+curl -s -o /dev/null -w "%{http_code}\n" https://word-rain.chilonthon.com/play/abc           # 200 (rewrite SPA áp cho mọi domain của app)
+curl -s -o /dev/null -w "%{http_code}\n" https://main.d2eu1mn2ux8xtn.amplifyapp.com/         # 200: địa chỉ cũ vẫn chạy
+```
+
+Rewrite rule (`custom-rules.json`) áp cho mọi tên miền của app, không phải sửa. Chi phí: tên miền riêng trên Amplify, chứng chỉ ACM: 0đ; Route 53 chỉ tính truy vấn DNS (không đáng kể).
+
+### Học sinh chuyển nhà (dữ liệu trên máy)
+
+`localStorage` gắn với từng tên miền, nên dữ liệu ở địa chỉ cũ không tự sang địa chỉ mới (app đã cài/PWA cũng gắn địa chỉ cũ).
+- Ở địa chỉ cũ (nhận ra bằng hostname, `utils/moveHouse.ts`) có banner + nút **"Chuyển sang, mang theo dữ liệu"**: bản sao lưu (định dạng round 7) được nén gzip → base64url, đặt sau `#wr-move=1.` của địa chỉ mới (phần `#` không gửi lên server).
+- Ở địa chỉ mới: hỏi "Nhập dữ liệu từ địa chỉ cũ?", chỉ ghi khi bấm "Nhập dữ liệu", rồi xoá `#` khỏi địa chỉ.
+- Gói quá lớn (> 60 000 ký tự) hoặc trình duyệt không có `CompressionStream`: banner chuyển sang "Tải file sao lưu" + "Khôi phục từ file" ở `/profile` địa chỉ mới.
+- Ai đã đăng nhập tài khoản email (round 8) chỉ cần đăng nhập lại ở địa chỉ mới để kéo profile về.
+- Nút "Cài app" ở địa chỉ cũ dẫn sang địa chỉ mới; ai đang mở app đã cài từ địa chỉ cũ được nhắc cài lại rồi gỡ app cũ.
+
+## Thư mục theo lớp, `setFolderClasses` (round 9)
+
+Đổi schema: `Folder.classIds` (tuỳ chọn, trống = thư mục cộng đồng), `Classroom.ownerEmail` (tuỳ chọn, chỉ giáo viên/admin đọc), mutation `setFolderClasses` (3 hàm AppSync JS trong `amplify/data/folders/`, data source mới `FolderClassesDataSource` trên bảng `Folder`, được đọc bảng `Classroom`). Thư mục và lớp cũ không phải di chuyển dữ liệu. Deploy = merge vào `main` như mọi lần.
+
+Kiểm resolver trước khi merge (chỉ chạy thử, không ghi gì):
+
+```bash
+AWS_CLI_FILE_ENCODING=UTF-8 aws appsync evaluate-code --region ap-southeast-1 \
+  --runtime name=APPSYNC_JS,runtimeVersion=1.0.0 \
+  --code file://amplify/data/folders/setFolderClasses.js --context file://<ctx>.json --function request
+```
 
 ## Khôi phục dữ liệu bị xoá / sửa nhầm (Point-in-time recovery)
 

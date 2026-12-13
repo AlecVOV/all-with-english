@@ -4,6 +4,7 @@
  * letter of the one before. Rules in utils/wordChain.ts; the word list is
  * loaded on demand (useWordList). Words from the chosen lesson score double.
  */
+import { visibleFolders, visibleLessons } from '../../utils/folderAccess';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
   computerMove,
@@ -220,9 +221,11 @@ function finish() {
 
 onMounted(async () => {
   try {
-    const [sets, f] = await Promise.all([listWordSets({ offlineCopy: true }), listFolders().catch(() => [])]);
-    lessons.value = sets.map((x) => ({ id: x.id, title: x.title, folderId: x.folderId }));
-    folders.value = f;
+    const { viewer, ready: viewerReady } = useLessonViewer();
+    const [sets, f] = await Promise.all([listWordSets({ offlineCopy: true }), listFolders().catch(() => null), viewerReady()]);
+    // round 9: class folders only for their classes (utils/folderAccess)
+    lessons.value = visibleLessons(sets, f, viewer.value).map((x) => ({ id: x.id, title: x.title, folderId: x.folderId }));
+    folders.value = visibleFolders(f ?? [], viewer.value);
   } catch {
     // playing without a lesson still works
   }

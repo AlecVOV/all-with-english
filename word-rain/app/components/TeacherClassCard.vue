@@ -9,14 +9,20 @@ import type { Classroom } from '../composables/useClassrooms';
 import type { Assignment } from '../composables/useAssignments';
 import type { GameResultRow } from '../composables/useGameResults';
 import { assignmentStatus, dueLabel, leaderboardOf, parseBoard } from '../utils/classroom';
+import { sortFolders } from '../utils/folders';
+import { folderClassIds, requestedClassIds, visibleFolders, visibleLessons, type ClassFolderLike, type Viewer } from '../utils/folderAccess';
 
 const props = defineProps<{
   classroom: Classroom;
   assignments: Assignment[];
   results: GameResultRow[];
   lessons: Array<{ id: string; title: string; folderId?: string | null }>;
-  /** to group the lesson picker by folder */
-  folders?: Array<{ id: string; title: string; order?: number | null }>;
+  /** every folder (with its classes): groups the lesson picker, and "Thư mục của lớp này" */
+  folders?: Array<ClassFolderLike & { title: string }>;
+  /** who is looking (round 9): which folders may be given to this class */
+  viewer?: Viewer;
+  /** class ids this account may put on a folder (own classes; an admin: all) */
+  editableClassIds?: string[];
   /** students of this class who signed in and saved their profile (round 8) */
   members?: Array<{ id: string; name: string }>;
   /** the class belongs to another teacher (admins see every class) */
@@ -30,9 +36,50 @@ const emit = defineEmits<{
   assigned: [Assignment];
   unassigned: [id: string];
   updated: [patch: Partial<Classroom>];
+  /** a folder's class list changed (the server's new list) */
+  folderClasses: [folderId: string, classIds: string[]];
 }>();
 
 const { createAssignment, deleteAssignment } = useAssignments();
+const folderApi = useFolders();
+
+// ---------- round 9: folders of this class ----------
+/** what a student of this class sees: community + this class's folders */
+const asStudent = computed<Viewer>(() => ({ admin: false, classIds: [props.classroom.id] }));
+const pickLessons = computed(() => visibleLessons(props.lessons, props.folders ?? null, asStudent.value));
+const pickFolders = computed(() => visibleFolders(props.folders ?? [], asStudent.value));
+const classFolders = computed(() => sortFolders((props.folders ?? []).filter((f) => folderClassIds(f).includes(props.classroom.id))));
+const editable = computed(() => props.editableClassIds ?? []);
+const canEditFolders = computed(() => editable.value.includes(props.classroom.id));
+/** folders this account sees that are not yet on this class */
+const addable = computed(() =>
+  sortFolders(visibleFolders(props.folders ?? [], props.viewer ?? asStudent.value).filter((f) => !folderClassIds(f).includes(props.classroom.id))),
+);
+const addFolderId = ref('');
+const folderBusy = ref(false);
+const folderError = ref('');
+
+async function setOnClass(f: ClassFolderLike & { title: string }, on: boolean) {
+  if (folderBusy.value) return;
+  folderBusy.value = true;
+  folderError.value = '';
+  const current = folderClassIds(f).filter((id) => editable.value.includes(id));
+  const picked = on ? [...current, props.classroom.id] : current.filter((id) => id !== props.classroom.id);
+  try {
+    const ids = await folderApi.setFolderClasses(f.id, requestedClassIds(f, editable.value, picked, !!props.viewer?.admin));
+    emit('folderClasses', f.id, ids);
+    addFolderId.value = '';
+  } catch (e) {
+    folderError.value = (e as Error).message;
+  } finally {
+    folderBusy.value = false;
+  }
+}
+
+function addFolder() {
+  const f = (props.folders ?? []).find((x) => x.id === addFolderId.value);
+  if (f) void setOnClass(f, true);
+}
 const { updateLeaderboard } = useClassrooms();
 
 const formOpen = ref(false);
@@ -148,7 +195,8 @@ async function refreshBoard() {
           <span>Bài học</span>
           <select v-model="lessonId" class="px-select px-sunken" required>
             <option value="" disabled>Chọn bài…</option>
-            <LessonOptions :lessons="lessons" :folders="folders" />
+            <!-- what this class's students can see: community + this class's folders -->
+            <LessonOptions :lessons="pickLessons" :folders="pickFolders" />
           </select>
         </label>
         <label class="field">
@@ -183,6 +231,35 @@ async function refreshBoard() {
           </div>
         </li>
       </ul>
+    </section>
+
+    <!-- ===== folders of this class (round 9) ===== -->
+    <section class="block" :aria-label="`Thư mục của lớp ${classroom.name}`">
+      <div class="block-head">
+        <h4 class="block-title font-arcade">FOLDERS</h4>
+      </div>
+      <p class="muted">Thư mục của lớp này: chỉ học sinh đã nhập mã lớp thấy (cùng các thư mục cộng đồng).</p>
+      <p v-if="!classFolders.length" class="muted">Chưa có thư mục riêng cho lớp này.</p>
+      <ul v-else class="class-folders">
+        <li v-for="f in classFolders" :key="f.id" class="px-sunken">
+          <span class="grow">📁 {{ f.title }}</span>
+          <span v-if="folderClassIds(f).length > 1" class="muted">dùng chung {{ folderClassIds(f).length }} lớp</span>
+          <PixelButton v-if="canEditFolders" size="sm" :disabled="folderBusy" :aria-label="`Bỏ thư mục ${f.title} khỏi lớp ${classroom.name}`" @click="setOnClass(f, false)"
+            >Bỏ khỏi lớp</PixelButton
+          >
+        </li>
+      </ul>
+      <form v-if="canEditFolders && addable.length" class="add-folder" @submit.prevent="addFolder">
+        <label class="field grow">
+          <span>Thêm thư mục cho lớp này</span>
+          <select v-model="addFolderId" class="px-select px-sunken">
+            <option value="" disabled>Chọn thư mục…</option>
+            <option v-for="f in addable" :key="f.id" :value="f.id">📁 {{ f.title }}{{ folderClassIds(f).length ? ' (đang của lớp khác)' : ' (cộng đồng)' }}</option>
+          </select>
+        </label>
+        <PixelButton type="submit" variant="success" size="sm" :disabled="folderBusy || !addFolderId">+ Thêm</PixelButton>
+      </form>
+      <p v-if="folderError" class="alert" role="alert">{{ folderError }}</p>
     </section>
 
     <!-- ===== leaderboard ===== -->
@@ -444,5 +521,40 @@ async function refreshBoard() {
   text-decoration: underline;
   text-underline-offset: 4px;
   cursor: pointer;
+}
+.class-folders {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.class-folders li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--color-surface-sunken);
+  border: 2px solid var(--color-border-dim);
+}
+.class-folders .grow {
+  flex: 1 1 160px;
+}
+.add-folder .field {
+  min-width: 0;
+}
+/* a long folder name must not widen the card (a <select> is as wide as its longest option) */
+.add-folder select {
+  width: 100%;
+  min-width: 0;
+}
+.add-folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
 }
 </style>

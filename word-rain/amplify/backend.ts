@@ -50,7 +50,19 @@ for (const model of ['WordSet', 'Word', 'Folder', 'WordSetRevision', 'UserProfil
 const { tables } = backend.data.resources;
 const lessonTx = backend.data.addDynamoDbDataSource('LessonTxDataSource', tables['WordSet']);
 tables['WordSetRevision'].grantReadWriteData(lessonTx);
-// the schema's functions refer to the data source by name only: create it first
+
+// ---------- which classes a folder is for (data/resource.ts, note ◊◊) ----------
+// setFolderClasses writes the Folder table and reads Classroom (who owns each class).
+const folderClasses = backend.data.addDynamoDbDataSource('FolderClassesDataSource', tables['Folder']);
+tables['Classroom'].grantReadData(folderClasses);
+
+// the schema's functions refer to the data sources by name only: create them first
+const customSources = new Map([
+  ['LessonTxDataSource', lessonTx],
+  ['FolderClassesDataSource', folderClasses],
+]);
 for (const child of backend.data.node.findAll()) {
-  if (child instanceof CfnFunctionConfiguration && child.dataSourceName === 'LessonTxDataSource') child.node.addDependency(lessonTx);
+  if (!(child instanceof CfnFunctionConfiguration)) continue;
+  const source = customSources.get(child.dataSourceName);
+  if (source) child.node.addDependency(source);
 }

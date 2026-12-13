@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
  * only at deploy, so this test checks the lesson resolvers for what it
  * rejects. For a full check use `aws appsync evaluate-code` (word-rain/CLAUDE.md).
  */
-const DIR = join(__dirname, '../amplify/data/lessons');
+const DIRS = [join(__dirname, '../amplify/data/lessons'), join(__dirname, '../amplify/data/folders')];
 const RULES: Array<[RegExp, string]> = [
   [/\bfor\s*\((?![^)]*\bof\b)(?![^)]*\bin\b)/, 'for (;;) loop (use for…of)'],
   [/\+\+|--(?!>)/, '++ / -- (use x = x + 1)'],
@@ -17,12 +17,15 @@ const RULES: Array<[RegExp, string]> = [
   [/\bthrow\b/, 'throw (use util.error)'],
   [/\bclass\s+\w/, 'classes'],
   [/\bcontinue\b|\bbreak\b/, 'continue / break'],
+  [/\bdelete\s+\w/, 'the delete operator'],
+  [/^export\s+(?!function\s+(request|response)\b)/m, 'exports other than request/response'],
 ];
 
-describe('lesson resolvers use only what APPSYNC_JS accepts', () => {
-  for (const file of readdirSync(DIR).filter((f) => f.endsWith('.js'))) {
-    it(file, () => {
-      const code = readFileSync(join(DIR, file), 'utf8')
+describe('lesson and folder resolvers use only what APPSYNC_JS accepts', () => {
+  const files = DIRS.flatMap((dir) => readdirSync(dir).filter((f) => f.endsWith('.js')).map((f) => join(dir, f)));
+  for (const file of files) {
+    it(file.split(/[\\/]/).slice(-2).join('/'), () => {
+      const code = readFileSync(file, 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, '')
         .replace(/\/\/.*$/gm, '')
         .replace(/'(?:[^'\\]|\\.)*'/g, "''");

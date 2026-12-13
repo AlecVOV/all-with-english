@@ -7,6 +7,7 @@
  * keep following them. ?approve=1 (from the review page): approve after
  * saving ("Sửa rồi duyệt").
  */
+import { canSeeFolder } from '../../utils/folderAccess';
 import { ref, computed } from 'vue';
 import type { WordInput, Lesson } from '../../composables/useWordSets';
 import type { Folder } from '../../composables/useFolders';
@@ -17,6 +18,7 @@ const route = useRoute();
 const router = useRouter();
 const { getWordSetWithWords, updateWordSet, setLessonFolder } = useWordSets();
 const { listFolders } = useFolders();
+const { viewer, ready: viewerReady } = useLessonViewer();
 const { reviewLesson } = useLessonReview();
 const { isTeacher } = useTeacher();
 const { profile } = useProfile();
@@ -39,9 +41,14 @@ async function load() {
   loading.value = true;
   loadError.value = '';
   try {
-    const [{ wordSet, words }, list] = await Promise.all([getWordSetWithWords(wordSetId.value), listFolders().catch(() => [] as Folder[])]);
+    const [{ wordSet, words }, list] = await Promise.all([
+      getWordSetWithWords(wordSetId.value),
+      listFolders().catch(() => [] as Folder[]),
+      viewerReady(),
+    ]);
     lesson.value = wordSet;
-    folders.value = isTeacher.value ? list : [];
+    // round 9: the teacher's folders (community + their classes'), and always the lesson's own folder
+    folders.value = isTeacher.value ? list.filter((f) => f.id === wordSet.folderId || canSeeFolder(f, viewer.value)) : [];
     initialFolderId.value = wordSet.folderId ?? null;
     initialTitle.value = wordSet.title;
     previous.value = words.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning }));

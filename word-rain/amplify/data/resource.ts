@@ -15,8 +15,10 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
  * |  (writes)      | -                       | createLesson (pending), saveLesson | + review/restore/setFolder | same |
  * | Word (legacy)  | read                    | read                    | everything                  | everything   |
  * | WordSetRevision| read (no email/sub)     | read (no email/sub)     | read                        | read         |
- * | Folder         | read                    | read                    | everything (◊)              | everything   |
+ * | Folder         | read                    | read                    | everything but classIds (◊) | same         |
+ * |  (classIds)    | read                    | read                    | setFolderClasses: own classes (◊◊) | any class |
  * | Classroom      | read (to look up a code)| read                    | create; own: rest (†)       | everything   |
+ * |  (ownerEmail)  | -                       | -                       | read; own: rest             | everything   |
  * | GameResult     | create only             | -                       | read, delete their own (‡)  | read, delete |
  * | Assignment     | read                    | read                    | read, create; own: rest (†) | everything   |
  * | Battle         | read (+ subscribe)      | read                    | create; own: rest (†)       | everything   |
@@ -41,6 +43,17 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
  *     through setLessonFolder (teachers/admins). Deleting a folder first
  *     takes its lessons out; a lesson pointing to a missing folder counts as
  *     unfiled.
+ * (◊◊) Folder.classIds (round 9): the classes a folder is for. Empty or
+ *     missing = a community folder everyone sees; otherwise only students who
+ *     joined one of those classes (their device profile) see it, and the
+ *     teachers of those classes. Set only through setFolderClasses (field
+ *     rules keep createFolder/updateFolder from touching it): a teacher may
+ *     add or remove only their own classes (Classroom.owner == sub), and
+ *     classes of other teachers already on the folder stay; an admin sets
+ *     any list. Classes that no longer exist are dropped on the next change.
+ *     NOT A SECRET: guests can still read every Folder, WordSet and Word
+ *     through the API. Hiding a class folder from other students is done by
+ *     the app (app/utils/folderAccess.ts), to keep the home page tidy.
  * (†) owner is the teacher's Cognito `sub`. Only teachers may create (since
  *     sign-up is open, the owner rule no longer grants create: anyone signed
  *     in could otherwise make a class); the app sends its own sub as owner.
@@ -132,6 +145,17 @@ const schema = a.schema({
       description: a.string(),
       /** optional colour role for the card: info | success | warm | accent | danger */
       color: a.string(),
+      /** (◊◊) classes this folder is for; empty/missing = community. Written by setFolderClasses only. */
+      classIds: a
+        .id()
+        .array()
+        .authorization((allow) => [
+          allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
+          allow.authenticated().to(['read']),
+          // 'delete' is needed for deleteFolder (Amplify refuses to delete a row with a field the caller may not
+          // delete); it also lets updateFolder set the list to null, i.e. back to community (◊◊)
+          allow.groups(['teachers', 'admins']).to(['read', 'delete']),
+        ]),
       wordSets: a.hasMany('WordSet', 'folderId'),
     })
     .authorization((allow) => [
@@ -160,6 +184,16 @@ const schema = a.schema({
       /** short join code students type, e.g. "K7B2QX" */
       code: a.string().required(),
       owner: a.string(),
+      /**
+       * (round 9) the teacher's email, so an admin can tell whose class it is.
+       * Staff only: guests cannot read it. The app fills it in (creating a
+       * class, or when its teacher opens /teacher).
+       */
+      ownerEmail: a.string().authorization((allow) => [
+        allow.groups(['teachers']).to(['create', 'read']),
+        allow.owner().identityClaim('sub'),
+        allow.group('admins'),
+      ]),
       /** show the class's top 10 to students (§); off by default */
       showLeaderboard: a.boolean(),
       /** [{ name, points, rounds }], best first (§) */
@@ -392,6 +426,24 @@ const schema = a.schema({
     .returns(a.ref('WordSet'))
     .authorization((allow) => [allow.groups(['teachers', 'admins'])])
     .handler(a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/setLessonFolder.js' })),
+
+  // ---------- (◊◊) which classes a folder is for ----------
+
+  /**
+   * Teachers/admins: the classes a folder is for (empty list: community).
+   * A teacher's list is about their own classes only; the other teachers'
+   * classes on the folder are kept. Conditional on the list read in step 1.
+   */
+  setFolderClasses: a
+    .mutation()
+    .arguments({ folderId: a.id().required(), classIds: a.id().array().required() })
+    .returns(a.ref('Folder'))
+    .authorization((allow) => [allow.groups(['teachers', 'admins'])])
+    .handler([
+      a.handler.custom({ dataSource: 'FolderClassesDataSource', entry: './folders/loadFolder.js' }),
+      a.handler.custom({ dataSource: 'FolderClassesDataSource', entry: './folders/loadFolderClasses.js' }),
+      a.handler.custom({ dataSource: 'FolderClassesDataSource', entry: './folders/setFolderClasses.js' }),
+    ]),
 });
 
 export type Schema = ClientSchema<typeof schema>;

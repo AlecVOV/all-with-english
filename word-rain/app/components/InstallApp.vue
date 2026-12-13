@@ -6,15 +6,23 @@
  */
 import { computed, onMounted, ref } from 'vue';
 import { installPrompt } from '../plugins/pwa.client';
+import { isOldHost, NEW_ORIGIN } from '../utils/moveHouse';
 
 const standalone = ref(true);
 const ios = ref(false);
+/** round 9: on the old address, install from the new one instead (an app installed here stays on the old address) */
+const oldHost = ref(false);
 onMounted(() => {
+  oldHost.value = isOldHost(location.hostname);
   standalone.value =
     window.matchMedia('(display-mode: standalone)').matches || (navigator as unknown as { standalone?: boolean }).standalone === true;
   ios.value = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 });
 const show = computed(() => !standalone.value && (!!installPrompt.value || ios.value));
+
+function goInstall() {
+  location.href = `${NEW_ORIGIN}/`;
+}
 
 async function install() {
   const p = installPrompt.value;
@@ -26,7 +34,8 @@ async function install() {
 </script>
 
 <template>
-  <template v-if="show">
+  <PixelButton v-if="oldHost && !standalone" variant="info" @click="goInstall">⬇ Cài app (địa chỉ mới)</PixelButton>
+  <template v-else-if="show">
     <PixelButton v-if="installPrompt" variant="info" @click="install">⬇ Cài app</PixelButton>
     <template v-else>
       <button type="button" class="ios-btn" popovertarget="ios-install">⬇ Cài app</button>

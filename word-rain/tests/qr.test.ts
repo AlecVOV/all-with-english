@@ -8,8 +8,8 @@ function darkCells(path: string): Set<string> {
 
 describe('playLink', () => {
   it('joins origin and lesson id', () => {
-    expect(playLink('https://main.d2eu1mn2ux8xtn.amplifyapp.com', 'abc-123')).toBe(
-      'https://main.d2eu1mn2ux8xtn.amplifyapp.com/play/abc-123',
+    expect(playLink('https://word-rain.chilonthon.com', 'abc-123')).toBe(
+      'https://word-rain.chilonthon.com/play/abc-123',
     );
     expect(playLink('http://localhost:3000/', 'a b')).toBe('http://localhost:3000/play/a%20b');
   });
@@ -17,7 +17,7 @@ describe('playLink', () => {
 
 describe('makeQr', () => {
   it('encodes a real-length share link into a valid QR grid', async () => {
-    const link = playLink('https://main.d2eu1mn2ux8xtn.amplifyapp.com', '0f8fad5b-d9cb-469f-a165-70867728950e');
+    const link = playLink('https://word-rain.chilonthon.com', '0f8fad5b-d9cb-469f-a165-70867728950e');
     const { size, path } = await makeQr(link);
     // QR sizes are 17 + 4 × version
     expect((size - 17) % 4).toBe(0);

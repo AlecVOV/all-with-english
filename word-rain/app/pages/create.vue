@@ -4,6 +4,7 @@
  * waits for a teacher's approval ("Đang chờ duyệt") unless a teacher makes
  * it. Every save writes a revision on the server.
  */
+import { visibleFolders } from '../utils/folderAccess';
 import { computed, ref } from 'vue';
 import type { WordInput } from '../composables/useWordSets';
 import type { Folder } from '../composables/useFolders';
@@ -12,6 +13,7 @@ import { newRecordId } from '../utils/mutationBatch';
 
 const { createWordSet } = useWordSets();
 const { listFolders } = useFolders();
+const { viewer, ready: viewerReady } = useLessonViewer();
 const { isTeacher } = useTeacher();
 const { profile } = useProfile();
 const route = useRoute();
@@ -27,7 +29,9 @@ const pickerFolders = computed(() => (isTeacher.value ? folders.value : []));
 async function onSignedIn() {
   signedIn.value = true;
   try {
-    folders.value = await listFolders();
+    const [list] = await Promise.all([listFolders(), viewerReady()]);
+    // round 9: community folders + the teacher's own classes' (utils/folderAccess)
+    folders.value = visibleFolders(list, viewer.value);
   } catch {
     // no folders: the form just has no picker
   }

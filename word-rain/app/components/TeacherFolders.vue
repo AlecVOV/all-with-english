@@ -1,22 +1,45 @@
 <script setup lang="ts">
 /**
  * Teacher page: lesson folders. Create, rename, move up/down, delete (its
- * lessons go back to "Chưa xếp thư mục", never deleted), and pick several
- * lessons to move into a folder at once. The parent owns the lists; this
- * emits the new ones after each change.
+ * lessons go back to "Chưa xếp thư mục", never deleted), pick several
+ * lessons to move into a folder at once, and (round 9) give a folder to
+ * classes. The parent owns the lists (every folder and lesson); this shows
+ * what the viewer may see (utils/folderAccess) and emits the new full lists
+ * after each change.
  */
 import { computed, ref } from 'vue';
 import type { Folder } from '../composables/useFolders';
+import type { Classroom } from '../composables/useClassrooms';
 import { groupByFolder, moveFolder, nextFolderOrder, sortFolders, UNFILED_LABEL } from '../utils/folders';
+import { folderAudienceLabel, folderClassIds, isCommunityFolder, requestedClassIds, visibleFolders, visibleLessons, type Viewer } from '../utils/folderAccess';
 
 type Lesson = { id: string; title: string; folderId?: string | null; createdAt?: string | null };
 
-const props = defineProps<{ folders: Folder[]; lessons: Lesson[] }>();
+const props = defineProps<{
+  folders: Folder[];
+  lessons: Lesson[];
+  viewer: Viewer;
+  /** classes this account may give folders to: a teacher's own, every class for an admin */
+  classes: Classroom[];
+  /** classId → name, for the labels */
+  classNames: ReadonlyMap<string, string>;
+  /** the signed-in account's sub (to mark "your" classes for an admin) */
+  me?: string | null;
+}>();
 const emit = defineEmits<{ 'update:folders': [Folder[]]; 'update:lessons': [Lesson[]] }>();
 
 const api = useFolders();
-const sorted = computed(() => sortFolders(props.folders));
-const grouped = computed(() => groupByFolder(props.lessons, props.folders));
+/** community folders + the viewer's classes' (an admin: all) */
+const shown = computed(() => visibleFolders(props.folders, props.viewer));
+const sorted = computed(() => sortFolders(shown.value));
+const grouped = computed(() => groupByFolder(visibleLessons(props.lessons, props.folders, props.viewer), shown.value));
+const editable = computed(() => props.classes.map((c) => c.id));
+/** a class's label in the picker: an admin sees whose class it is */
+function classLabel(c: Classroom): string {
+  if (!props.viewer.admin) return c.name;
+  if (c.owner && c.owner === props.me) return `${c.name} (lớp của bạn)`;
+  return `${c.name} — ${c.ownerEmail || 'giáo viên chưa rõ'}`;
+}
 
 const busy = ref(false);
 const error = ref('');
@@ -92,6 +115,31 @@ function confirmDelete() {
   }, `Đã xoá thư mục “${f.title}”. Các bài trong đó chuyển về “${UNFILED_LABEL}”.`);
 }
 
+// ---------- classes of a folder (round 9) ----------
+const classesOpenId = ref<string | null>(null);
+const pickedClasses = ref<string[]>([]);
+
+function openClasses(f: Folder) {
+  if (classesOpenId.value === f.id) {
+    classesOpenId.value = null;
+    return;
+  }
+  classesOpenId.value = f.id;
+  pickedClasses.value = folderClassIds(f).filter((id) => editable.value.includes(id));
+}
+
+function saveClasses(f: Folder) {
+  const ids = requestedClassIds(f, editable.value, pickedClasses.value, props.viewer.admin);
+  void run(async () => {
+    const classIds = await api.setFolderClasses(f.id, ids);
+    emit('update:folders', props.folders.map((x) => (x.id === f.id ? { ...x, classIds } : x)));
+    classesOpenId.value = null;
+  }, `Đã lưu lớp cho thư mục “${f.title}”.`);
+}
+
+/** other teachers' classes on this folder (kept when this teacher saves) */
+const othersOn = (f: Folder) => folderClassIds(f).filter((id) => !editable.value.includes(id)).length;
+
 function moveLessons() {
   const ids = [...picked.value];
   if (!ids.length) return;
@@ -114,7 +162,10 @@ const lessonGroups = computed(() => [
 
 <template>
   <PixelPanel class="folders px-surface">
-    <p class="note">Thư mục gom các bài trên trang chủ (một cấp: thư mục → bài). Xoá thư mục không xoá bài nào.</p>
+    <p class="note">
+      Thư mục gom các bài trên trang chủ (một cấp: thư mục → bài). Xoá thư mục không xoá bài nào.
+      Thư mục chưa gán lớp là <strong>Cộng đồng</strong> (ai cũng thấy); gán cho lớp thì chỉ học sinh đã nhập mã lớp đó thấy.
+    </p>
 
     <form class="row" @submit.prevent="add">
       <PixelInput v-model="newTitle" label="Thư mục mới" placeholder="Ví dụ: Từ vựng lớp 9" maxlength="60" class="grow" />
@@ -130,13 +181,40 @@ const lessonGroups = computed(() => [
         </form>
         <template v-else>
           <span class="name">📁 {{ f.title }}</span>
+          <span class="audience" :class="{ community: isCommunityFolder(f) }">{{ folderAudienceLabel(f, classNames) }}</span>
           <span class="count">{{ grouped.folders.find((g) => g.folder.id === f.id)?.lessons.length ?? 0 }} bài</span>
           <span class="acts">
+            <PixelButton
+              size="sm"
+              variant="success"
+              :disabled="busy || !classes.length"
+              :aria-expanded="classesOpenId === f.id"
+              :title="classes.length ? undefined : 'Tạo lớp trước để gán thư mục cho lớp'"
+              @click="openClasses(f)"
+              >Lớp</PixelButton
+            >
             <PixelButton size="sm" :disabled="busy || i === 0" :aria-label="`Đưa ${f.title} lên`" @click="move(f, -1)">▲</PixelButton>
             <PixelButton size="sm" :disabled="busy || i === sorted.length - 1" :aria-label="`Đưa ${f.title} xuống`" @click="move(f, 1)">▼</PixelButton>
             <PixelButton size="sm" variant="info" :disabled="busy" @click="startRename(f)">Đổi tên</PixelButton>
             <PixelButton size="sm" variant="danger" :disabled="busy" @click="pendingDelete = f">Xoá</PixelButton>
           </span>
+          <form v-if="classesOpenId === f.id" class="class-pick" @submit.prevent="saveClasses(f)">
+            <fieldset>
+              <legend>Thư mục “{{ f.title }}” dành cho lớp</legend>
+              <label v-for="c in classes" :key="c.id" class="check">
+                <input v-model="pickedClasses" type="checkbox" :value="c.id" />
+                <span>{{ classLabel(c) }}</span>
+              </label>
+              <p class="hint">
+                Không chọn lớp nào = Cộng đồng.
+                <template v-if="!viewer.admin && othersOn(f)"> Thư mục còn gán cho {{ othersOn(f) }} lớp của giáo viên khác; các lớp đó được giữ nguyên.</template>
+              </p>
+            </fieldset>
+            <div class="row">
+              <PixelButton type="submit" variant="primary" size="sm" :disabled="busy">Lưu lớp</PixelButton>
+              <PixelButton size="sm" @click="classesOpenId = null">Huỷ</PixelButton>
+            </div>
+          </form>
         </template>
       </li>
     </ol>
@@ -217,6 +295,32 @@ const lessonGroups = computed(() => [
 }
 .count {
   color: var(--color-text-muted);
+}
+.audience {
+  padding: 0 var(--sp-2);
+  background: var(--color-fill-success);
+  color: var(--color-text-on-light);
+  font-size: var(--fs-sm);
+}
+.audience.community {
+  background: transparent;
+  color: var(--color-text-muted);
+  border: 2px solid var(--color-border-dim);
+}
+.class-pick {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.class-pick fieldset {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border: 2px solid var(--color-border-dim);
+}
+.hint {
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
 }
 .acts {
   display: flex;
