@@ -5,6 +5,7 @@ import { generateClassCode, normalizeClassCode } from './useClassrooms';
 import { dataAuth, useTeacher } from './useTeacher';
 import type { BattleQuestion, BattleStatus } from '../utils/battle';
 import { isFreshRoom, roomExpiresAt } from '../utils/rooms';
+import { createPoller } from '../utils/poller';
 
 /**
  * Live class battle over AppSync (see amplify/data/resource.ts ¶). The host
@@ -217,14 +218,12 @@ export function useBattle() {
   function watchBattle(id: string, onChange: (b: Battle) => void): () => void {
     let stopped = false;
     let sub: Unsub | null = null;
-    let poll: ReturnType<typeof setInterval> | null = null;
     let lastUpdate = '';
     const stop = () => {
       stopped = true;
       sub?.unsubscribe();
       sub = null;
-      if (poll) clearInterval(poll);
-      poll = null;
+      poller.stop();
     };
     const push = (b: Battle | null) => {
       if (stopped || !b) return;
@@ -235,13 +234,11 @@ export function useBattle() {
       // "ended" is final: nothing more to wait for (a screen left open would poll forever)
       if (b.status === 'ended') stop();
     };
-    const refresh = () => getBattle(id).then(push, () => {});
-    const startPolling = (ms: number) => {
-      if (stopped) return;
-      if (poll) clearInterval(poll);
-      poll = setInterval(refresh, ms);
-    };
-    void refresh();
+    const refresh = () => getBattle(id).then(push);
+    // backs off while reads fail (utils/poller.ts)
+    const poller = createPoller(refresh);
+    const startPolling = (ms: number) => !stopped && poller.every(ms);
+    void refresh().catch(() => {});
     startPolling(SAFETY_POLL_MS);
     void subscribe<{ onUpdateBattle: Battle }>(ON_BATTLE, { filter: { id: { eq: id } } }, (d) => push(d.onUpdateBattle), () => startPolling(FALLBACK_POLL_MS)).then((s) => {
       if (stopped) s?.unsubscribe();
@@ -261,7 +258,6 @@ export function useBattle() {
     let settling = false;
     let last: ReturnType<typeof setTimeout> | null = null;
     const subs: Unsub[] = [];
-    let poll: ReturnType<typeof setInterval> | null = null;
     const byId = new Map<string, BattlePlayer>();
     const emit = () => !stopped && onChange([...byId.values()]);
     const upsert = (p: BattlePlayer | null | undefined) => {
@@ -275,13 +271,11 @@ export function useBattle() {
       listPlayers(battleId).then((list) => {
         for (const p of list) upsert(p);
         emit();
-      }, () => {});
-    const startPolling = (ms: number) => {
-      if (stopped || settling) return;
-      if (poll) clearInterval(poll);
-      poll = setInterval(refresh, ms);
-    };
-    void refresh();
+      });
+    // backs off while reads fail (utils/poller.ts)
+    const poller = createPoller(refresh);
+    const startPolling = (ms: number) => !stopped && !settling && poller.every(ms);
+    void refresh().catch(() => {});
     startPolling(SAFETY_POLL_MS);
     const filter = { battleId: { eq: battleId } };
     const fail = () => startPolling(FALLBACK_POLL_MS);
@@ -297,8 +291,7 @@ export function useBattle() {
     }
     const quiet = () => {
       subs.splice(0).forEach((s) => s.unsubscribe());
-      if (poll) clearInterval(poll);
-      poll = null;
+      poller.stop();
     };
     const stop = () => {
       stopped = true;
@@ -312,7 +305,10 @@ export function useBattle() {
         quiet();
         last = setTimeout(() => {
           last = null;
-          if (!stopped) void refresh().then(() => (stopped = true));
+          if (!stopped) void refresh().then(
+            () => (stopped = true),
+            () => (stopped = true),
+          );
         }, SETTLE_MS);
       },
     });

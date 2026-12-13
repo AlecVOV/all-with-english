@@ -2,6 +2,7 @@ import { generateClient } from 'aws-amplify/data';
 import type { Schema } from '../../amplify/data/resource';
 import { newRecordId } from '../utils/mutationBatch';
 import { isFreshRoom, roomExpiresAt } from '../utils/rooms';
+import { createPoller } from '../utils/poller';
 import { HEARTS, type MatchRow } from '../utils/wordChain';
 import { generateClassCode, normalizeClassCode } from './useClassrooms';
 import { dataAuth } from './useTeacher';
@@ -136,15 +137,13 @@ export function useChainMatch() {
   function watchMatch(id: string, onChange: (row: MatchRow) => void): () => void {
     let stopped = false;
     let sub: { unsubscribe: () => void } | null = null;
-    let poll: ReturnType<typeof setInterval> | null = null;
     let lastTurnNo = -1;
     let lastStatus = '';
     const stop = () => {
       stopped = true;
       sub?.unsubscribe();
       sub = null;
-      if (poll) clearInterval(poll);
-      poll = null;
+      poller.stop();
     };
     const push = (row: MatchRow | null) => {
       if (stopped || !row) return;
@@ -156,13 +155,11 @@ export function useChainMatch() {
       // "ended" is final: stop, or a review screen left open keeps polling
       if (row.status === 'ended') stop();
     };
-    const refresh = () => getMatch(id).then(push, () => {});
-    const startPolling = (ms: number) => {
-      if (stopped) return;
-      if (poll) clearInterval(poll);
-      poll = setInterval(refresh, ms);
-    };
-    void refresh();
+    const refresh = () => getMatch(id).then(push);
+    // backs off while reads fail (utils/poller.ts)
+    const poller = createPoller(refresh);
+    const startPolling = (ms: number) => !stopped && poller.every(ms);
+    void refresh().catch(() => {});
     startPolling(SAFETY_POLL_MS);
     void dataAuth().then((auth) => {
       if (stopped) return;
