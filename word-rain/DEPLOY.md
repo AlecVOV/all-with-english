@@ -243,6 +243,25 @@ done
 (ngưỡng hiện ≥ $100 và ≥ 40%: nên hạ). Lệnh hạ ngưỡng anomaly, alarm ghi DynamoDB theo giờ và alarm uy tín SES
 (bounce/complaint): mục 3 của `docs/AUDIT-2026-12.md`.
 
+## Audit đợt 2 (2026-12): chống phá, chi phí có trần (cùng nhánh `fix/audit-backend`)
+
+Chi tiết và lệnh: `docs/AUDIT-2026-12.md`, mục "Đợt 2". Tóm tắt những gì deploy cùng nhánh này:
+- **Guard phía server** (`amplify/data/guards/*.js`, nối trong `backend.ts`): hàm APPSYNC_JS chạy **đầu tiên** trong pipeline
+  resolver của chính Amplify cho các model trò chơi. Amplify không cho khách (identity pool) gọi custom resolver
+  (`a.handler.custom` báo lỗi lúc synth), nên các kiểm tra nằm ở đây. Đổi tên model/field mà làm mất resolver được canh thì
+  build **dừng** ("audit guard: no resolver for …").
+- TTL: phòng chơi 6 giờ, `GameResult` 90 ngày, dòng đếm lượt lưu (bảng `UserProfile`, owner `__quota__`) 2 giờ.
+- GSI mới: `Assignment.classId`, `WordSet.createdBySub` (mỗi bảng một cái, cập nhật tại chỗ).
+- Quyền: giáo viên chỉ đọc/sửa lớp, bài giao, trận, thư mục **của mình**; admin tất cả. `Folder.owner`/`ownerEmail` mới.
+- Editor: tối đa 5 bài chờ duyệt, 30 lần lưu/giờ; sửa bài đang dùng thành **đề xuất** (`reviewSuggestion`).
+- User pool: `DeletionProtection: ACTIVE`.
+
+**Sau deploy:** thư mục cũ (không có owner) chỉ admin sửa được: vào `/teacher` → mục thư mục → "Giao cho" để giao từng thư mục
+cho giáo viên. Kiểm GSI/TTL bằng lệnh ở mục "Audit 2026-12" bên dưới, thêm `Assignment`, `WordSet`, `GameResult`, `UserProfile`.
+
+**Bản web cũ đang mở lúc deploy:** vào trận battle/nối từ, gửi kết quả lượt chơi sẽ bị từ chối (thiếu `expiresAt`) cho tới khi
+tải lại trang; học sinh mở lại app là có bản mới (service worker tải trang mới ở lần mở sau).
+
 ## Khôi phục dữ liệu bị xoá / sửa nhầm (Point-in-time recovery)
 
 Từ round 2 (`amplify/backend.ts`), các bảng `WordSet`, `Word`, `Classroom`, `GameResult` bật **point-in-time recovery (PITR)**: DynamoDB tự sao lưu liên tục, khôi phục được về **bất kỳ giây nào trong 35 ngày gần nhất**. Phí tính theo dung lượng bảng (vài KB) → gần 0. Chỉ có hiệu lực sau khi nhánh có thay đổi này được merge vào `main` và deploy xong.

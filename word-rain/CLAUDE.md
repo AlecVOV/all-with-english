@@ -145,6 +145,14 @@ Luồng sử dụng chính:
 > - **Kích thước bài**: danh sách từ ≤ 150 KB (`LESSON_MAX_BYTES`, `itemsBytes` ở app; `MAX_ITEMS_BYTES` lặp lại trong từng resolver), revision ≤ 360 KB.
 > - `readJson(store, key, fallback)` trả `fallback` khi giá trị lưu sai kiểu so với `fallback` (mảng/đối tượng/kiểu nguyên thuỷ); `fallback` null thì nhận mọi giá trị.
 
+> **Cập nhật audit đợt 2 (2026-12):**
+> - **Khách không gọi được custom resolver** (Amplify: "identityPool-based auth … is not supported with a.handler.custom"). Kiểm tra dữ liệu khách ghi nằm ở **guard** `amplify/data/guards/*.js`, chèn đầu pipeline resolver model trong `backend.ts` (`GUARDED`). Thêm field khách được ghi → thêm vào danh sách `only(...)` và kiểm khoảng giá trị trong `modelGuard.js`, nếu không guard sẽ từ chối. Guard không đổi dữ liệu, chỉ chặn.
+> - Khách: không `list*` các bảng lớp/phòng/người chơi/kết quả/bài giao (chỉ truy vấn index theo mã/lớp/trận), không subscribe `onCreate*` phòng, chỉ subscribe một phòng (filter `id`/`battleId`).
+> - Phòng sống 6 giờ (`utils/rooms.ts`, `isFreshRoom`), kết quả 90 ngày (`RESULT_DAYS`, `resultWindowStart`): app không trông vào việc TTL đã xoá.
+> - Chủ sở hữu: `Folder.owner` (giáo viên tạo; thư mục cũ không owner = chỉ admin; admin "Giao cho"); xếp bài chỉ vào/ra thư mục của mình (`loadFolders.js`). Lớp/bài giao/trận: giáo viên chỉ thấy của mình (rule owner), admin lọc theo email.
+> - Editor: ≤ 5 bài `pending` (GSI `wordSetsByCreatedBySub`, `countPending.js`), ≤ 30 lần lưu/giờ (dòng `quota#<sub>#<giờ>` trong bảng `UserProfile`, owner `__quota__`). Sửa bài không phải của mình đang chờ/bị từ chối → **đề xuất** (`suggestionId`, revision `suggest`; giáo viên `reviewSuggestion` apply/discard).
+> - Polling đi qua `utils/poller.ts` (giãn gấp đôi khi lỗi, tối đa 60 s). `plugins/apiGuard.client.ts`: AppSync trả 401/403 liên tiếp (kill switch) → màn bảo trì, chặn request tại máy.
+
 ### 3.3 Flashcard Review
 - Chọn 1 bài đã lưu → vào chế độ flashcard.
 - Hiển thị từng thẻ: mặt trước là từ, bấm/chạm để lật sang mặt sau là nghĩa (hoặc ngược lại).
