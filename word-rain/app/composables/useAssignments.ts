@@ -31,6 +31,15 @@ const LIST = /* GraphQL */ `
     }
   }
 `;
+/** (audit 1.4) one class's assignments through the classId index (players may not list every assignment) */
+const BY_CLASS = /* GraphQL */ `
+  query AssignmentsByClass($classId: ID!, $limit: Int, $nextToken: String) {
+    assignmentsByClass(classId: $classId, limit: $limit, nextToken: $nextToken) {
+      items { ${FIELDS} }
+      nextToken
+    }
+  }
+`;
 const CREATE = /* GraphQL */ `
   mutation CreateAssignment($input: CreateAssignmentInput!) {
     createAssignment(input: $input) { ${FIELDS} }
@@ -60,18 +69,24 @@ export function useAssignments() {
   /** One class's assignments (students), or every one the teacher may read. */
   async function listAssignments(classId?: string): Promise<Assignment[]> {
     const auth = await dataAuth();
-    const filter = classId ? { classId: { eq: classId } } : undefined;
+    type Page = { items: Assignment[]; nextToken: string | null };
     const all: Assignment[] = [];
     let nextToken: string | null = null;
     do {
-      let res: { data: { listAssignments: { items: Assignment[]; nextToken: string | null } } };
+      let page: Page;
       try {
-        res = (await client.graphql({ query: LIST, variables: { filter, limit: 1000, nextToken }, ...auth })) as typeof res;
+        if (classId) {
+          const res = (await client.graphql({ query: BY_CLASS, variables: { classId, limit: 100, nextToken }, ...auth })) as { data: { assignmentsByClass: Page } };
+          page = res.data.assignmentsByClass;
+        } else {
+          const res = (await client.graphql({ query: LIST, variables: { limit: 1000, nextToken }, ...auth })) as { data: { listAssignments: Page } };
+          page = res.data.listAssignments;
+        }
       } catch (e) {
         throw new Error(`Không tải được bài được giao (${messageOf(e)})`);
       }
-      all.push(...res.data.listAssignments.items);
-      nextToken = res.data.listAssignments.nextToken;
+      all.push(...page.items);
+      nextToken = page.nextToken;
     } while (nextToken);
     return sortAssignments(all);
   }

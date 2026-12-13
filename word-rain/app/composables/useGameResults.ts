@@ -105,7 +105,12 @@ export interface RoundSummary {
 export const NAME_MAX = 40;
 
 /** What goes into the row, for the active class; "(không tên)" when the student left the name empty. */
-export function resultInput(round: RoundSummary, profile: StudentProfile, id = newRecordId()) {
+/** (audit 1.3) results are kept 90 days: DynamoDB TTL deletes them after expiresAt (checked by the server) */
+export const RESULT_DAYS = 90;
+/** the server refuses more missed words than this (amplify/data/guards/modelGuard.js) */
+const MAX_MISSED = 200;
+
+export function resultInput(round: RoundSummary, profile: StudentProfile, id = newRecordId(), nowMs: number = Date.now()) {
   const name = profile.name.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX);
   const cls = activeClass(profile);
   return {
@@ -120,9 +125,10 @@ export function resultInput(round: RoundSummary, profile: StudentProfile, id = n
     points: round.points,
     cleared: round.cleared,
     misses: round.misses,
-    seconds: round.seconds,
+    seconds: Math.min(86400, Math.max(0, Math.round(round.seconds))),
     completed: round.completed,
-    missedWordIds: round.missedIds,
+    missedWordIds: [...new Set(round.missedIds)].slice(0, MAX_MISSED),
+    expiresAt: Math.floor(nowMs / 1000) + RESULT_DAYS * 86400,
   };
 }
 

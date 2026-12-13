@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
  * only at deploy, so this test checks the lesson resolvers for what it
  * rejects. For a full check use `aws appsync evaluate-code` (word-rain/CLAUDE.md).
  */
-const DIRS = [join(__dirname, '../amplify/data/lessons'), join(__dirname, '../amplify/data/folders')];
+const DIRS = [join(__dirname, '../amplify/data/lessons'), join(__dirname, '../amplify/data/folders'), join(__dirname, '../amplify/data/guards')];
 const RULES: Array<[RegExp, string]> = [
   [/\bfor\s*\((?![^)]*\bof\b)(?![^)]*\bin\b)/, 'for (;;) loop (use for…of)'],
   [/\+\+|--(?!>)/, '++ / -- (use x = x + 1)'],

@@ -210,7 +210,8 @@ const schema = a.schema({
     // (audit C2) look a typed code up with a Query, not a scan of every class
     .secondaryIndexes((index) => [index('code').queryField('classroomsByCode')])
     .authorization((allow) => [
-      allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
+      // (audit 1.4) no 'listen' (would stream every new class code); listClassrooms is refused to players by the model guard
+      allow.guest().to(['get', 'list']), allow.authenticated('identityPool').to(['get', 'list']),
       allow.authenticated().to(['read']),
       allow.groups(['teachers']).to(['create']),
       allow.owner().identityClaim('sub').to(['read', 'update', 'delete']),
@@ -229,8 +230,10 @@ const schema = a.schema({
       note: a.string(),
       owner: a.string(),
     })
+    // (audit 1.4) a class's assignments with a Query; listAssignments is refused to players by the model guard
+    .secondaryIndexes((index) => [index('classId').queryField('assignmentsByClass')])
     .authorization((allow) => [
-      allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
+      allow.guest().to(['get', 'list']), allow.authenticated('identityPool').to(['get', 'list']),
       allow.authenticated().to(['read']),
       allow.groups(['teachers']).to(['read', 'create']),
       allow.owner().identityClaim('sub').to(['read', 'update', 'delete']),
@@ -261,7 +264,8 @@ const schema = a.schema({
     // (audit C2) find a room by its code with a Query, not a scan
     .secondaryIndexes((index) => [index('code').queryField('battlesByCode')])
     .authorization((allow) => [
-      allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
+      // the model guard limits players to one room by code / one battle's subscription (amplify/data/guards)
+      allow.guest().to(['get', 'list', 'listen']), allow.authenticated('identityPool').to(['get', 'list', 'listen']),
       allow.authenticated().to(['read']),
       allow.groups(['teachers']).to(['create']),
       allow.owner().identityClaim('sub').to(['read', 'update', 'delete']),
@@ -287,7 +291,8 @@ const schema = a.schema({
     // (audit C1) a battle's players with a Query on battleId, not a scan of every battle's players
     .secondaryIndexes((index) => [index('battleId').queryField('playersByBattle')])
     .authorization((allow) => [
-      allow.guest().to(['create', 'read', 'update']), allow.authenticated('identityPool').to(['create', 'read', 'update']),
+      // writes and subscriptions are checked by the model guard and the player guard (amplify/data/guards)
+      allow.guest().to(['create', 'update', 'get', 'list', 'listen']), allow.authenticated('identityPool').to(['create', 'update', 'get', 'list', 'listen']),
       allow.groups(['teachers', 'admins']).to(['read', 'delete']),
     ]),
 
@@ -322,7 +327,8 @@ const schema = a.schema({
     // (audit C2) find a room by its code with a Query, not a scan
     .secondaryIndexes((index) => [index('code').queryField('chainMatchesByCode')])
     .authorization((allow) => [
-      allow.guest().to(['create', 'read', 'update']), allow.authenticated('identityPool').to(['create', 'read', 'update']),
+      // writes and subscriptions are checked by the model guard (amplify/data/guards)
+      allow.guest().to(['create', 'update', 'get', 'list', 'listen']), allow.authenticated('identityPool').to(['create', 'update', 'get', 'list', 'listen']),
       allow.groups(['teachers', 'admins']),
     ]),
 
@@ -343,6 +349,8 @@ const schema = a.schema({
       seconds: a.integer().required(),
       completed: a.boolean().required(),
       missedWordIds: a.string().array(),
+      /** (audit 1.3) epoch seconds, about 90 days after the round; DynamoDB TTL deletes the row (checked by the model guard) */
+      expiresAt: a.timestamp(),
     })
     // (audit C4) a teacher reads their classes' results with a Query on teacher, not a scan of every result
     .secondaryIndexes((index) => [index('teacher').queryField('resultsByTeacher')])

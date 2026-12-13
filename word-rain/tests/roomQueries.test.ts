@@ -66,7 +66,8 @@ describe('battle players (C1)', () => {
 
 describe('finding a room by its code (C2)', () => {
   it('a battle: through the code index, skipping ended rooms', async () => {
-    api.rows.battlesByCode = [{ id: 'b2', code: 'ABCDEF', status: 'lobby' }];
+    const soon = Math.floor(Date.now() / 1000) + 3600;
+    api.rows.battlesByCode = [{ id: 'b2', code: 'ABCDEF', status: 'lobby', expiresAt: soon }];
     const b = await useBattle().findBattleByCode('abc-def');
     expect(b?.id).toBe('b2');
     expect(api.calls).toEqual([{ op: 'battlesByCode', variables: { code: 'ABCDEF', filter: { status: { ne: 'ended' } }, limit: 100, nextToken: null } }]);
@@ -79,10 +80,21 @@ describe('finding a room by its code (C2)', () => {
   });
 
   it('a word-chain room: through the code index, waiting rooms only', async () => {
-    api.rows.chainMatchesByCode = [{ id: 'm1', code: 'ABCDEF', status: 'waiting' }];
+    api.rows.chainMatchesByCode = [{ id: 'm1', code: 'ABCDEF', status: 'waiting', expiresAt: Math.floor(Date.now() / 1000) + 3600 }];
     const m = await useChainMatch().findOpenMatch('abcdef');
     expect(m?.id).toBe('m1');
     expect(api.calls).toEqual([{ op: 'chainMatchesByCode', variables: { code: 'ABCDEF', filter: { status: { eq: 'waiting' } }, limit: 100, nextToken: null } }]);
+  });
+
+  it('an expired room is skipped even if TTL has not deleted it yet (audit 1.2)', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    api.rows.battlesByCode = [
+      { id: 'old', code: 'ABCDEF', status: 'lobby', expiresAt: now - 60 },
+      { id: 'legacy', code: 'ABCDEF', status: 'lobby', createdAt: new Date(Date.now() - 7 * 3600_000).toISOString() },
+    ];
+    expect(await useBattle().findBattleByCode('ABCDEF')).toBeNull();
+    api.rows.battlesByCode.push({ id: 'recent', code: 'ABCDEF', status: 'lobby', createdAt: new Date(Date.now() - 3600_000).toISOString() });
+    expect((await useBattle().findBattleByCode('ABCDEF'))?.id).toBe('recent');
   });
 
   it('a malformed code is not looked up', async () => {
@@ -93,9 +105,9 @@ describe('finding a room by its code (C2)', () => {
 });
 
 describe('room rows expire (C3)', () => {
-  it('roomExpiresAt is epoch seconds, two days ahead', () => {
-    expect(roomExpiresAt(Date.UTC(2026, 11, 14, 0, 0, 0, 999))).toBe(Date.UTC(2026, 11, 16) / 1000);
-    expect(ROOM_TTL_SECONDS).toBe(172_800);
+  it('roomExpiresAt is epoch seconds, six hours ahead (audit 1.2: rooms do not outlive the lesson)', () => {
+    expect(roomExpiresAt(Date.UTC(2026, 11, 14, 0, 0, 0, 999))).toBe(Date.UTC(2026, 11, 14, 6) / 1000);
+    expect(ROOM_TTL_SECONDS).toBe(21_600);
   });
 
   it('a battle and its players are made with expiresAt', async () => {

@@ -13,6 +13,26 @@ export const util = {
     throw new AppSyncError(message, type);
   },
   autoId: () => `rev-${++ids}`,
-  time: { nowISO8601: () => '2026-12-13T08:00:00.000Z' },
+  time: {
+    nowISO8601: () => NOW_ISO,
+    nowEpochSeconds: () => Math.floor(Date.parse(NOW_ISO) / 1000),
+    nowEpochMilliSeconds: () => Date.parse(NOW_ISO),
+    /** only the format the resolvers use: yyyyMMddHH (UTC) */
+    nowFormatted: (_format: string, _zone?: string) => NOW_ISO.slice(0, 13).replace(/[-T]/g, ''),
+    parseISO8601ToEpochMilliSeconds: (iso: string) => Date.parse(iso),
+    epochMilliSecondsToISO8601: (ms: number) => new Date(ms).toISOString(),
+  },
   dynamodb: { toMapValues: <T>(v: T): T => v },
+  transform: { toSubscriptionFilter: <T>(v: T): T => v },
+};
+
+/** the fixed "now" of every resolver test */
+export const NOW_ISO = '2026-12-13T08:00:00.000Z';
+
+/** subscription filters set by a resolver (extensions.setSubscriptionFilter), for the tests to read */
+export const extensions = {
+  filters: [] as unknown[],
+  setSubscriptionFilter(f: unknown) {
+    extensions.filters.push(f);
+  },
 };

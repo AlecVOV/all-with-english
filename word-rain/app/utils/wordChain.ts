@@ -301,6 +301,8 @@ export interface MatchRow {
   seconds: number;
   wordSetId?: string | null;
   winner?: string | null;
+  expiresAt?: number | null;
+  createdAt?: string | null;
   updatedAt?: string | null;
 }
 

@@ -1,7 +1,7 @@
 import { generateClient } from 'aws-amplify/data';
 import type { Schema } from '../../amplify/data/resource';
 import { newRecordId } from '../utils/mutationBatch';
-import { roomExpiresAt } from '../utils/rooms';
+import { isFreshRoom, roomExpiresAt } from '../utils/rooms';
 import { HEARTS, type MatchRow } from '../utils/wordChain';
 import { generateClassCode, normalizeClassCode } from './useClassrooms';
 import { dataAuth } from './useTeacher';
@@ -17,7 +17,7 @@ import { dataAuth } from './useTeacher';
  */
 const client = generateClient<Schema>();
 
-const F = 'id code nameA nameB status chain turn turnNo deadline heartsA heartsB scoreA scoreB seconds wordSetId winner createdAt updatedAt';
+const F = 'id code nameA nameB status chain turn turnNo deadline heartsA heartsB scoreA scoreB seconds wordSetId winner expiresAt createdAt updatedAt';
 const GET = `query GetChainMatch($id: ID!) { getChainMatch(id: $id) { ${F} } }`;
 /** rooms with a code, through the code index (listChainMatches with a filter scanned every room) */
 const BY_CODE = `query ChainMatchesByCode($code: String!, $filter: ModelChainMatchFilterInput, $limit: Int, $nextToken: String) {
@@ -69,7 +69,9 @@ export function useChainMatch() {
         limit: 100,
         nextToken,
       });
-      if (d.chainMatchesByCode.items[0]) return d.chainMatchesByCode.items[0];
+      // TTL deletes late: an expired room is not a room any more
+      const found = d.chainMatchesByCode.items.find((m) => isFreshRoom(m));
+      if (found) return found;
       nextToken = d.chainMatchesByCode.nextToken;
     } while (nextToken);
     return null;

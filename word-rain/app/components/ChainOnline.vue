@@ -6,6 +6,7 @@
  * loses a heart) and reported. A missed turn is penalised by whichever device
  * notices first (conditional write on turnNo).
  */
+import { ROOM_NOT_KEPT } from '../utils/rooms';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { lookupWord } from '../utils/dictionary';
 import { browserStore } from '../utils/localStore';
@@ -381,6 +382,7 @@ onBeforeUnmount(() => {
         <PixelPanel tone="accent" class="over" role="status">
           <p class="over-head font-arcade" :class="{ win: state.winner === me }">{{ state.winner === me ? 'YOU WIN!' : 'GAME OVER' }}</p>
           <p>{{ state.winner ? `${names[state.winner]} thắng` : 'Hết ván' }} · chuỗi {{ state.chain.length }} từ · em được <strong>{{ state.scores[me] }}</strong> điểm.</p>
+          <p class="not-kept">{{ ROOM_NOT_KEPT }}</p>
           <PixelButton variant="primary" @click="leave">Ván mới</PixelButton>
         </PixelPanel>
         <p v-if="notice" class="notice" role="status">{{ notice }}</p>
@@ -394,6 +396,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.not-kept {
+  color: var(--color-text-muted);
+}
 .online {
   display: flex;
   flex-direction: column;

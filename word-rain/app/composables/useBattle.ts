@@ -4,7 +4,7 @@ import { newRecordId, runOne, type MutationResult } from '../utils/mutationBatch
 import { generateClassCode, normalizeClassCode } from './useClassrooms';
 import { dataAuth, useTeacher } from './useTeacher';
 import type { BattleQuestion, BattleStatus } from '../utils/battle';
-import { roomExpiresAt } from '../utils/rooms';
+import { isFreshRoom, roomExpiresAt } from '../utils/rooms';
 
 /**
  * Live class battle over AppSync (see amplify/data/resource.ts ¶). The host
@@ -32,6 +32,8 @@ export interface Battle {
   questions: unknown;
   bossHp?: number | null;
   owner?: string | null;
+  expiresAt?: number | null;
+  createdAt?: string | null;
   updatedAt?: string | null;
 }
 
@@ -47,7 +49,7 @@ export interface BattlePlayer {
   updatedAt?: string | null;
 }
 
-const B = 'id code wordSetId title classId status questionIndex questionCount seconds questions bossHp owner createdAt updatedAt';
+const B = 'id code wordSetId title classId status questionIndex questionCount seconds questions bossHp owner expiresAt createdAt updatedAt';
 const P = 'id battleId name score hits answeredIndex lastCorrect lastPoints createdAt updatedAt';
 
 const GET_BATTLE = `query GetBattle($id: ID!) { getBattle(id: $id) { ${B} } }`;
@@ -142,7 +144,8 @@ export function useBattle() {
         limit: 100,
         nextToken,
       });
-      const found = d.battlesByCode.items[0];
+      // TTL deletes late: an expired room is not a room any more
+      const found = d.battlesByCode.items.find((b) => isFreshRoom(b));
       if (found) return found;
       nextToken = d.battlesByCode.nextToken;
     } while (nextToken);

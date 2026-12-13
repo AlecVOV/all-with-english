@@ -181,4 +181,16 @@ describe('student profile', () => {
     expect(row).toMatchObject({ classId: 'c-1', teacher: 'sub-teacher', studentName: 'Minh Anh' });
     expect(resultInput(round() as never, { ...profile, activeClassId: null }, 'id-2')).toMatchObject({ classId: null, teacher: null });
   });
+
+  it('a result expires 90 days later and stays within what the server accepts (audit 1.3, 1.5)', async () => {
+    const { resultInput, RESULT_DAYS } = await load();
+    const now = Date.UTC(2026, 11, 14);
+    const many = Array.from({ length: 500 }, (_, i) => `w${i % 300}`);
+    const row = resultInput({ ...(round() as object), missedIds: many, seconds: 999999.4 } as never, profile, 'id-3', now);
+    expect(row.expiresAt).toBe(now / 1000 + RESULT_DAYS * 86400);
+    expect(RESULT_DAYS).toBe(90);
+    expect(row.missedWordIds).toHaveLength(200);
+    expect(new Set(row.missedWordIds).size).toBe(200);
+    expect(row.seconds).toBe(86400);
+  });
 });

@@ -1,6 +1,7 @@
 import { defineBackend } from '@aws-amplify/backend';
 import { Stack } from 'aws-cdk-lib';
-import { CfnFunctionConfiguration } from 'aws-cdk-lib/aws-appsync';
+import { CfnFunctionConfiguration, CfnResolver } from 'aws-cdk-lib/aws-appsync';
+import { readFileSync } from 'node:fs';
 import { auth } from './auth/resource';
 import { data } from './data/resource';
 
@@ -44,7 +45,7 @@ for (const model of ['WordSet', 'Word', 'Folder', 'WordSetRevision', 'UserProfil
 // (audit C3) ...and DynamoDB deletes them by itself, free of charge, some time
 // after their expiresAt (epoch seconds the app sets when it makes the row,
 // app/utils/rooms.ts). Rows without expiresAt (older apps) are kept.
-for (const model of ['Battle', 'BattlePlayer', 'ChainMatch']) {
+for (const model of ['Battle', 'BattlePlayer', 'ChainMatch', 'GameResult']) {
   amplifyDynamoDbTables[model].timeToLiveAttribute = { attributeName: 'expiresAt', enabled: true };
 }
 
@@ -72,3 +73,75 @@ for (const child of backend.data.node.findAll()) {
   const source = customSources.get(child.dataSourceName);
   if (source) child.node.addDependency(source);
 }
+
+// ---------- (audit 1.2–1.5) server-side checks in front of the game models ----------
+// Guests reach AppSync through the identity pool, and Amplify does not let them
+// call custom resolvers. So the checks are APPSYNC_JS functions put FIRST in
+// the pipeline of Amplify's own model resolvers (data/guards/*.js): AppSync
+// runs them before Amplify's auth and write steps, whatever the client.
+const guardCode = (file: string) => readFileSync(new URL(`./data/guards/${file}`, import.meta.url), 'utf8');
+const dataStack = Stack.of(lessonTx);
+const apiId = backend.data.resources.graphqlApi.apiId;
+const guardSources = {
+  none: backend.data.addNoneDataSource('GuardDataSource'),
+  player: backend.data.addDynamoDbDataSource('PlayerGuardDataSource', tables['BattlePlayer']),
+  result: backend.data.addDynamoDbDataSource('ResultGuardDataSource', tables['Classroom']),
+};
+const guardFn = (name: string, source: keyof typeof guardSources, file: string) => {
+  const ds = guardSources[source];
+  const fn = new CfnFunctionConfiguration(dataStack, name, {
+    apiId,
+    name,
+    dataSourceName: ds.name,
+    runtime: { name: 'APPSYNC_JS', runtimeVersion: '1.0.0' },
+    code: guardCode(file),
+  });
+  fn.node.addDependency(ds);
+  return fn;
+};
+const modelGuard = guardFn('ModelGuard', 'none', 'modelGuard.js');
+const playerGuard = guardFn('PlayerGuard', 'player', 'playerGuard.js');
+const resultGuard = guardFn('ResultGuard', 'result', 'resultGuard.js');
+
+/** "Type.field" → the guards that run first, in order */
+const GUARDED: Record<string, CfnFunctionConfiguration[]> = {
+  'Mutation.createBattle': [modelGuard],
+  'Mutation.createBattlePlayer': [modelGuard],
+  'Mutation.updateBattlePlayer': [modelGuard, playerGuard],
+  'Mutation.createChainMatch': [modelGuard],
+  'Mutation.updateChainMatch': [modelGuard],
+  'Mutation.createGameResult': [modelGuard, resultGuard],
+  'Query.listClassrooms': [modelGuard],
+  'Query.listBattles': [modelGuard],
+  'Query.listChainMatches': [modelGuard],
+  'Query.listBattlePlayers': [modelGuard],
+  'Query.listGameResults': [modelGuard],
+  'Query.listAssignments': [modelGuard],
+  'Query.classroomsByCode': [modelGuard],
+  'Query.battlesByCode': [modelGuard],
+  'Query.chainMatchesByCode': [modelGuard],
+  'Query.assignmentsByClass': [modelGuard],
+  'Subscription.onCreateBattle': [modelGuard],
+  'Subscription.onUpdateBattle': [modelGuard],
+  'Subscription.onDeleteBattle': [modelGuard],
+  'Subscription.onCreateBattlePlayer': [modelGuard],
+  'Subscription.onUpdateBattlePlayer': [modelGuard],
+  'Subscription.onDeleteBattlePlayer': [modelGuard],
+  'Subscription.onCreateChainMatch': [modelGuard],
+  'Subscription.onUpdateChainMatch': [modelGuard],
+  'Subscription.onDeleteChainMatch': [modelGuard],
+};
+const guarded = new Set<string>();
+for (const child of backend.data.node.findAll()) {
+  if (!(child instanceof CfnResolver)) continue;
+  const key = `${child.typeName}.${child.fieldName}`;
+  const guards = GUARDED[key];
+  if (!guards) continue;
+  const config = child.pipelineConfig as CfnResolver.PipelineConfigProperty | undefined;
+  if (!config?.functions) throw new Error(`audit guard: ${key} is not a pipeline resolver`);
+  child.pipelineConfig = { functions: [...guards.map((g) => g.attrFunctionId), ...(config.functions as string[])] };
+  guarded.add(key);
+}
+// a renamed field would silently lose its guard: fail the build instead
+const missing = Object.keys(GUARDED).filter((k) => !guarded.has(k));
+if (missing.length) throw new Error(`audit guard: no resolver for ${missing.join(', ')}`);
