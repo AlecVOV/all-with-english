@@ -24,9 +24,12 @@ vi.mock('aws-amplify/data', () => ({
         api.calls.push('getBattle');
         return Promise.resolve({ data: { getBattle: api.battle } });
       }
-      if (q.includes('listBattlePlayers')) {
-        api.calls.push('listBattlePlayers');
-        return Promise.resolve({ data: { listBattlePlayers: { items: api.players, nextToken: null } } });
+      // the players of a battle: a filtered list call today, the battleId index once the backend PR is in
+      for (const op of ['listBattlePlayers', 'playersByBattle']) {
+        if (q.includes(op)) {
+          api.calls.push('listBattlePlayers');
+          return Promise.resolve({ data: { [op]: { items: api.players, nextToken: null } } });
+        }
       }
       if (q.includes('getChainMatch')) {
         api.calls.push('getChainMatch');
