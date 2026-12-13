@@ -337,6 +337,8 @@ const schema = a.schema({
       completed: a.boolean().required(),
       missedWordIds: a.string().array(),
     })
+    // (audit C4) a teacher reads their classes' results with a Query on teacher, not a scan of every result
+    .secondaryIndexes((index) => [index('teacher').queryField('resultsByTeacher')])
     .authorization((allow) => [
       allow.guest().to(['create']), allow.authenticated('identityPool').to(['create']),
       allow.ownerDefinedIn('teacher').identityClaim('sub').to(['read', 'delete']),

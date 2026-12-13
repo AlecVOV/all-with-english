@@ -5,6 +5,7 @@ const api = vi.hoisted(() => ({
   calls: [] as Array<{ query: string; variables: any; authMode?: string }>,
   failCreates: 0,
   signedIn: false,
+  groups: ['teachers'] as string[],
 }));
 
 vi.mock('aws-amplify/data', () => ({
@@ -19,6 +20,13 @@ vi.mock('aws-amplify/data', () => ({
         api.rows.push(req.variables.input);
         return { data: { createGameResult: { id: req.variables.input.id } } };
       }
+      if (req.query.includes('resultsByTeacher')) {
+        // the teacher index: only that teacher's rows, two per page
+        const mine = api.rows.filter((r) => r.teacher === req.variables.teacher);
+        const start = req.variables.nextToken ? Number(req.variables.nextToken) : 0;
+        const items = mine.slice(start, start + 2);
+        return { data: { resultsByTeacher: { items, nextToken: start + 2 < mine.length ? String(start + 2) : null } } };
+      }
       if (req.query.includes('listGameResults')) {
         const start = req.variables.nextToken ? Number(req.variables.nextToken) : 0;
         const items = api.rows.slice(start, start + 2);
@@ -30,7 +38,7 @@ vi.mock('aws-amplify/data', () => ({
 }));
 vi.mock('aws-amplify/auth', () => ({
   fetchAuthSession: vi.fn(async () => ({
-    tokens: api.signedIn ? { idToken: { payload: { sub: 't-1', 'cognito:groups': ['teachers'] } } } : undefined,
+    tokens: api.signedIn ? { idToken: { payload: { sub: 't-1', 'cognito:groups': api.groups } } } : undefined,
   })),
   signIn: vi.fn(),
   confirmSignIn: vi.fn(),
@@ -67,6 +75,7 @@ beforeEach(() => {
   api.calls = [];
   api.failCreates = 0;
   api.signedIn = false;
+  api.groups = ['teachers'];
 });
 
 async function load() {
@@ -118,13 +127,25 @@ describe('saveRound', () => {
 });
 
 describe('listResults', () => {
-  it('reads every page as the signed-in teacher', async () => {
+  it('reads every page as the signed-in teacher, through the teacher index (audit C4)', async () => {
     api.signedIn = true;
-    api.rows = [1, 2, 3, 4, 5].map((i) => ({ id: `r${i}` }));
+    api.rows = [1, 2, 3, 4, 5].map((i) => ({ id: `r${i}`, teacher: 't-1' }));
+    api.rows.push({ id: 'other', teacher: 't-2' });
     const { useGameResults } = await load();
     const rows = await useGameResults().listResults();
     expect(rows.map((r) => r.id)).toEqual(['r1', 'r2', 'r3', 'r4', 'r5']);
     expect(api.calls.every((c) => c.authMode === 'userPool')).toBe(true);
+    expect(api.calls.every((c) => c.query.includes('resultsByTeacher') && c.variables.teacher === 't-1')).toBe(true);
+  });
+
+  it('an admin still reads the whole table (rounds without a class too)', async () => {
+    api.signedIn = true;
+    api.groups = ['admins'];
+    api.rows = [{ id: 'a', teacher: 't-1' }, { id: 'b', teacher: null }, { id: 'c', teacher: 't-2' }];
+    const { useGameResults } = await load();
+    const rows = await useGameResults().listResults();
+    expect(rows.map((r) => r.id)).toEqual(['a', 'b', 'c']);
+    expect(api.calls.every((c) => c.query.includes('listGameResults'))).toBe(true);
   });
 });
 

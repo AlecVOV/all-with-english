@@ -46,6 +46,15 @@ const LIST = /* GraphQL */ `
     }
   }
 `;
+/** a teacher's rows through the teacher index (listGameResults scanned every result, then dropped the others) */
+const BY_TEACHER = /* GraphQL */ `
+  query ResultsByTeacher($teacher: String!, $limit: Int, $nextToken: String) {
+    resultsByTeacher(teacher: $teacher, limit: $limit, nextToken: $nextToken) {
+      items { ${FIELDS} }
+      nextToken
+    }
+  }
+`;
 
 // ---------- the student's name and classes, remembered on this device ----------
 
@@ -146,20 +155,36 @@ export function useGameResults() {
     }
   }
 
-  /** Every row the signed-in teacher may read (all pages). */
+  /**
+   * Every row the signed-in teacher may read (all pages): a teacher's own
+   * classes' rows through the teacher index; an admin, who may read every
+   * row (including rounds played without a class), the whole table.
+   */
   async function listResults(): Promise<GameResultRow[]> {
     const auth = await dataAuth();
+    const { isAdmin, session } = useTeacher();
+    const sub = session.value?.sub;
+    const byTeacher = !isAdmin.value && !!sub;
+    type Page = { items: GameResultRow[]; nextToken: string | null };
     const all: GameResultRow[] = [];
     let nextToken: string | null = null;
     do {
-      let res: { data: { listGameResults: { items: GameResultRow[]; nextToken: string | null } } };
+      let page: Page;
       try {
-        res = (await client.graphql({ query: LIST, variables: { limit: 1000, nextToken }, ...auth })) as typeof res;
+        if (byTeacher) {
+          const res = (await client.graphql({ query: BY_TEACHER, variables: { teacher: sub, limit: 1000, nextToken }, ...auth })) as {
+            data: { resultsByTeacher: Page };
+          };
+          page = res.data.resultsByTeacher;
+        } else {
+          const res = (await client.graphql({ query: LIST, variables: { limit: 1000, nextToken }, ...auth })) as { data: { listGameResults: Page } };
+          page = res.data.listGameResults;
+        }
       } catch (e) {
         throw new Error(`Không tải được kết quả (${messageOf(e)})`);
       }
-      all.push(...res.data.listGameResults.items);
-      nextToken = res.data.listGameResults.nextToken;
+      all.push(...page.items);
+      nextToken = page.nextToken;
     } while (nextToken);
     return all;
   }
