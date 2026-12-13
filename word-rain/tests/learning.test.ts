@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { addDays, dayKey, type Store } from '../app/utils/localStore';
+import { addDays, dayKey, readJson, type Store } from '../app/utils/localStore';
 import { boxCounts, dueWords, grade, loadSrs, saveSrs, BOX_DAYS, MAX_BOX } from '../app/utils/srs';
 import { BADGES, liveStreak, loadStats, loadStreak, loadUnlocked, recordActivity, type Activity } from '../app/utils/achievements';
 import { cachedInfo, lookupWord, parseEntries } from '../app/utils/dictionary';
@@ -9,6 +9,43 @@ function memStore(): Store & { data: Record<string, string> } {
   const data: Record<string, string> = {};
   return { data, getItem: (k) => data[k] ?? null, setItem: (k, v) => void (data[k] = v) };
 }
+
+describe('readJson (damaged entries, audit F2)', () => {
+  it('falls back when the stored JSON has another shape than the fallback', () => {
+    const s = memStore();
+    s.data.k = 'null';
+    expect(readJson(s, 'k', [])).toEqual([]);
+    expect(readJson(s, 'k', {})).toEqual({});
+    s.data.k = '5';
+    expect(readJson(s, 'k', [] as string[])).toEqual([]);
+    s.data.k = '[1]';
+    expect(readJson(s, 'k', {})).toEqual({});
+    s.data.k = '{"a":1}';
+    expect(readJson(s, 'k', [])).toEqual([]);
+    expect(readJson(s, 'k', {})).toEqual({ a: 1 });
+    s.data.k = '"x"';
+    expect(readJson(s, 'k', 0)).toBe(0);
+  });
+
+  it('keeps a value of the right shape, and anything when the fallback is null', () => {
+    const s = memStore();
+    s.data.k = '["a"]';
+    expect(readJson(s, 'k', [])).toEqual(['a']);
+    s.data.k = '"teacher"';
+    expect(readJson(s, 'k', null)).toBe('teacher');
+  });
+
+  it('loaders do not throw on valid JSON of the wrong type', () => {
+    const s = memStore();
+    s.data['wordrain:streak'] = 'null';
+    s.data['wordrain:stats'] = 'null';
+    s.data['wordrain:dict'] = 'null';
+    expect(() => loadStreak(s)).not.toThrow();
+    expect(() => loadStats(s)).not.toThrow();
+    expect(() => cachedInfo(s, 'cat')).not.toThrow();
+    expect(cachedInfo(s, 'cat')).toBeUndefined();
+  });
+});
 
 describe('localStore days', () => {
   it('formats local days and adds across months and years', () => {
