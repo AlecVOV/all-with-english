@@ -119,3 +119,28 @@ export function parseSnapshot(value: unknown): Snapshot | null {
     folderId: typeof o.folderId === 'string' ? o.folderId : null,
   };
 }
+
+/**
+ * Size limit of a lesson's word list. DynamoDB stores at most 400 KB in one
+ * item, and a revision holds the list twice (before and after), so a longer
+ * list could never be saved, approved or restored. The resolvers in
+ * amplify/data/lessons check the same estimate (audit D1).
+ */
+export const LESSON_MAX_BYTES = 150_000;
+
+/**
+ * Upper bound of the list's UTF-8 size: its JSON length, plus 2 bytes for
+ * every non-ASCII character (Vietnamese letters take 2–3 bytes).
+ */
+export function itemsBytes(items: ReadonlyArray<LessonItem>): number {
+  const json = JSON.stringify(items.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning })));
+  return json.length + 2 * json.replace(/[\x00-\x7f]/g, '').length;
+}
+
+/** Why the list is too big to save, or null. */
+export function lessonSizeProblem(items: ReadonlyArray<LessonItem>): string | null {
+  const bytes = itemsBytes(items);
+  if (bytes <= LESSON_MAX_BYTES) return null;
+  const kb = (n: number) => Math.ceil(n / 1000);
+  return `Bài quá dài để lưu (khoảng ${kb(bytes)} KB, tối đa ${kb(LESSON_MAX_BYTES)} KB). Hãy tách thành nhiều bài hoặc rút gọn phần nghĩa.`;
+}

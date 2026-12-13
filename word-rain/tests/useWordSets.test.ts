@@ -130,6 +130,15 @@ describe('writing lessons', () => {
     expect(call.variables.creatorName).toBe('Lan');
   });
 
+  it('refuses a list too big for DynamoDB before sending anything (audit D1)', async () => {
+    // 1000 words of the longest allowed size: well over the 400 KB an item (and its revision) can hold
+    const big = Array.from({ length: 1000 }, (_, i) => ({ id: `id-${i}`, term: `từ số ${i} `.padEnd(120, 'ạ'), meaning: 'nghĩa '.padEnd(300, 'ệ') }));
+    const w = await fresh();
+    await expect(w.createWordSet('Big', big)).rejects.toThrow(/quá dài để lưu/);
+    await expect(w.updateWordSet('L', 'Big', big, { expectedVersion: 0 })).rejects.toThrow(/quá dài để lưu/);
+    expect(api.calls).toEqual([]);
+  });
+
   it('saves with the version the editor opened, and reports a clash', async () => {
     api.sets.set('L', { id: 'L', title: 'T', version: 2, items: '[]' });
     const w = await fresh();
