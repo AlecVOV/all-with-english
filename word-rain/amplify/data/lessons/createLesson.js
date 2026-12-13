@@ -41,6 +41,37 @@ function checkSize(beforeItems, afterItems) {
 }
 
 const MAX_WORDS = 1000;
+/** (audit 1.6) an editor's lessons waiting for review at one time */
+const MAX_PENDING = 5;
+
+/**
+ * (audit 1.6) Sign-up is open, so an editor (no group) gets limits that a
+ * person never reaches: MAX_SAVES_PER_HOUR lesson saves an hour. The count
+ * is one row per account and hour in the UserProfile table (owner
+ * "__quota__": nobody can read or change it through the API), updated in the
+ * same transaction as the save, deleted by TTL two hours later.
+ */
+const MAX_SAVES_PER_HOUR = 30;
+
+function quotaItem(ctx, who) {
+  const now = util.time.nowEpochSeconds();
+  return {
+    table: 'UserProfile-' + ctx.stash.awsAppsyncApiId + '-NONE',
+    operation: 'UpdateItem',
+    key: util.dynamodb.toMapValues({ id: 'quota#' + who.sub + '#' + util.time.nowFormatted('yyyyMMddHH', 'UTC') }),
+    update: {
+      expression: 'SET #o = :o, #p = if_not_exists(#p, :p), #e = :e, #t = :t ADD #n :one',
+      expressionNames: { '#o': 'owner', '#p': 'profile', '#e': 'expiresAt', '#t': '__typename', '#n': 'saves' },
+      expressionValues: util.dynamodb.toMapValues({ ':o': '__quota__', ':p': '{}', ':e': now + 7200, ':t': 'UserProfile', ':one': 1 }),
+    },
+    condition: {
+      expression: 'attribute_not_exists(#n) OR #n < :max',
+      expressionNames: { '#n': 'saves' },
+      expressionValues: util.dynamodb.toMapValues({ ':max': MAX_SAVES_PER_HOUR }),
+    },
+  };
+}
+
 
 /** Gen 2 table names: <Model>-<apiId>-NONE (the pipeline puts the API id in the stash). */
 function table(ctx, model) {
@@ -111,6 +142,9 @@ export function request(ctx) {
   checkSize(null, items);
   const now = util.time.nowISO8601();
   const status = who.staff ? 'approved' : 'pending';
+  if (!who.staff && (ctx.stash.pendingCount || 0) >= MAX_PENDING) {
+    util.error('Bạn đã có ' + MAX_PENDING + ' bài đang chờ duyệt. Chờ giáo viên duyệt bớt rồi tạo bài mới nhé.', 'LimitExceeded');
+  }
   const name = cleanName(ctx.args.creatorName);
   const lesson = {
     id: ctx.args.id,
@@ -166,7 +200,7 @@ export function request(ctx) {
         key: util.dynamodb.toMapValues({ id: revision.id }),
         attributeValues: util.dynamodb.toMapValues(revision),
       },
-    ],
+    ].concat(who.staff ? [] : [quotaItem(ctx, who)]),
   };
 }
 
@@ -175,6 +209,9 @@ export function response(ctx) {
     const reasons = (ctx.result && ctx.result.cancellationReasons) || [];
     if (reasons.length && reasons[0] && reasons[0].type === 'ConditionalCheckFailed') {
       util.error('Bài học này đã được lưu rồi.', 'Conflict');
+    }
+    if (reasons[2] && reasons[2].type === 'ConditionalCheckFailed') {
+      util.error('Bạn đã lưu quá nhiều lần trong một giờ. Thử lại sau nhé.', 'LimitExceeded');
     }
     util.error(ctx.error.message, ctx.error.type);
   }

@@ -20,6 +20,9 @@ cfnIdentityPool.allowUnauthenticatedIdentities = true;
 // their group by an admin (DEPLOY.md). Updated in place, the user pool is not
 // replaced.
 cfnUserPool.adminCreateUserConfig = { allowAdminCreateUserOnly: false };
+// (audit 1.6) the user pool cannot be deleted by mistake (a stack change that
+// would replace or remove it fails instead of deleting every account).
+cfnUserPool.deletionProtection = 'ACTIVE';
 
 // Sign-in codes go out through Amazon SES (Cognito's own sender allows only a
 // few emails a day), from the chilonthon.com domain verified in this account
@@ -59,6 +62,9 @@ const lessonTx = backend.data.addDynamoDbDataSource('LessonTxDataSource', tables
 tables['WordSetRevision'].grantReadWriteData(lessonTx);
 // (audit 1.4) lessons are filed only in folders the teacher owns: the lesson resolvers read Folder
 tables['Folder'].grantReadData(lessonTx);
+// (audit 1.6) an editor's hourly save count: rows owned by "__quota__" in UserProfile, deleted by TTL
+tables['UserProfile'].grantReadWriteData(lessonTx);
+amplifyDynamoDbTables['UserProfile'].timeToLiveAttribute = { attributeName: 'expiresAt', enabled: true };
 
 // ---------- which classes a folder is for (data/resource.ts, note ◊◊) ----------
 // setFolderClasses writes the Folder table and reads Classroom (who owns each class).

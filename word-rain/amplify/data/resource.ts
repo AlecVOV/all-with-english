@@ -108,6 +108,8 @@ const schema = a.schema({
       reviewedByName: a.string(),
       reviewedAt: a.datetime(),
     })
+    // (audit 1.6) createLesson counts an editor's pending lessons with a Query (at most 5 at a time)
+    .secondaryIndexes((index) => [index('createdBySub').queryField('lessonsByCreator')])
     .authorization((allow) => [
       allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
       allow.authenticated().to(['read']),
@@ -428,6 +430,7 @@ const schema = a.schema({
     .authorization((allow) => [allow.authenticated(), allow.groups(['teachers', 'admins'])])
     .handler([
       a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadFolders.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/countPending.js' }),
       a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/createLesson.js' }),
     ]),
 

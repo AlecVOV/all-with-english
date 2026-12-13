@@ -33,7 +33,8 @@ describe('createLesson', () => {
     const c = ctx({ id: 'L1', title: ' Unit 1 ', items, creatorName: 'Lan' }, editor);
     const req = create.request(c);
     expect(req.operation).toBe('TransactWriteItems');
-    expect(req.transactItems.map((t: { table: string }) => t.table)).toEqual([`WordSet-${API}-NONE`, `WordSetRevision-${API}-NONE`]);
+    // (audit 1.6) an editor's save also counts in the hourly quota row
+    expect(req.transactItems.map((t: { table: string }) => t.table)).toEqual([`WordSet-${API}-NONE`, `WordSetRevision-${API}-NONE`, `UserProfile-${API}-NONE`]);
     const ws = req.transactItems[0].attributeValues;
     expect(ws).toMatchObject({ title: 'Unit 1', status: 'pending', version: 1, wordCount: 2, createdByName: 'Lan', createdBySub: 'sub-ed' });
     expect(req.transactItems[0].condition.expression).toContain('attribute_not_exists');
@@ -331,5 +332,42 @@ describe('filing lessons: only in and out of the teacher\'s own folders (audit 1
     expect(create.request(ctx({ id: 'L5', title: 'T', items, folderId: 'mine' }, teacher, { folders })).transactItems[0].attributeValues.folderId).toBe('mine');
     const c = ctx({ id: 'L1', decision: 'approve', folderId: 'theirs' }, teacher, { before: lesson({ status: 'pending' }), folders });
     expect(() => review.request(c)).toThrow(/thư mục của chính mình/);
+  });
+});
+
+describe('limits for self-registered editors (audit 1.6)', () => {
+  it('countPending queries the creator index for pending lessons', async () => {
+    const countPending = await import('../amplify/data/lessons/countPending.js');
+    const c = ctx({}, editor);
+    const req = countPending.request(c);
+    expect(req).toMatchObject({ operation: 'Query', index: 'wordSetsByCreatedBySub', query: { expressionValues: { ':c': 'sub-ed' } } });
+    c.result = { items: [{ id: 'a' }, { id: 'b' }] };
+    countPending.response(c);
+    expect(c.stash.pendingCount).toBe(2);
+  });
+
+  it('at most 5 pending lessons for an editor; teachers are not limited', () => {
+    expect(() => create.request(ctx({ id: 'L9', title: 'T', items }, editor, { pendingCount: 5 }))).toThrow(/5 bài đang chờ duyệt/);
+    expect(create.request(ctx({ id: 'L9', title: 'T', items }, editor, { pendingCount: 4 })).operation).toBe('TransactWriteItems');
+    expect(create.request(ctx({ id: 'L9', title: 'T', items }, teacher, { pendingCount: 50 })).operation).toBe('TransactWriteItems');
+  });
+
+  it('an editor\u2019s save also counts in an hourly row nobody can read, refused past 30 an hour', () => {
+    const req = create.request(ctx({ id: 'L9', title: 'T', items }, editor, { pendingCount: 0 }));
+    const quota = req.transactItems[2];
+    expect(quota.table).toBe(`UserProfile-${API}-NONE`);
+    expect(quota.key.id).toBe('quota#sub-ed#2026121308');
+    expect(quota.update.expressionValues).toMatchObject({ ':o': '__quota__', ':one': 1 });
+    expect(quota.condition.expressionValues).toMatchObject({ ':max': 30 });
+    const s = save.request(ctx({ id: 'L1', title: 'T', items, expectedVersion: 3 }, editor, { before: lesson({ status: 'pending' }) }));
+    expect(s.transactItems).toHaveLength(3);
+    // teachers: no quota row
+    expect(create.request(ctx({ id: 'L9', title: 'T', items }, teacher)).transactItems).toHaveLength(2);
+    // the transaction fails on the quota row: a clear message
+    const c = ctx({ id: 'L9', title: 'T', items }, editor, { pendingCount: 0 });
+    create.request(c);
+    c.error = { message: 'cancelled', type: 'DynamoDB:TransactionCanceledException' };
+    c.result = { cancellationReasons: [{ type: 'None' }, { type: 'None' }, { type: 'ConditionalCheckFailed' }] };
+    expect(() => create.response(c)).toThrow(/quá nhiều lần trong một giờ/);
   });
 });
