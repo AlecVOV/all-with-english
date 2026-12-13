@@ -56,8 +56,9 @@ const CREATE_BATTLE = `mutation CreateBattle($input: CreateBattleInput!) { creat
 const UPDATE_BATTLE = `mutation UpdateBattle($input: UpdateBattleInput!) { updateBattle(input: $input) { ${B} } }`;
 const ON_BATTLE = `subscription OnUpdateBattle($filter: ModelSubscriptionBattleFilterInput) { onUpdateBattle(filter: $filter) { ${B} } }`;
 
-const LIST_PLAYERS = `query ListBattlePlayers($filter: ModelBattlePlayerFilterInput, $limit: Int, $nextToken: String) {
-  listBattlePlayers(filter: $filter, limit: $limit, nextToken: $nextToken) { items { ${P} } nextToken } }`;
+/** a battle's players through the battleId index (a Query; listBattlePlayers with a filter scanned every battle's rows) */
+const PLAYERS_BY_BATTLE = `query PlayersByBattle($battleId: ID!, $limit: Int, $nextToken: String) {
+  playersByBattle(battleId: $battleId, limit: $limit, nextToken: $nextToken) { items { ${P} } nextToken } }`;
 const CREATE_PLAYER = `mutation CreateBattlePlayer($input: CreateBattlePlayerInput!) { createBattlePlayer(input: $input) { ${P} } }`;
 const UPDATE_PLAYER = `mutation UpdateBattlePlayer($input: UpdateBattlePlayerInput!) { updateBattlePlayer(input: $input) { ${P} } }`;
 const ON_PLAYER_CREATE = `subscription OnCreateBattlePlayer($filter: ModelSubscriptionBattlePlayerFilterInput) { onCreateBattlePlayer(filter: $filter) { ${P} } }`;
@@ -176,13 +177,13 @@ export function useBattle() {
     const all: BattlePlayer[] = [];
     let nextToken: string | null = null;
     do {
-      const d: { listBattlePlayers: { items: BattlePlayer[]; nextToken: string | null } } = await gql(LIST_PLAYERS, {
-        filter: { battleId: { eq: battleId } },
+      const d: { playersByBattle: { items: BattlePlayer[]; nextToken: string | null } } = await gql(PLAYERS_BY_BATTLE, {
+        battleId,
         limit: 1000,
         nextToken,
       });
-      all.push(...d.listBattlePlayers.items);
-      nextToken = d.listBattlePlayers.nextToken;
+      all.push(...d.playersByBattle.items);
+      nextToken = d.playersByBattle.nextToken;
     } while (nextToken);
     return all;
   }

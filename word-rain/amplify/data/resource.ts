@@ -269,6 +269,8 @@ const schema = a.schema({
       /** points the last answer earned */
       lastPoints: a.integer(),
     })
+    // (audit C1) a battle's players with a Query on battleId, not a scan of every battle's players
+    .secondaryIndexes((index) => [index('battleId').queryField('playersByBattle')])
     .authorization((allow) => [
       allow.guest().to(['create', 'read', 'update']), allow.authenticated('identityPool').to(['create', 'read', 'update']),
       allow.groups(['teachers', 'admins']).to(['read', 'delete']),
