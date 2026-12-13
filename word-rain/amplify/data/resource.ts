@@ -200,6 +200,8 @@ const schema = a.schema({
       leaderboard: a.json(),
       leaderboardAt: a.datetime(),
     })
+    // (audit C2) look a typed code up with a Query, not a scan of every class
+    .secondaryIndexes((index) => [index('code').queryField('classroomsByCode')])
     .authorization((allow) => [
       allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
       allow.authenticated().to(['read']),
@@ -247,6 +249,8 @@ const schema = a.schema({
       bossHp: a.integer(),
       owner: a.string(),
     })
+    // (audit C2) find a room by its code with a Query, not a scan
+    .secondaryIndexes((index) => [index('code').queryField('battlesByCode')])
     .authorization((allow) => [
       allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
       allow.authenticated().to(['read']),
@@ -302,6 +306,8 @@ const schema = a.schema({
       /** 'A' | 'B' */
       winner: a.string(),
     })
+    // (audit C2) find a room by its code with a Query, not a scan
+    .secondaryIndexes((index) => [index('code').queryField('chainMatchesByCode')])
     .authorization((allow) => [
       allow.guest().to(['create', 'read', 'update']), allow.authenticated('identityPool').to(['create', 'read', 'update']),
       allow.groups(['teachers', 'admins']),

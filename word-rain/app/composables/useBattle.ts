@@ -50,8 +50,9 @@ const B = 'id code wordSetId title classId status questionIndex questionCount se
 const P = 'id battleId name score hits answeredIndex lastCorrect lastPoints createdAt updatedAt';
 
 const GET_BATTLE = `query GetBattle($id: ID!) { getBattle(id: $id) { ${B} } }`;
-const LIST_BATTLES = `query ListBattles($filter: ModelBattleFilterInput, $limit: Int, $nextToken: String) {
-  listBattles(filter: $filter, limit: $limit, nextToken: $nextToken) { items { ${B} } nextToken } }`;
+/** open rooms with a code, through the code index (listBattles with a filter scanned every battle) */
+const BATTLES_BY_CODE = `query BattlesByCode($code: String!, $filter: ModelBattleFilterInput, $limit: Int, $nextToken: String) {
+  battlesByCode(code: $code, filter: $filter, limit: $limit, nextToken: $nextToken) { items { ${B} } nextToken } }`;
 const CREATE_BATTLE = `mutation CreateBattle($input: CreateBattleInput!) { createBattle(input: $input) { ${B} } }`;
 const UPDATE_BATTLE = `mutation UpdateBattle($input: UpdateBattleInput!) { updateBattle(input: $input) { ${B} } }`;
 const ON_BATTLE = `subscription OnUpdateBattle($filter: ModelSubscriptionBattleFilterInput) { onUpdateBattle(filter: $filter) { ${B} } }`;
@@ -134,14 +135,15 @@ export function useBattle() {
     if (!code) return null;
     let nextToken: string | null = null;
     do {
-      const d: { listBattles: { items: Battle[]; nextToken: string | null } } = await gql(LIST_BATTLES, {
-        filter: { code: { eq: code }, status: { ne: 'ended' } },
-        limit: 1000,
+      const d: { battlesByCode: { items: Battle[]; nextToken: string | null } } = await gql(BATTLES_BY_CODE, {
+        code,
+        filter: { status: { ne: 'ended' } },
+        limit: 100,
         nextToken,
       });
-      const found = d.listBattles.items[0];
+      const found = d.battlesByCode.items[0];
       if (found) return found;
-      nextToken = d.listBattles.nextToken;
+      nextToken = d.battlesByCode.nextToken;
     } while (nextToken);
     return null;
   }

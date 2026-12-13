@@ -18,8 +18,9 @@ const client = generateClient<Schema>();
 
 const F = 'id code nameA nameB status chain turn turnNo deadline heartsA heartsB scoreA scoreB seconds wordSetId winner createdAt updatedAt';
 const GET = `query GetChainMatch($id: ID!) { getChainMatch(id: $id) { ${F} } }`;
-const LIST = `query ListChainMatches($filter: ModelChainMatchFilterInput, $limit: Int, $nextToken: String) {
-  listChainMatches(filter: $filter, limit: $limit, nextToken: $nextToken) { items { ${F} } nextToken } }`;
+/** rooms with a code, through the code index (listChainMatches with a filter scanned every room) */
+const BY_CODE = `query ChainMatchesByCode($code: String!, $filter: ModelChainMatchFilterInput, $limit: Int, $nextToken: String) {
+  chainMatchesByCode(code: $code, filter: $filter, limit: $limit, nextToken: $nextToken) { items { ${F} } nextToken } }`;
 const CREATE = `mutation CreateChainMatch($input: CreateChainMatchInput!) { createChainMatch(input: $input) { ${F} } }`;
 const UPDATE = `mutation UpdateChainMatch($input: UpdateChainMatchInput!, $condition: ModelChainMatchConditionInput) {
   updateChainMatch(input: $input, condition: $condition) { ${F} } }`;
@@ -61,13 +62,14 @@ export function useChainMatch() {
     if (!code) return null;
     let nextToken: string | null = null;
     do {
-      const d: { listChainMatches: { items: MatchRow[]; nextToken: string | null } } = await gql(LIST, {
-        filter: { code: { eq: code }, status: { eq: 'waiting' } },
-        limit: 1000,
+      const d: { chainMatchesByCode: { items: MatchRow[]; nextToken: string | null } } = await gql(BY_CODE, {
+        code,
+        filter: { status: { eq: 'waiting' } },
+        limit: 100,
         nextToken,
       });
-      if (d.listChainMatches.items[0]) return d.listChainMatches.items[0];
-      nextToken = d.listChainMatches.nextToken;
+      if (d.chainMatchesByCode.items[0]) return d.chainMatchesByCode.items[0];
+      nextToken = d.chainMatchesByCode.nextToken;
     } while (nextToken);
     return null;
   }

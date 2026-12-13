@@ -11,10 +11,11 @@ vi.mock('aws-amplify/data', () => ({
       if (q.startsWith('subscription')) return { subscribe: () => ({ unsubscribe() {} }) };
       return (async () => {
         if (q.includes('getChainMatch')) return { data: { getChainMatch: db.rows.get(req.variables.id) ?? null } };
-        if (q.includes('listChainMatches')) {
+        if (q.includes('chainMatchesByCode')) {
+          // the code index (audit C2): rows with that code, then the status filter
           const f = req.variables.filter;
-          const items = [...db.rows.values()].filter((r) => r.code === f.code.eq && r.status === f.status.eq);
-          return { data: { listChainMatches: { items, nextToken: null } } };
+          const items = [...db.rows.values()].filter((r) => r.code === req.variables.code && r.status === f.status.eq);
+          return { data: { chainMatchesByCode: { items, nextToken: null } } };
         }
         if (q.includes('createChainMatch')) {
           const row = { ...req.variables.input, updatedAt: 't0' };

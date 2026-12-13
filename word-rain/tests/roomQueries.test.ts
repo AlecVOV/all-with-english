@@ -36,6 +36,7 @@ vi.mock('aws-amplify/auth', () => ({
 }));
 
 import { useBattle } from '../app/composables/useBattle';
+import { useChainMatch } from '../app/composables/useChainMatch';
 
 const isScan = (op: string) => /^list[A-Z]/.test(op);
 
@@ -53,5 +54,33 @@ describe('battle players (C1)', () => {
     expect(api.calls.map((c) => c.op)).toEqual(['playersByBattle', 'playersByBattle']);
     expect(api.calls.every((c) => c.variables.battleId === 'b1' && !c.variables.filter)).toBe(true);
     expect(api.calls.some((c) => isScan(c.op))).toBe(false);
+  });
+});
+
+describe('finding a room by its code (C2)', () => {
+  it('a battle: through the code index, skipping ended rooms', async () => {
+    api.rows.battlesByCode = [{ id: 'b2', code: 'ABCDEF', status: 'lobby' }];
+    const b = await useBattle().findBattleByCode('abc-def');
+    expect(b?.id).toBe('b2');
+    expect(api.calls).toEqual([{ op: 'battlesByCode', variables: { code: 'ABCDEF', filter: { status: { ne: 'ended' } }, limit: 100, nextToken: null } }]);
+  });
+
+  it('a battle: null when no open room has the code', async () => {
+    api.rows.battlesByCode = [];
+    expect(await useBattle().findBattleByCode('ABCDEF')).toBeNull();
+    expect(api.calls.map((c) => c.op)).toEqual(['battlesByCode']);
+  });
+
+  it('a word-chain room: through the code index, waiting rooms only', async () => {
+    api.rows.chainMatchesByCode = [{ id: 'm1', code: 'ABCDEF', status: 'waiting' }];
+    const m = await useChainMatch().findOpenMatch('abcdef');
+    expect(m?.id).toBe('m1');
+    expect(api.calls).toEqual([{ op: 'chainMatchesByCode', variables: { code: 'ABCDEF', filter: { status: { eq: 'waiting' } }, limit: 100, nextToken: null } }]);
+  });
+
+  it('a malformed code is not looked up', async () => {
+    expect(await useBattle().findBattleByCode('nope')).toBeNull();
+    expect(await useChainMatch().findOpenMatch('nope')).toBeNull();
+    expect(api.calls).toEqual([]);
   });
 });

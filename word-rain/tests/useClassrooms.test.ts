@@ -10,6 +10,13 @@ vi.mock('aws-amplify/data', () => ({
   generateClient: () => ({
     graphql: vi.fn(async (req: { query: string; variables: any; authMode?: string }) => {
       api.calls.push(req);
+      if (req.query.includes('classroomsByCode')) {
+        // the code index: only the rows with that code, paged
+        const rows = api.classes.filter((c) => c.code === req.variables.code);
+        const start = req.variables.nextToken ? Number(req.variables.nextToken) : 0;
+        const next = start + api.pageSize < rows.length ? String(start + api.pageSize) : null;
+        return { data: { classroomsByCode: { items: rows.slice(start, start + api.pageSize), nextToken: next } } };
+      }
       if (req.query.includes('listClassrooms')) {
         const start = req.variables.nextToken ? Number(req.variables.nextToken) : 0;
         const page = api.classes.slice(start, start + api.pageSize);
@@ -71,10 +78,12 @@ describe('class codes', () => {
 });
 
 describe('useClassrooms', () => {
-  it('finds a code on a later page (filters apply page by page)', async () => {
+  it('finds a code through the code index, never a scan of every class (audit C2)', async () => {
     api.classes = [cls('a', 'AAAAAA'), cls('b', 'BBBBBB'), cls('c', 'CCCCCC'), cls('d', 'DDDDDD')];
     const found = await useClassrooms().findClassByCode('dddddd');
     expect(found?.id).toBe('d');
+    expect(api.calls.map((c) => /classroomsByCode|listClassrooms/.exec(c.query)?.[0])).toEqual(['classroomsByCode']);
+    expect(api.calls[0]!.variables.code).toBe('DDDDDD');
   });
 
   it('returns null for an unknown or malformed code without a lookup for the malformed one', async () => {
