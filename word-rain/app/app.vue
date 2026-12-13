@@ -144,6 +144,7 @@ function toggleMusic() {
     <ThemeParticles />
     <ThemeDialog />
     <MoveImport :active="!booting" />
+    <MaintenanceScreen />
     <p v-if="usingOfflineCopy" class="offline-bar" role="status">Đang offline: dùng bài đã lưu trên máy. Kết quả chưa gửi được cho giáo viên.</p>
   </div>
 </template>
