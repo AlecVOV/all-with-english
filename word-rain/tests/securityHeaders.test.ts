@@ -45,3 +45,21 @@ describe('customHttp.yml (audit F3)', () => {
     expect(csp).toMatch(/worker-src 'self'/);
   });
 });
+
+describe('browser cache (audit 1.9)', () => {
+  const rule = (pattern: string) => new RegExp(`pattern: '${pattern.replace(/[*/.]/g, (c) => '\\' + c)}'\\s+headers:\\s+- key: Cache-Control\\s+value: ([^\\n]+)`).exec(wordRain)?.[1];
+
+  it('hashed build files and fonts: a year, immutable', () => {
+    expect(rule('/_nuxt/**')).toBe('public, max-age=31536000, immutable');
+    expect(rule('**/*.woff2')).toBe('public, max-age=31536000, immutable');
+  });
+
+  it('word list and landing images: shorter; HTML and the service worker: not cached long', () => {
+    expect(rule('/words/**')).toBe('public, max-age=86400');
+    expect(rule('/landing/**')).toBe('public, max-age=604800');
+    expect(wordRain).not.toMatch(/pattern: '\/sw\.js'|pattern: '\*\*\/\*\.html'|pattern: '\/'\s/);
+    // the catch-all '**' entry carries no Cache-Control
+    const all = wordRain.slice(wordRain.indexOf("pattern: '**'"), wordRain.indexOf("pattern: '/_nuxt/**'"));
+    expect(all).not.toMatch(/Cache-Control/);
+  });
+});
