@@ -39,8 +39,8 @@ const CREATE = /* GraphQL */ `
   }
 `;
 const LIST = /* GraphQL */ `
-  query ListGameResults($limit: Int, $nextToken: String) {
-    listGameResults(limit: $limit, nextToken: $nextToken) {
+  query ListGameResults($filter: ModelGameResultFilterInput, $limit: Int, $nextToken: String) {
+    listGameResults(filter: $filter, limit: $limit, nextToken: $nextToken) {
       items { ${FIELDS} }
       nextToken
     }
@@ -48,8 +48,8 @@ const LIST = /* GraphQL */ `
 `;
 /** a teacher's rows through the teacher index (listGameResults scanned every result, then dropped the others) */
 const BY_TEACHER = /* GraphQL */ `
-  query ResultsByTeacher($teacher: String!, $limit: Int, $nextToken: String) {
-    resultsByTeacher(teacher: $teacher, limit: $limit, nextToken: $nextToken) {
+  query ResultsByTeacher($teacher: String!, $filter: ModelGameResultFilterInput, $limit: Int, $nextToken: String) {
+    resultsByTeacher(teacher: $teacher, filter: $filter, limit: $limit, nextToken: $nextToken) {
       items { ${FIELDS} }
       nextToken
     }
@@ -109,6 +109,11 @@ export const NAME_MAX = 40;
 export const RESULT_DAYS = 90;
 /** the server refuses more missed words than this (amplify/data/guards/modelGuard.js) */
 const MAX_MISSED = 200;
+
+/** ISO time RESULT_DAYS ago: the teacher pages show nothing older */
+export function resultWindowStart(nowMs: number = Date.now()): string {
+  return new Date(nowMs - RESULT_DAYS * 86400_000).toISOString();
+}
 
 export function resultInput(round: RoundSummary, profile: StudentProfile, id = newRecordId(), nowMs: number = Date.now()) {
   const name = profile.name.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX);
@@ -171,6 +176,8 @@ export function useGameResults() {
     const { isAdmin, session } = useTeacher();
     const sub = session.value?.sub;
     const byTeacher = !isAdmin.value && !!sub;
+    // (audit 1.3) only the last 90 days: older rows are deleted by TTL anyway, maybe a little late
+    const filter = { createdAt: { ge: resultWindowStart() } };
     type Page = { items: GameResultRow[]; nextToken: string | null };
     const all: GameResultRow[] = [];
     let nextToken: string | null = null;
@@ -178,12 +185,12 @@ export function useGameResults() {
       let page: Page;
       try {
         if (byTeacher) {
-          const res = (await client.graphql({ query: BY_TEACHER, variables: { teacher: sub, limit: 1000, nextToken }, ...auth })) as {
+          const res = (await client.graphql({ query: BY_TEACHER, variables: { teacher: sub, filter, limit: 1000, nextToken }, ...auth })) as {
             data: { resultsByTeacher: Page };
           };
           page = res.data.resultsByTeacher;
         } else {
-          const res = (await client.graphql({ query: LIST, variables: { limit: 1000, nextToken }, ...auth })) as { data: { listGameResults: Page } };
+          const res = (await client.graphql({ query: LIST, variables: { filter, limit: 1000, nextToken }, ...auth })) as { data: { listGameResults: Page } };
           page = res.data.listGameResults;
         }
       } catch (e) {
@@ -192,7 +199,8 @@ export function useGameResults() {
       all.push(...page.items);
       nextToken = page.nextToken;
     } while (nextToken);
-    return all;
+    const since = resultWindowStart();
+    return all.filter((r) => !r.createdAt || r.createdAt >= since);
   }
 
   return { saveRound, listResults };

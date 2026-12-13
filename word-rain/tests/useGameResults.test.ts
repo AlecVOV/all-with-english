@@ -138,6 +138,17 @@ describe('listResults', () => {
     expect(api.calls.every((c) => c.query.includes('resultsByTeacher') && c.variables.teacher === 't-1')).toBe(true);
   });
 
+  it('only the last 90 days, asked of the server and checked again (TTL deletes late) (audit 1.3)', async () => {
+    api.signedIn = true;
+    const old = new Date(Date.now() - 100 * 86400_000).toISOString();
+    const recent = new Date(Date.now() - 5 * 86400_000).toISOString();
+    api.rows = [{ id: 'old', teacher: 't-1', createdAt: old }, { id: 'new', teacher: 't-1', createdAt: recent }];
+    const { useGameResults } = await load();
+    expect((await useGameResults().listResults()).map((r) => r.id)).toEqual(['new']);
+    const since = api.calls[0]!.variables.filter.createdAt.ge;
+    expect(Date.parse(since)).toBeGreaterThan(Date.now() - 91 * 86400_000);
+  });
+
   it('an admin still reads the whole table (rounds without a class too)', async () => {
     api.signedIn = true;
     api.groups = ['admins'];
