@@ -161,8 +161,19 @@ function checkPlayer(ctx, field) {
   }
 }
 
+function isAdmin(ctx) {
+  const id = ctx.identity || {};
+  const claims = id.claims || {};
+  const groups = id.groups || claims['cognito:groups'] || [];
+  return groups.indexOf('admins') >= 0;
+}
+
+/** (audit 1.4) every player row / every room: admins only (a teacher reads one battle's players by its id) */
+const ADMIN_LIST = ['listBattlePlayers', 'listChainMatches'];
+
 export function request(ctx) {
   const field = ctx.info.fieldName;
+  if (ADMIN_LIST.indexOf(field) >= 0 && !isAdmin(ctx) && !(ctx.identity && !ctx.identity.cognitoIdentityPoolId && !ctx.identity.sub)) util.unauthorized();
   // every new battle room expires within a day, whoever makes it (teachers make them)
   if (field === 'createBattle') {
     const now = util.time.nowEpochSeconds();

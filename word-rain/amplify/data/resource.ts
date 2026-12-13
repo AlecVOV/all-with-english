@@ -158,15 +158,42 @@ const schema = a.schema({
           allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
           allow.authenticated().to(['read']),
           // 'delete' is needed for deleteFolder (Amplify refuses to delete a row with a field the caller may not
-          // delete); it also lets updateFolder set the list to null, i.e. back to community (◊◊)
-          allow.groups(['teachers', 'admins']).to(['read', 'delete']),
+          // delete); it also lets updateFolder set the list to null, i.e. back to community (◊◊).
+          // (audit 1.4) only the folder's owner and admins
+          allow.ownerDefinedIn('owner').identityClaim('sub').to(['read', 'delete']),
+          allow.group('admins'),
+        ]),
+      /**
+       * (audit 1.4) the teacher who made the folder (Cognito sub). Folders from
+       * before have none: only admins change them until an admin gives them to
+       * a teacher. Only admins change it.
+       */
+      owner: a
+        .string()
+        .authorization((allow) => [
+          allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
+          allow.authenticated().to(['read']),
+          allow.groups(['teachers']).to(['create']),
+          allow.ownerDefinedIn('owner').identityClaim('sub').to(['read', 'delete']),
+          allow.group('admins'),
+        ]),
+      /** (audit 1.4) the owner's email, for admins: owner and admins only */
+      ownerEmail: a
+        .string()
+        .authorization((allow) => [
+          allow.groups(['teachers']).to(['create']),
+          allow.ownerDefinedIn('owner').identityClaim('sub').to(['read', 'delete']),
+          allow.group('admins'),
         ]),
       wordSets: a.hasMany('WordSet', 'folderId'),
     })
     .authorization((allow) => [
       allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
       allow.authenticated().to(['read']),
-      allow.groups(['teachers', 'admins']),
+      // (audit 1.4) teachers make folders; each changes only their own; admins every folder
+      allow.groups(['teachers']).to(['create']),
+      allow.ownerDefinedIn('owner').identityClaim('sub').to(['read', 'update', 'delete']),
+      allow.group('admins'),
     ]),
 
   Word: a
@@ -197,7 +224,8 @@ const schema = a.schema({
        * class, or when its teacher opens /teacher).
        */
       ownerEmail: a.string().authorization((allow) => [
-        allow.groups(['teachers']).to(['create', 'read']),
+        // (audit 1.4) no longer readable by every teacher: the class owner and admins
+        allow.groups(['teachers']).to(['create']),
         allow.owner().identityClaim('sub'),
         allow.group('admins'),
       ]),
@@ -212,7 +240,7 @@ const schema = a.schema({
     .authorization((allow) => [
       // (audit 1.4) no 'listen' (would stream every new class code); listClassrooms is refused to players by the model guard
       allow.guest().to(['get', 'list']), allow.authenticated('identityPool').to(['get', 'list']),
-      allow.authenticated().to(['read']),
+      // (audit 1.4) a teacher reads their own classes only (no more allow.authenticated() read of every class)
       allow.groups(['teachers']).to(['create']),
       allow.owner().identityClaim('sub').to(['read', 'update', 'delete']),
       allow.group('admins'),
@@ -234,8 +262,8 @@ const schema = a.schema({
     .secondaryIndexes((index) => [index('classId').queryField('assignmentsByClass')])
     .authorization((allow) => [
       allow.guest().to(['get', 'list']), allow.authenticated('identityPool').to(['get', 'list']),
-      allow.authenticated().to(['read']),
-      allow.groups(['teachers']).to(['read', 'create']),
+      // (audit 1.4) a teacher reads their own assignments only
+      allow.groups(['teachers']).to(['create']),
       allow.owner().identityClaim('sub').to(['read', 'update', 'delete']),
       allow.group('admins'),
     ]),
@@ -266,7 +294,7 @@ const schema = a.schema({
     .authorization((allow) => [
       // the model guard limits players to one room by code / one battle's subscription (amplify/data/guards)
       allow.guest().to(['get', 'list', 'listen']), allow.authenticated('identityPool').to(['get', 'list', 'listen']),
-      allow.authenticated().to(['read']),
+      // (audit 1.4) a teacher reads their own battles only
       allow.groups(['teachers']).to(['create']),
       allow.owner().identityClaim('sub').to(['read', 'update', 'delete']),
       allow.group('admins'),
@@ -398,7 +426,10 @@ const schema = a.schema({
     })
     .returns(a.ref('WordSet'))
     .authorization((allow) => [allow.authenticated(), allow.groups(['teachers', 'admins'])])
-    .handler(a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/createLesson.js' })),
+    .handler([
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadFolders.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/createLesson.js' }),
+    ]),
 
   /** Signed in (email code): change a lesson's title and words. */
   saveLesson: a
@@ -431,6 +462,7 @@ const schema = a.schema({
     .authorization((allow) => [allow.groups(['teachers', 'admins'])])
     .handler([
       a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadLesson.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadFolders.js' }),
       a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/reviewLesson.js' }),
     ]),
 
@@ -471,7 +503,11 @@ const schema = a.schema({
     .arguments({ id: a.id().required(), folderId: a.id() })
     .returns(a.ref('WordSet'))
     .authorization((allow) => [allow.groups(['teachers', 'admins'])])
-    .handler(a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/setLessonFolder.js' })),
+    .handler([
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadLesson.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadFolders.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/setLessonFolder.js' }),
+    ]),
 
   // ---------- (◊◊) which classes a folder is for ----------
 

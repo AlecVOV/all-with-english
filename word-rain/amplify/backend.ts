@@ -57,6 +57,8 @@ for (const model of ['Battle', 'BattlePlayer', 'ChainMatch', 'GameResult']) {
 const { tables } = backend.data.resources;
 const lessonTx = backend.data.addDynamoDbDataSource('LessonTxDataSource', tables['WordSet']);
 tables['WordSetRevision'].grantReadWriteData(lessonTx);
+// (audit 1.4) lessons are filed only in folders the teacher owns: the lesson resolvers read Folder
+tables['Folder'].grantReadData(lessonTx);
 
 // ---------- which classes a folder is for (data/resource.ts, note ◊◊) ----------
 // setFolderClasses writes the Folder table and reads Classroom (who owns each class).

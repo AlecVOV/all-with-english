@@ -187,6 +187,10 @@ async function refreshBoards() {
 
 /** A teacher edits their own classes; an admin every class. */
 const canEdit = (c: Classroom) => isAdmin.value || c.owner === session.value?.sub;
+// (audit 1.4) an admin sees every class: a filter by the teacher's email
+const ownerFilter = ref('');
+const ownerEmails = computed(() => [...new Set(classes.value.map((c) => c.ownerEmail || '(chưa rõ email)'))].sort());
+const shownClasses = computed(() => (isAdmin.value && ownerFilter.value ? classes.value.filter((c) => (c.ownerEmail || '(chưa rõ email)') === ownerFilter.value) : classes.value));
 const canManage = (a: Assignment) => isAdmin.value || a.owner === session.value?.sub;
 const assignmentsOf = (classId: string) => assignments.value.filter((a) => a.classId === classId);
 const resultsOf = (classId: string) => results.value.filter((r) => r.classId === classId);
@@ -299,6 +303,13 @@ onMounted(async () => {
         Học sinh nhập <strong>mã lớp</strong> và tên ở màn PRESS START; kết quả các lượt chơi sẽ hiện ở trang tiến độ.
         <template v-if="isAdmin"> Quản trị viên thấy lớp của mọi giáo viên.</template>
       </p>
+      <label v-if="isAdmin && ownerEmails.length > 1" class="owner-filter">
+        Lớp của giáo viên
+        <select v-model="ownerFilter" class="px-select px-sunken">
+          <option value="">(tất cả)</option>
+          <option v-for="e in ownerEmails" :key="e" :value="e">{{ e }}</option>
+        </select>
+      </label>
 
       <form class="new-class" @submit.prevent="addClass">
         <PixelInput v-model="newClassName" label="Tên lớp mới" placeholder="Ví dụ: 7A – sáng thứ Hai" maxlength="60" />
@@ -312,7 +323,7 @@ onMounted(async () => {
       </PixelPanel>
       <p v-if="extrasError" class="alert" role="alert">{{ extrasError }}</p>
       <ul v-if="!classesLoading && classes.length" class="classes">
-        <li v-for="c in classes" :key="c.id">
+        <li v-for="c in shownClasses" :key="c.id">
           <TeacherClassCard
             :classroom="c"
             :assignments="assignmentsOf(c.id)"
@@ -357,6 +368,12 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.owner-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
 .pending-badge {
   margin-left: var(--sp-1);
   padding: 2px var(--sp-1);

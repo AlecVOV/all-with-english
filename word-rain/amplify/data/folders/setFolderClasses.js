@@ -45,6 +45,8 @@ export function request(ctx) {
   const who = caller(ctx);
   if (!who.staff) util.error('Chỉ giáo viên hoặc quản trị viên được gán thư mục cho lớp.', 'Unauthorized');
   if (!who.sub) util.error('Không xác định được tài khoản.', 'Unauthorized');
+  // (audit 1.4) a teacher gives only their own folders to classes; folders without an owner: admins only
+  if (!who.admin && ctx.stash.folder.owner !== who.sub) util.error('Bạn chỉ gán lớp cho thư mục của chính mình.', 'Unauthorized');
   const next = nextClassIds(who, ctx.stash.old, ctx.stash.requested, ctx.stash.owners);
   const now = util.time.nowISO8601();
 

@@ -52,8 +52,21 @@ function caller(ctx) {
   const claims = id.claims || {};
   const groups = id.groups || claims['cognito:groups'] || [];
   const staff = groups.indexOf('teachers') >= 0 || groups.indexOf('admins') >= 0;
-  return { sub: id.sub || claims.sub || null, email: claims.email || null, staff: staff };
+  return { sub: id.sub || claims.sub || null, email: claims.email || null, staff: staff, admin: groups.indexOf('admins') >= 0 };
 }
+
+/**
+ * (audit 1.4) May this caller put a lesson in (or take it out of) this
+ * folder? Admins: any. Teachers: only a folder they own; a folder that no
+ * longer exists counts as none. Folders come from loadFolders.js (stash).
+ */
+function checkFolder(ctx, who, folderId) {
+  if (!folderId || who.admin) return;
+  const folder = (ctx.stash.folders || {})[folderId];
+  if (!folder) return;
+  if (folder.owner !== who.sub) util.error('Bạn chỉ xếp bài vào (hoặc ra khỏi) thư mục của chính mình.', 'Unauthorized');
+}
+
 
 function cleanName(name) {
   const n = typeof name === 'string' ? name.trim().slice(0, 40) : '';
@@ -113,7 +126,10 @@ export function request(ctx) {
   };
   if (who.sub) lesson.createdBySub = who.sub;
   // only a teacher/admin may file the new lesson in a folder
-  if (who.staff && ctx.args.folderId) lesson.folderId = ctx.args.folderId;
+  if (who.staff && ctx.args.folderId) {
+    checkFolder(ctx, who, ctx.args.folderId);
+    lesson.folderId = ctx.args.folderId;
+  }
   if (status === 'approved') {
     lesson.reviewedByName = name;
     lesson.reviewedAt = now;

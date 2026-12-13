@@ -34,6 +34,35 @@ const shown = computed(() => visibleFolders(props.folders, props.viewer));
 const sorted = computed(() => sortFolders(shown.value));
 const grouped = computed(() => groupByFolder(visibleLessons(props.lessons, props.folders, props.viewer), shown.value));
 const editable = computed(() => props.classes.map((c) => c.id));
+
+// ---------- (audit 1.4) whose folder: a teacher changes only their own ----------
+/** may this account rename, move, delete, give to classes, file lessons in/out of this folder? */
+const canEdit = (f: Folder | undefined | null) => !!f && (props.viewer.admin || (!!f.owner && f.owner === props.me));
+const folderById = computed(() => new Map(props.folders.map((f) => [f.id, f])));
+/** ▲▼ rewrite the order of the folders it swaps: only when they are all this account's */
+const canMove = (f: Folder, dir: -1 | 1) => {
+  const writes = moveFolder(props.folders, f.id, dir);
+  return writes.length > 0 && writes.every((w) => canEdit(folderById.value.get(w.id)));
+};
+/** folders lessons may be moved into */
+const targets = computed(() => sorted.value.filter((f) => canEdit(f)));
+/** admin: teachers to give a folder to (from the classes, whose owner is known) */
+const teachers = computed(() => {
+  const byOwner = new Map<string, string>();
+  for (const c of props.classes) if (c.owner) byOwner.set(c.owner, c.ownerEmail || byOwner.get(c.owner) || 'giáo viên chưa rõ email');
+  for (const f of props.folders) if (f.owner && !byOwner.has(f.owner)) byOwner.set(f.owner, f.ownerEmail || 'giáo viên chưa rõ email');
+  if (props.me) byOwner.set(props.me, 'bạn');
+  return [...byOwner].map(([sub, email]) => ({ sub, email })).sort((a, b) => a.email.localeCompare(b.email));
+});
+const ownerLabel = (f: Folder) => (!f.owner ? 'chưa giao cho ai' : f.owner === props.me ? 'của bạn' : f.ownerEmail || 'giáo viên khác');
+
+function assign(f: Folder, sub: string) {
+  const t = teachers.value.find((x) => x.sub === sub);
+  void run(async () => {
+    const updated = await api.assignFolder(f.id, sub || null, sub && t && t.email !== 'bạn' ? t.email : sub ? (f.ownerEmail ?? null) : null);
+    emit('update:folders', props.folders.map((x) => (x.id === f.id ? { ...x, ...updated } : x)));
+  }, sub ? `Đã giao thư mục “${f.title}”.` : `Thư mục “${f.title}” giờ chỉ quản trị viên sửa được.`);
+}
 /** a class's label in the picker: an admin sees whose class it is */
 function classLabel(c: Classroom): string {
   if (!props.viewer.admin) return c.name;
@@ -155,7 +184,8 @@ function moveLessons() {
 
 /** every lesson group, for the checkbox list: folders in order, then unfiled */
 const lessonGroups = computed(() => [
-  ...grouped.value.folders.map((g) => ({ key: g.folder.id, label: `📁 ${g.folder.title}`, lessons: g.lessons })),
+  // (audit 1.4) lessons in another teacher's folder stay where they are
+  ...grouped.value.folders.filter((g) => canEdit(g.folder)).map((g) => ({ key: g.folder.id, label: `📁 ${g.folder.title}`, lessons: g.lessons })),
   { key: '', label: UNFILED_LABEL, lessons: grouped.value.unfiled },
 ]);
 </script>
@@ -185,6 +215,7 @@ const lessonGroups = computed(() => [
           <span class="count">{{ grouped.folders.find((g) => g.folder.id === f.id)?.lessons.length ?? 0 }} bài</span>
           <span class="acts">
             <PixelButton
+              v-if="canEdit(f)"
               size="sm"
               variant="success"
               :disabled="busy || !classes.length"
@@ -193,11 +224,22 @@ const lessonGroups = computed(() => [
               @click="openClasses(f)"
               >Lớp</PixelButton
             >
-            <PixelButton size="sm" :disabled="busy || i === 0" :aria-label="`Đưa ${f.title} lên`" @click="move(f, -1)">▲</PixelButton>
-            <PixelButton size="sm" :disabled="busy || i === sorted.length - 1" :aria-label="`Đưa ${f.title} xuống`" @click="move(f, 1)">▼</PixelButton>
-            <PixelButton size="sm" variant="info" :disabled="busy" @click="startRename(f)">Đổi tên</PixelButton>
-            <PixelButton size="sm" variant="danger" :disabled="busy" @click="pendingDelete = f">Xoá</PixelButton>
+            <PixelButton size="sm" :disabled="busy || i === 0 || !canMove(f, -1)" :aria-label="`Đưa ${f.title} lên`" @click="move(f, -1)">▲</PixelButton>
+            <PixelButton size="sm" :disabled="busy || i === sorted.length - 1 || !canMove(f, 1)" :aria-label="`Đưa ${f.title} xuống`" @click="move(f, 1)">▼</PixelButton>
+            <template v-if="canEdit(f)">
+              <PixelButton size="sm" variant="info" :disabled="busy" @click="startRename(f)">Đổi tên</PixelButton>
+              <PixelButton size="sm" variant="danger" :disabled="busy" @click="pendingDelete = f">Xoá</PixelButton>
+            </template>
+            <span v-else class="readonly">chỉ xem</span>
           </span>
+          <span class="owner">{{ ownerLabel(f) }}</span>
+          <label v-if="viewer.admin" class="assign">
+            Giao cho
+            <select class="px-select px-sunken" :value="f.owner ?? ''" :disabled="busy" @change="assign(f, ($event.target as HTMLSelectElement).value)">
+              <option value="">(chỉ quản trị viên)</option>
+              <option v-for="t in teachers" :key="t.sub" :value="t.sub">{{ t.email }}</option>
+            </select>
+          </label>
           <form v-if="classesOpenId === f.id" class="class-pick" @submit.prevent="saveClasses(f)">
             <fieldset>
               <legend>Thư mục “{{ f.title }}” dành cho lớp</legend>
@@ -233,7 +275,7 @@ const lessonGroups = computed(() => [
           <span>Chuyển vào</span>
           <select v-model="target" class="px-select px-sunken">
             <option value="">{{ UNFILED_LABEL }}</option>
-            <option v-for="f in sorted" :key="f.id" :value="f.id">📁 {{ f.title }}</option>
+            <option v-for="f in targets" :key="f.id" :value="f.id">📁 {{ f.title }}</option>
           </select>
         </label>
         <PixelButton variant="primary" :disabled="busy || !picked.length" @click="moveLessons">Chuyển {{ picked.length || '' }} bài</PixelButton>
@@ -254,6 +296,16 @@ const lessonGroups = computed(() => [
 </template>
 
 <style scoped>
+.readonly,
+.owner {
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm, 0.85em);
+}
+.assign {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
 .folders {
   display: flex;
   flex-direction: column;

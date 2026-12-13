@@ -24,9 +24,13 @@ const resultRow = {
 
 describe('modelGuard: no mass listing, no streams of every room (audit 1.4)', () => {
   it('players may not list classes, rooms, players, results or assignments', () => {
-    for (const f of ['listClassrooms', 'listBattles', 'listChainMatches', 'listBattlePlayers', 'listGameResults', 'listAssignments']) {
-      expect(run(f, {})).toThrow();
-      expect(run(f, {}, teacher)).not.toThrow();
+    for (const f of ['listClassrooms', 'listBattles', 'listChainMatches', 'listBattlePlayers', 'listGameResults', 'listAssignments']) expect(run(f, {})).toThrow();
+    // a teacher lists their own classes/battles/results (owner rules); every player row and room: admins only
+    for (const f of ['listClassrooms', 'listBattles', 'listGameResults', 'listAssignments']) expect(run(f, {}, teacher)).not.toThrow();
+    const admin = { sub: 'a1', claims: { sub: 'a1' }, groups: ['admins'] };
+    for (const f of ['listBattlePlayers', 'listChainMatches']) {
+      expect(run(f, {}, teacher)).toThrow();
+      expect(run(f, {}, admin)).not.toThrow();
     }
   });
 

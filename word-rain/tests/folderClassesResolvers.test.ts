@@ -18,7 +18,9 @@ const editor = { sub: 'sub-e', claims: { sub: 'sub-e' }, groups: null };
 const CLASSES: Record<string, string> = { a1: 'sub-a', a2: 'sub-a', b1: 'sub-b', b2: 'sub-b' };
 
 /** Run the three steps as AppSync would, with the folder and Classroom table given. Returns the UpdateItem request. */
-function run(identity: unknown, folder: Record<string, unknown>, classIds: string[]) {
+function run(identity: unknown, given: Record<string, unknown>, classIds: string[]) {
+  // (audit 1.4) these cases are about a teacher's own folder; ownership has its own cases below
+  const folder = 'owner' in given ? given : { ...given, owner: (identity as { sub?: string } | null)?.sub };
   const ctx: any = { args: { folderId: folder.id, classIds }, identity, stash: { awsAppsyncApiId: API }, result: undefined, error: undefined };
   expect(load.request(ctx)).toMatchObject({ operation: 'GetItem', key: { id: folder.id }, consistentRead: true });
   ctx.result = folder;
@@ -92,5 +94,16 @@ describe('setFolderClasses', () => {
     const { ctx: c } = run(teacherA, { id: 'f1' }, ['a1']);
     c.error = { type: 'DynamoDB:ConditionalCheckFailedException', message: 'x' };
     expect(() => set.response(c)).toThrow(/người khác thay đổi/);
+  });
+});
+
+describe('setFolderClasses: only the folder\'s owner or an admin (audit 1.4)', () => {
+  it('a teacher cannot give another teacher\'s folder to classes', () => {
+    expect(() => run(teacherA, { id: 'f1', owner: 'sub-b' }, ['a1'])).toThrow(/thư mục của chính mình/);
+  });
+
+  it('a folder without an owner (from before): admins only', () => {
+    expect(() => run(teacherA, { id: 'f1', owner: null }, ['a1'])).toThrow(/thư mục của chính mình/);
+    expect(run(admin, { id: 'f1', owner: null }, ['a1']).req.update.expression).toContain('SET #c');
   });
 });

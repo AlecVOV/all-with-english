@@ -12,6 +12,7 @@ import * as loadRev from '../amplify/data/lessons/loadRevision.js';
 import * as restore from '../amplify/data/lessons/restoreLesson.js';
 import * as folder from '../amplify/data/lessons/setLessonFolder.js';
 import * as del from '../amplify/data/lessons/deleteLesson.js';
+import * as loadFolders from '../amplify/data/lessons/loadFolders.js';
 
 const API = 'api123';
 const items = [
@@ -297,5 +298,38 @@ describe('restoreLesson brings a deleted lesson back (audit D2)', () => {
     const rev = { id: 'R2', wordSetId: 'L1', at: 'x', action: 'edit', after: { title: 'T', items, status: 'approved' } };
     const req = restore.request(loadedWith(lesson({ status: 'pending' }), rev));
     expect(req.transactItems[0].update.expressionValues).toMatchObject({ ':s': 'pending' });
+  });
+});
+
+describe('filing lessons: only in and out of the teacher\'s own folders (audit 1.4)', () => {
+  const admin = { sub: 'sub-z', claims: { sub: 'sub-z', 'cognito:groups': ['admins'] }, groups: ['admins'] };
+  const folders = { mine: { id: 'mine', owner: 'sub-t' }, theirs: { id: 'theirs', owner: 'sub-x' }, old: { id: 'old', owner: null } };
+
+  it('loadFolders reads the folder asked for and the lesson\'s current one, in one batch', () => {
+    const c = ctx({ id: 'L1', folderId: 'mine' }, teacher, { before: lesson({ folderId: 'theirs' }) });
+    const req = loadFolders.request(c);
+    expect(req.tables[`Folder-${API}-NONE`].keys).toEqual([{ id: 'mine' }, { id: 'theirs' }]);
+    c.result = { data: { [`Folder-${API}-NONE`]: [folders.mine, folders.theirs] } };
+    loadFolders.response(c);
+    expect(Object.keys(c.stash.folders)).toEqual(['mine', 'theirs']);
+    expect(loadFolders.request(ctx({ id: 'L1' }, teacher)).tables[`Folder-${API}-NONE`].keys).toEqual([{ id: '-' }]);
+  });
+
+  it('setLessonFolder: own folder yes; another teacher\'s or an ownerless one, in or out, no; admins anywhere', () => {
+    const go = (identity: unknown, folderId: string | null, current: string | null) =>
+      () => folder.request(ctx({ id: 'L1', folderId }, identity, { before: lesson({ folderId: current }), folders }));
+    expect(go(teacher, 'mine', null)).not.toThrow();
+    expect(go(teacher, null, 'mine')).not.toThrow();
+    expect(go(teacher, 'theirs', null)).toThrow(/thư mục của chính mình/);
+    expect(go(teacher, 'mine', 'theirs')).toThrow(/thư mục của chính mình/);
+    expect(go(teacher, 'old', null)).toThrow(/thư mục của chính mình/);
+    expect(go(admin, 'theirs', 'old')).not.toThrow();
+  });
+
+  it('createLesson and reviewLesson: the same rule for the folder asked for', () => {
+    expect(() => create.request(ctx({ id: 'L5', title: 'T', items, folderId: 'theirs' }, teacher, { folders }))).toThrow(/thư mục của chính mình/);
+    expect(create.request(ctx({ id: 'L5', title: 'T', items, folderId: 'mine' }, teacher, { folders })).transactItems[0].attributeValues.folderId).toBe('mine');
+    const c = ctx({ id: 'L1', decision: 'approve', folderId: 'theirs' }, teacher, { before: lesson({ status: 'pending' }), folders });
+    expect(() => review.request(c)).toThrow(/thư mục của chính mình/);
   });
 });
