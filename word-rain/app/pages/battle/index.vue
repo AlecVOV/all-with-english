@@ -35,7 +35,7 @@ const hurt = ref(false);
 /** my correct answer took the boss's last health */
 const finalBlow = ref(false);
 let stopBattle: (() => void) | null = null;
-let stopPlayers: (() => void) | null = null;
+let stopPlayers: ReturnType<ReturnType<typeof useBattle>['watchPlayers']> | null = null;
 
 const needsUpdate = computed(() => !!battle.value && battleNeedsUpdate(battle.value.questions));
 const questions = computed(() => parseQuestions(battle.value?.questions));
@@ -76,7 +76,11 @@ watch([status, index], ([s]) => {
     startClock();
     music.setScene('boss');
   } else music.setScene('menu');
-  if (s === 'ended') recordBattle();
+  if (s === 'ended') {
+    recordBattle();
+    // the battle is over: one last look at the players, then stop polling
+    stopPlayers?.settle();
+  }
 });
 
 // ---------- joining ----------

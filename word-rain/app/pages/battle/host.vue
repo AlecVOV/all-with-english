@@ -58,7 +58,7 @@ const players = ref<BattlePlayer[]>([]);
 const keys = ref<QuestionKey[]>([]);
 const qr = ref<QrCode | null>(null);
 let stopBattle: (() => void) | null = null;
-let stopPlayers: (() => void) | null = null;
+let stopPlayers: ReturnType<typeof battleApi.watchPlayers> | null = null;
 
 const ANSWERS_KEY = (id: string) => `wordrain:battle-answers:${id}`;
 
@@ -119,7 +119,11 @@ watch(hits, (now, before) => {
     setTimeout(() => (hurt.value = false), 300);
   }
 });
-watch(status, (s) => music.setScene(s === 'question' ? 'boss' : 'menu'));
+watch(status, (s) => {
+  music.setScene(s === 'question' ? 'boss' : 'menu');
+  // the battle is over: one last look at the players, then stop polling (the screen may stay on the board)
+  if (s === 'ended') stopPlayers?.settle();
+});
 
 // ---------- setup ----------
 

@@ -133,6 +133,13 @@ export function useChainMatch() {
     let poll: ReturnType<typeof setInterval> | null = null;
     let lastTurnNo = -1;
     let lastStatus = '';
+    const stop = () => {
+      stopped = true;
+      sub?.unsubscribe();
+      sub = null;
+      if (poll) clearInterval(poll);
+      poll = null;
+    };
     const push = (row: MatchRow | null) => {
       if (stopped || !row) return;
       // older copies arriving late (poll vs subscription) are dropped
@@ -140,9 +147,12 @@ export function useChainMatch() {
       lastTurnNo = row.turnNo;
       lastStatus = row.status;
       onChange(row);
+      // "ended" is final: stop, or a review screen left open keeps polling
+      if (row.status === 'ended') stop();
     };
     const refresh = () => getMatch(id).then(push, () => {});
     const startPolling = (ms: number) => {
+      if (stopped) return;
       if (poll) clearInterval(poll);
       poll = setInterval(refresh, ms);
     };
@@ -154,16 +164,14 @@ export function useChainMatch() {
         const obs = client.graphql({ query: ON_UPDATE, variables: { filter: { id: { eq: id } } }, ...auth }) as unknown as {
           subscribe: (o: { next: (v: { data: { onUpdateChainMatch: MatchRow } }) => void; error: () => void }) => { unsubscribe: () => void };
         };
-        sub = obs.subscribe({ next: (v) => push(v?.data?.onUpdateChainMatch), error: () => startPolling(FALLBACK_POLL_MS) });
+        const s = obs.subscribe({ next: (v) => push(v?.data?.onUpdateChainMatch), error: () => startPolling(FALLBACK_POLL_MS) });
+        if (stopped) s.unsubscribe();
+        else sub = s;
       } catch {
         startPolling(FALLBACK_POLL_MS);
       }
     });
-    return () => {
-      stopped = true;
-      sub?.unsubscribe();
-      if (poll) clearInterval(poll);
-    };
+    return stop;
   }
 
   return { getMatch, findOpenMatch, createMatch, joinMatch, writeTurn, watchMatch };
