@@ -5,6 +5,7 @@
  * show the boss, the answers and the ranking. The answers stay on this
  * device (sessionStorage), never in the Battle row.
  */
+import { visibleFolders, visibleLessons } from '../../utils/folderAccess';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Battle, BattlePlayer } from '../../composables/useBattle';
 import type { Classroom } from '../../composables/useClassrooms';
@@ -282,9 +283,13 @@ onMounted(async () => {
   ready.value = true;
   if (!isTeacher.value) return;
   try {
-    const [l, c, f] = await Promise.all([listWordSets(), listClassrooms(), listFolders().catch(() => [])]);
-    lessons.value = l.map((x) => ({ id: x.id, title: x.title, folderId: x.folderId }));
-    folders.value = f;
+    const { viewer, ready: viewerReady, setTeacherClasses } = useLessonViewer();
+    const [l, c, f] = await Promise.all([listWordSets(), listClassrooms(), listFolders().catch(() => null)]);
+    setTeacherClasses(c);
+    await viewerReady();
+    // round 9: community lessons + those in folders of this teacher's classes (utils/folderAccess)
+    lessons.value = visibleLessons(l, f, viewer.value).map((x) => ({ id: x.id, title: x.title, folderId: x.folderId }));
+    folders.value = visibleFolders(f ?? [], viewer.value);
     classes.value = c;
   } catch (e) {
     error.value = (e as Error).message;

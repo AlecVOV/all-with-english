@@ -5,6 +5,7 @@
  * folder), rejected with a reason, or edited then approved (/edit?approve=1).
  * The server writes a revision for every decision.
  */
+import { visibleFolders, visibleLessons } from '../../utils/folderAccess';
 import { onMounted, ref } from 'vue';
 import type { Lesson } from '../../composables/useWordSets';
 import type { Folder } from '../../composables/useFolders';
@@ -16,6 +17,7 @@ const teacher = useTeacher();
 const { isTeacher } = teacher;
 const { listWordSets, getWordSetWithWords } = useWordSets();
 const { listFolders } = useFolders();
+const { viewer, ready: viewerReady } = useLessonViewer();
 const { listRevisions, reviewLesson } = useLessonReview();
 const { profile } = useProfile();
 
@@ -43,9 +45,10 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    const [lessons, f] = await Promise.all([listWordSets({ status: 'pending' }), listFolders().catch(() => [] as Folder[])]);
-    folders.value = sortFolders(f);
-    const waiting = lessons.filter((l) => lessonStatus(l) === 'pending');
+    const [lessons, f] = await Promise.all([listWordSets({ status: 'pending' }), listFolders().catch(() => null), viewerReady()]);
+    // round 9: community + this teacher's classes (an admin: everything), utils/folderAccess
+    folders.value = sortFolders(visibleFolders(f ?? [], viewer.value));
+    const waiting = visibleLessons(lessons, f, viewer.value).filter((l) => lessonStatus(l) === 'pending');
     cards.value = await Promise.all(
       waiting.map(async (lesson) => {
         const [{ words }, revisions] = await Promise.all([getWordSetWithWords(lesson.id), listRevisions(lesson.id).catch(() => [] as Revision[])]);

@@ -5,6 +5,7 @@
  * and their words; anyone signed in may help fix them (/edit/<id>). They
  * appear in the main list, battles and assignments only once approved.
  */
+import { visibleLessons } from '../utils/folderAccess';
 import { computed, onMounted, ref } from 'vue';
 import type { Lesson, LessonWord } from '../composables/useWordSets';
 import { lessonStatus, STATUS_LABEL } from '../utils/lessonDiff';
@@ -41,7 +42,10 @@ async function toggle(id: string) {
 onMounted(async () => {
   await ensureSession();
   try {
-    lessons.value = await listWordSets({ status: 'pending' });
+    const { viewer, ready: viewerReady } = useLessonViewer();
+    const [list, folders] = await Promise.all([listWordSets({ status: 'pending' }), useFolders().listFolders().catch(() => null), viewerReady()]);
+    // round 9: a lesson waiting in a class folder is for that class (utils/folderAccess)
+    lessons.value = visibleLessons(list, folders, viewer.value);
     if (justMade) void toggle(justMade);
   } catch (e) {
     error.value = (e as Error).message;

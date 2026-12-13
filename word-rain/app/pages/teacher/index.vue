@@ -4,7 +4,7 @@
  * asks for a new password), then manage classes. Each class has a join code
  * students type at PRESS START; their rounds then show up in Tiến độ.
  */
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import type { Classroom } from '../../composables/useClassrooms';
 import { sortAssignments, type Assignment } from '../../composables/useAssignments';
 import type { GameResultRow } from '../../composables/useGameResults';
@@ -24,6 +24,16 @@ const results = ref<GameResultRow[]>([]);
 const lessons = ref<Array<{ id: string; title: string; folderId?: string | null; createdAt?: string | null }>>([]);
 const { listFolders } = useFolders();
 const folders = ref<Folder[]>([]);
+// round 9: which folders this account sees, and which classes it may give them to
+const lessonViewer = useLessonViewer();
+const { viewer } = lessonViewer;
+/** classes this account may put on a folder: a teacher's own, every class for an admin */
+const editableClasses = computed(() => (isAdmin.value ? classes.value : classes.value.filter((c) => c.owner === session.value?.sub)));
+const editableClassIds = computed(() => editableClasses.value.map((c) => c.id));
+const classNames = computed(() => new Map(classes.value.map((c) => [c.id, c.name])));
+function patchFolderClasses(folderId: string, classIds: string[]) {
+  folders.value = folders.value.map((f) => (f.id === folderId ? { ...f, classIds } : f));
+}
 const extrasError = ref('');
 /** lessons waiting for review (badge on "Duyệt bài") */
 const pendingCount = ref(0);
@@ -108,6 +118,7 @@ async function loadClasses() {
   classError.value = '';
   try {
     classes.value = await listClassrooms();
+    void fillOwnerEmails();
   } catch (e) {
     classError.value = (e as Error).message;
   } finally {
@@ -136,6 +147,21 @@ async function loadExtras() {
     return;
   }
   void refreshBoards();
+}
+
+/** round 9: classes made before ownerEmail was stored get it now (so an admin can tell whose they are) */
+async function fillOwnerEmails() {
+  const me = session.value;
+  if (!me?.email) return;
+  for (const c of classes.value) {
+    if (c.owner !== me.sub || c.ownerEmail) continue;
+    try {
+      await useClassrooms().setOwnerEmail(c.id, me.email);
+      patchClass(c.id, { ownerEmail: me.email });
+    } catch {
+      // next visit tries again
+    }
+  }
 }
 
 /** Publish a new top 10 for classes showing one, when it changed (one write per class at most). */
@@ -190,6 +216,9 @@ async function confirmDelete() {
     classError.value = (e as Error).message;
   }
 }
+
+// every page shares this account's classes (useLessonViewer), kept in step with this list
+watch(classes, (list) => lessonViewer.setTeacherClasses(list));
 
 onMounted(async () => {
   await teacher.ensureSession();
@@ -276,6 +305,8 @@ onMounted(async () => {
             :results="resultsOf(c.id)"
             :lessons="lessons"
             :folders="folders"
+            :viewer="viewer"
+            :editable-class-ids="editableClassIds"
             :members="membersOf(c.id)"
             :others-class="isAdmin && c.owner !== session.sub"
             :can-manage="canManage"
@@ -283,6 +314,7 @@ onMounted(async () => {
             @assigned="(a) => (assignments = sortAssignments([a, ...assignments]))"
             @unassigned="(id) => (assignments = assignments.filter((x) => x.id !== id))"
             @updated="(patch) => patchClass(c.id, patch)"
+            @folder-classes="patchFolderClasses"
           />
         </li>
       </ul>
@@ -299,6 +331,10 @@ onMounted(async () => {
       <TeacherFolders
         :folders="folders"
         :lessons="lessons"
+        :viewer="viewer"
+        :classes="editableClasses"
+        :class-names="classNames"
+        :me="session.sub"
         @update:folders="(f) => (folders = f)"
         @update:lessons="(l) => (lessons = l)"
       />

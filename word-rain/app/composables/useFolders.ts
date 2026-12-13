@@ -21,6 +21,8 @@ export interface Folder {
   description?: string | null;
   color?: string | null;
   createdAt?: string | null;
+  /** round 9: the classes this folder is for; empty / missing = community (utils/folderAccess.ts) */
+  classIds?: Array<string | null> | null;
 }
 export interface FolderLesson {
   id: string;
@@ -32,7 +34,7 @@ export interface FolderLesson {
   status?: string | null;
 }
 
-const FIELDS = 'id title order description color createdAt';
+const FIELDS = 'id title order description color createdAt classIds';
 const LESSON_FIELDS = 'id title wordCount folderId createdAt status';
 
 const LIST = /* GraphQL */ `
@@ -77,6 +79,12 @@ const FILE_LESSON = /* GraphQL */ `
     setLessonFolder(id: $id, folderId: $folderId) { id folderId }
   }
 `;
+// round 9: the only way to change Folder.classIds (a teacher: own classes only)
+const SET_CLASSES = /* GraphQL */ `
+  mutation SetFolderClasses($folderId: ID!, $classIds: [ID]!) {
+    setFolderClasses(folderId: $folderId, classIds: $classIds) { id classIds }
+  }
+`;
 
 function messageOf(e: unknown): string {
   const errs = (e as { errors?: { message: string }[] })?.errors;
@@ -109,7 +117,12 @@ async function mutation(query: string, variables: object): Promise<MutationResul
 const CACHE_KEY = 'wordrain:folders';
 
 export function useFolders() {
-  /** Every folder (unsorted: see sortFolders). Offline: the copy from the last visit, or none. */
+  /**
+   * Every folder (unsorted: see sortFolders). Offline: the copy from the last
+   * visit, or none. Throws when they cannot be read: callers then pass null
+   * to utils/folderAccess, which hides filed lessons (they might be in a
+   * class folder).
+   */
   async function listFolders(): Promise<Folder[]> {
     try {
       const all: Folder[] = [];
@@ -167,6 +180,16 @@ export function useFolders() {
   }
 
   /**
+   * Give a folder to classes (empty: community). A teacher's list is about
+   * their own classes only; the server keeps other teachers' classes and
+   * returns the folder's whole new list.
+   */
+  async function setFolderClasses(folderId: string, classIds: readonly string[]): Promise<string[]> {
+    const data = await gql<{ setFolderClasses: { classIds?: Array<string | null> | null } | null }>(SET_CLASSES, { folderId, classIds: [...classIds] });
+    return (data.setFolderClasses?.classIds ?? []).filter((id): id is string => !!id);
+  }
+
+  /**
    * Delete a folder without deleting any lesson: its lessons are taken out
    * first (folderId null), and the folder goes only if that worked. Lessons
    * are re-read from the folder itself, so none is missed.
@@ -177,5 +200,5 @@ export function useFolders() {
     await runOne(() => mutation(DELETE, { input: { id } }));
   }
 
-  return { listFolders, getFolderWithLessons, createFolder, updateFolder, fileLessons, deleteFolder };
+  return { listFolders, getFolderWithLessons, createFolder, updateFolder, fileLessons, setFolderClasses, deleteFolder };
 }

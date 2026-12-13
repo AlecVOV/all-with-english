@@ -19,6 +19,8 @@ export interface Classroom {
   name: string;
   code: string;
   owner?: string | null;
+  /** round 9: the teacher's email; read by teachers/admins only (guests never ask for it) */
+  ownerEmail?: string | null;
   createdAt?: string | null;
   /** students see the class's top 10 (snapshot in leaderboard) */
   showLeaderboard?: boolean | null;
@@ -28,15 +30,19 @@ export interface Classroom {
 }
 
 const FIELDS = 'id name code owner createdAt showLeaderboard leaderboard leaderboardAt';
+/** teachers/admins may also read ownerEmail (a guest asking for it gets an error) */
+const STAFF_FIELDS = `${FIELDS} ownerEmail`;
 
-const LIST = /* GraphQL */ `
+const listQuery = (fields: string) => /* GraphQL */ `
   query ListClassrooms($filter: ModelClassroomFilterInput, $limit: Int, $nextToken: String) {
     listClassrooms(filter: $filter, limit: $limit, nextToken: $nextToken) {
-      items { ${FIELDS} }
+      items { ${fields} }
       nextToken
     }
   }
 `;
+const LIST = listQuery(FIELDS);
+const STAFF_LIST = listQuery(STAFF_FIELDS);
 const CREATE = /* GraphQL */ `
   mutation CreateClassroom($input: CreateClassroomInput!) {
     createClassroom(input: $input) { ${FIELDS} }
@@ -92,7 +98,7 @@ async function listAll(filter?: object, stopAtFirst = false): Promise<Classroom[
   do {
     let res: { data: ListResult };
     try {
-      res = (await client.graphql({ query: LIST, variables: { filter, limit: 1000, nextToken }, ...auth })) as {
+      res = (await client.graphql({ query: 'authMode' in auth ? STAFF_LIST : LIST, variables: { filter, limit: 1000, nextToken }, ...auth })) as {
         data: ListResult;
       };
     } catch (e) {
@@ -105,10 +111,16 @@ async function listAll(filter?: object, stopAtFirst = false): Promise<Classroom[
 }
 
 export function useClassrooms() {
-  /** A teacher gets their own classes, an admin every class; newest first. */
+  /**
+   * A teacher gets their own classes, an admin every class; newest first.
+   * (Since round 8 every signed-in user may read every class, so a
+   * teacher's list is narrowed here to the classes they own.)
+   */
   async function listClassrooms(): Promise<Classroom[]> {
     const all = await listAll();
-    return all.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+    const { session, isTeacher, isAdmin } = useTeacher();
+    const mine = isTeacher.value && !isAdmin.value ? all.filter((c) => c.owner === session.value?.sub) : all;
+    return mine.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
   }
 
   /** Look a typed code up (works for guests). Null when the code is malformed or unknown. */
@@ -128,7 +140,8 @@ export function useClassrooms() {
     const auth = await dataAuth();
     // id made here, so a retry after a lost response cannot create a second class
     // owner sent by the app: since round 8 only the teachers group may create, the owner rule no longer fills it
-    const input = { id: newRecordId(), name: name.trim(), code: generateClassCode(), owner: useTeacher().session.value?.sub ?? null };
+    const s = useTeacher().session.value;
+    const input = { id: newRecordId(), name: name.trim(), code: generateClassCode(), owner: s?.sub ?? null, ownerEmail: s?.email || null };
     try {
       await runOne(() => client.graphql({ query: CREATE, variables: { input }, ...auth }) as Promise<MutationResult>);
     } catch (e) {
@@ -173,5 +186,15 @@ export function useClassrooms() {
     }
   }
 
-  return { listClassrooms, findClassByCode, getClassroom, createClassroom, deleteClassroom, updateLeaderboard };
+  /** round 9: fill in the teacher's email on a class made before it was stored (its owner or an admin) */
+  async function setOwnerEmail(id: string, ownerEmail: string): Promise<void> {
+    const auth = await dataAuth();
+    try {
+      await runOne(() => client.graphql({ query: UPDATE, variables: { input: { id, ownerEmail } }, ...auth }) as Promise<MutationResult>);
+    } catch (e) {
+      throw new Error(messageOf(e));
+    }
+  }
+
+  return { setOwnerEmail, listClassrooms, findClassByCode, getClassroom, createClassroom, deleteClassroom, updateLeaderboard };
 }

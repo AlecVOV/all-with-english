@@ -2,7 +2,8 @@
 import { computed, ref, onMounted } from 'vue';
 import { BADGES, liveStreak, loadStreak, loadUnlocked } from '../utils/achievements';
 import { browserStore } from '../utils/localStore';
-import { groupByFolder, UNFILED_LABEL } from '../utils/folders';
+import { UNFILED_LABEL } from '../utils/folders';
+import { homeSections, visibleLessons } from '../utils/folderAccess';
 import { isApproved } from '../utils/lessonDiff';
 import type { Folder } from '../composables/useFolders';
 
@@ -11,9 +12,14 @@ const { listFolders } = useFolders();
 const { profile } = useProfile();
 /** lessons waiting for a teacher (or rejected), shown on /cho-duyet */
 const pendingCount = ref(0);
-const folders = ref<Folder[]>([]);
-/** folders first (with how many lessons each holds), then the lessons in none */
-const grouped = computed(() => groupByFolder(wordSets.value, folders.value));
+/** null: the folders could not be read (then only lessons in no folder are listed) */
+const folders = ref<Folder[] | null>([]);
+// round 9: class folders only for their classes (utils/folderAccess)
+const { viewer, ready: viewerReady, classList } = useLessonViewer();
+/** "Thư mục của lớp bạn", then "Cộng đồng" (community folders, then lessons in no folder) */
+const sections = computed(() => homeSections(wordSets.value, folders.value, viewer.value, classList.value));
+const hasClassFolders = computed(() => sections.value.classes.length > 0 || sections.value.otherClasses.length > 0);
+const isEmpty = computed(() => !hasClassFolders.value && !sections.value.community.folders.length && !sections.value.community.unfiled.length);
 // Deleting a whole lesson is for signed-in teachers only (the backend refuses guests).
 const { isTeacher } = useTeacher();
 const wordSets = ref<Awaited<ReturnType<typeof listWordSets>>>([]);
@@ -29,10 +35,11 @@ async function load() {
   error.value = '';
   try {
     // folders are a nicety: if they cannot be read, every lesson is simply listed
-    const [sets, list] = await Promise.all([listWordSets({ offlineCopy: true, status: 'all' }), listFolders().catch(() => [] as Folder[])]);
+    const [sets, list] = await Promise.all([listWordSets({ offlineCopy: true, status: 'all' }), listFolders().catch(() => null), viewerReady()]);
     // round 8: only approved lessons are on the main list; the rest wait on /cho-duyet
     wordSets.value = sets.filter(isApproved);
-    pendingCount.value = sets.filter((l) => !isApproved(l)).length;
+    // (pending lessons in a class folder count only for those who see that folder)
+    pendingCount.value = visibleLessons(sets.filter((l) => !isApproved(l)), list, viewer.value).length;
     folders.value = list;
   } catch (e: any) {
     error.value = e.message ?? 'Không tải được danh sách bài học';
@@ -120,24 +127,47 @@ onMounted(load);
     <template v-else>
       <p v-if="deleteError" class="alert" role="alert">{{ deleteError }}</p>
       <h2 class="section-title font-arcade">SELECT STAGE</h2>
-      <PixelPanel v-if="wordSets.length === 0 && folders.length === 0" tone="sunken">
+      <p v-if="folders === null" class="note" role="status">Chưa tải được thư mục: tạm thời chỉ hiện các bài không nằm trong thư mục nào.</p>
+      <PixelPanel v-if="isEmpty" tone="sunken">
         <p class="empty">Chưa có bài học nào. Bấm “Bài học mới” để bắt đầu nhập từ vựng.</p>
       </PixelPanel>
       <template v-else>
-        <ul v-if="grouped.folders.length" class="folders" aria-label="Thư mục bài học">
-          <li v-for="g in grouped.folders" :key="g.folder.id">
-            <FolderCard :folder="g.folder" :count="g.lessons.length" />
-          </li>
-        </ul>
-        <h3 v-if="grouped.folders.length && grouped.unfiled.length" class="unfiled-title">{{ UNFILED_LABEL }}</h3>
-        <WordSetList
-          v-if="grouped.unfiled.length"
-          :word-sets="grouped.unfiled"
-          :deleting-id="deletingId"
-          :can-delete="isTeacher"
-          :can-history="isTeacher"
-          @delete="askDelete"
-        />
+        <section v-if="hasClassFolders" class="zone" aria-labelledby="zone-class">
+          <h3 id="zone-class" class="zone-title">🏫 {{ sections.classes.length ? 'Thư mục của lớp bạn' : 'Thư mục của các lớp' }}</h3>
+          <div v-for="c in sections.classes" :key="c.classId" class="class-group">
+            <h4 v-if="sections.classes.length > 1 || sections.otherClasses.length" class="class-title">Lớp {{ c.className }}</h4>
+            <ul class="folders" :aria-label="`Thư mục của lớp ${c.className}`">
+              <li v-for="g in c.folders" :key="g.folder.id">
+                <FolderCard :folder="g.folder" :count="g.lessons.length" />
+              </li>
+            </ul>
+          </div>
+          <div v-if="sections.otherClasses.length" class="class-group">
+            <h4 class="class-title">Lớp khác (quản trị viên thấy hết)</h4>
+            <ul class="folders" aria-label="Thư mục của các lớp khác">
+              <li v-for="g in sections.otherClasses" :key="g.folder.id">
+                <FolderCard :folder="g.folder" :count="g.lessons.length" />
+              </li>
+            </ul>
+          </div>
+        </section>
+        <section class="zone" aria-labelledby="zone-community">
+          <h3 v-if="hasClassFolders" id="zone-community" class="zone-title">🌐 Cộng đồng</h3>
+          <ul v-if="sections.community.folders.length" class="folders" aria-label="Thư mục cộng đồng">
+            <li v-for="g in sections.community.folders" :key="g.folder.id">
+              <FolderCard :folder="g.folder" :count="g.lessons.length" />
+            </li>
+          </ul>
+          <h3 v-if="sections.community.folders.length && sections.community.unfiled.length" class="unfiled-title">{{ UNFILED_LABEL }}</h3>
+          <WordSetList
+            v-if="sections.community.unfiled.length"
+            :word-sets="sections.community.unfiled"
+            :deleting-id="deletingId"
+            :can-delete="isTeacher"
+            :can-history="isTeacher"
+            @delete="askDelete"
+          />
+        </section>
       </template>
     </template>
     <ConfirmDeleteDialog
@@ -248,6 +278,24 @@ onMounted(load);
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: var(--sp-5);
+}
+.zone + .zone {
+  margin-top: var(--sp-6);
+}
+.zone-title {
+  margin: 0 0 var(--sp-4);
+  color: var(--color-highlight);
+  font-size: var(--fs-lg);
+}
+.class-title {
+  margin: 0 0 var(--sp-3);
+  color: var(--color-text-muted);
+  font-size: var(--fs-md);
+}
+.note {
+  margin-bottom: var(--sp-4);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
 }
 .unfiled-title {
   margin: 0 0 var(--sp-4);
