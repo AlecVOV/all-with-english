@@ -36,9 +36,37 @@ async function load() {
   try {
     const { tokens } = await fetchAuthSession();
     session.value = sessionFromClaims(tokens?.idToken?.payload as Record<string, unknown> | undefined);
+    if (session.value) sessionExpired.value = false;
   } catch {
     session.value = null; // no user pool session, or it could not be refreshed
   }
+}
+
+/**
+ * Set when the user pool session ran out while the app was open (a 401 on a
+ * userPool call, or Amplify could not refresh the tokens): the sign-in forms
+ * say so. Cleared by the next sign-in.
+ */
+export const sessionExpired = ref(false);
+
+/**
+ * The session is gone: forget it here and drop the stored tokens. Returns
+ * where to sign in again: '/teacher' (password) for teachers/admins,
+ * '/profile' (email code) for editors; null if nobody was signed in.
+ */
+export async function expireSession(): Promise<'/teacher' | '/profile' | null> {
+  await ensureSession();
+  const was = session.value;
+  if (!was) return null;
+  session.value = null;
+  loading = Promise.resolve();
+  sessionExpired.value = true;
+  try {
+    await signOut();
+  } catch {
+    // the tokens are refused anyway; nothing more to do
+  }
+  return inTeacherGroup(was) ? '/teacher' : '/profile';
 }
 
 /** Load the session once (later calls reuse it). */
@@ -190,5 +218,5 @@ export function useTeacher() {
     loading = Promise.resolve();
   }
 
-  return { session, isTeacher, isAdmin, signedIn, ensureSession, refresh, login, completeNewPassword, startEmailSignIn, confirmEmailCode, logout };
+  return { session, isTeacher, isAdmin, signedIn, sessionExpired, ensureSession, refresh, login, completeNewPassword, startEmailSignIn, confirmEmailCode, logout };
 }

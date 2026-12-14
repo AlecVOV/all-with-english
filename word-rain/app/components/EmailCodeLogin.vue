@@ -11,7 +11,7 @@ const props = withDefaults(defineProps<{ why?: string }>(), { why: 'Để tạo 
 const emit = defineEmits<{ done: [] }>();
 
 const teacher = useTeacher();
-const { session, isTeacher } = teacher;
+const { session, isTeacher, sessionExpired } = teacher;
 const step = ref<'email' | 'code' | 'loading'>('loading');
 const email = ref('');
 const code = ref('');
@@ -92,6 +92,7 @@ defineExpose({ logout });
       <PixelButton size="sm" @click="logout">Đăng xuất</PixelButton>
     </template>
     <form v-else-if="step === 'email'" class="form" @submit.prevent="send">
+      <p v-if="sessionExpired" class="alert" role="status">Phiên đăng nhập đã hết hạn, đăng nhập lại nhé.</p>
       <p class="why">{{ props.why }}</p>
       <PixelInput v-model="email" label="Email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="ten@gmail.com" />
       <PixelButton type="submit" variant="primary" :disabled="busy">{{ busy ? 'Đang gửi…' : 'Gửi mã đăng nhập' }}</PixelButton>
