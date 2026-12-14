@@ -22,7 +22,12 @@ cfnIdentityPool.allowUnauthenticatedIdentities = true;
 cfnUserPool.adminCreateUserConfig = { allowAdminCreateUserOnly: false };
 // (audit 1.6) the user pool cannot be deleted by mistake (a stack change that
 // would replace or remove it fails instead of deleting every account).
-cfnUserPool.deletionProtection = 'ACTIVE';
+// Only for the live backend (Amplify branch "main"): a sandbox or a test branch
+// must stay deletable (`npx ampx sandbox delete`). Amplify puts these context
+// values on the app: type "branch"/"sandbox", name = the branch (or sandbox id).
+const backendType = backend.stack.node.tryGetContext('amplify-backend-type');
+const backendName = backend.stack.node.tryGetContext('amplify-backend-name');
+cfnUserPool.deletionProtection = backendType === 'branch' && backendName === 'main' ? 'ACTIVE' : 'INACTIVE';
 
 // Sign-in codes go out through Amazon SES (Cognito's own sender allows only a
 // few emails a day), from the chilonthon.com domain verified in this account
