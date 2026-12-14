@@ -99,6 +99,49 @@ export function isSessionExpiredEvent(payload: { event?: string; data?: unknown 
   return typeof name === 'string' && EXPIRED_REFRESH.some((n) => name.startsWith(n));
 }
 
+// ---------- answers the guards give on purpose (amplify/data/guards/modelGuard.js) ----------
+
+/** errorType ClockSkew: a time this device sent is too far from the server's */
+export const CLOCK_SKEW_TEXT = 'Giờ trên máy bạn đang lệch, hãy bật giờ tự động.';
+/** errorType AppOutdated: a call only an older version of the app makes */
+export const APP_OUTDATED_TEXT = 'Có bản cập nhật, bấm để tải lại.';
+
+interface GqlError {
+  message?: string;
+  errorType?: string;
+  errorInfo?: { serverNow?: unknown } | null;
+}
+
+/**
+ * What a GraphQL answer says about this device: its clock is off (with the
+ * server's time when given), or the app is out of date.
+ */
+export function inspectApiErrors(body: unknown): { clockSkew: boolean; serverNow: number | null; outdated: boolean } {
+  const errors = (body as { errors?: unknown })?.errors;
+  const list: GqlError[] = Array.isArray(errors) ? errors : [];
+  const skew = list.find((e) => e?.errorType === 'ClockSkew');
+  const at = skew?.errorInfo?.serverNow;
+  return {
+    clockSkew: !!skew,
+    serverNow: typeof at === 'number' && Number.isFinite(at) ? at : null,
+    outdated: list.some((e) => e?.errorType === 'AppOutdated'),
+  };
+}
+
+/** An error (thrown by Amplify, or re-thrown with only its message) is the ClockSkew answer. */
+export function isClockSkewError(e: unknown): boolean {
+  if (inspectApiErrors(e).clockSkew) return true;
+  const msg = (e as Error)?.message;
+  return typeof msg === 'string' && msg.includes(CLOCK_SKEW_TEXT);
+}
+
+/** An error is the AppOutdated answer. */
+export function isAppOutdatedError(e: unknown): boolean {
+  if (inspectApiErrors(e).outdated) return true;
+  const msg = (e as Error)?.message;
+  return typeof msg === 'string' && msg.includes(APP_OUTDATED_TEXT);
+}
+
 /** What a blocked request gets instead of going out: a GraphQL error, so callers fail fast and quietly. */
 export function blockedResponse(): Response {
   return new Response(JSON.stringify({ errors: [{ errorType: 'Maintenance', message: 'Word Rain đang tạm bảo trì' }] }), {

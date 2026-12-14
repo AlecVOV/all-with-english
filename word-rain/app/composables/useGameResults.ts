@@ -3,6 +3,8 @@ import type { Schema } from '../../amplify/data/resource';
 import { newRecordId, runOne, type MutationResult } from '../utils/mutationBatch';
 import { dataAuth, ensureSession, useTeacher } from './useTeacher';
 import { activeClass, emptyProfile, parseProfile, PROFILE_KEY, type StudentProfile } from '../utils/profile';
+import { serverNow, withClockRetry } from '../utils/serverClock';
+import { isAppOutdatedError, isClockSkewError } from '../utils/apiGuard';
 
 /**
  * One saved row per finished round, for the teacher's progress page. Guests
@@ -115,7 +117,8 @@ export function resultWindowStart(nowMs: number = Date.now()): string {
   return new Date(nowMs - RESULT_DAYS * 86400_000).toISOString();
 }
 
-export function resultInput(round: RoundSummary, profile: StudentProfile, id = newRecordId(), nowMs: number = Date.now()) {
+/** expiresAt counts from the server's now (utils/serverClock.ts): the server refuses more than 3 days off */
+export function resultInput(round: RoundSummary, profile: StudentProfile, id = newRecordId(), nowMs: number = serverNow()) {
   const name = profile.name.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX);
   const cls = activeClass(profile);
   return {
@@ -137,7 +140,8 @@ export function resultInput(round: RoundSummary, profile: StudentProfile, id = n
   };
 }
 
-export type SaveOutcome = 'saved' | 'failed' | 'skipped';
+/** 'clock': refused because this device's clock is off (even after correcting); 'outdated': the app is older than the server */
+export type SaveOutcome = 'saved' | 'failed' | 'skipped' | 'clock' | 'outdated';
 
 function messageOf(e: unknown): string {
   const errs = (e as { errors?: { message: string }[] })?.errors;
@@ -157,11 +161,17 @@ export function useGameResults() {
     await ensureSession();
     // teachers/admins only (round 8: a signed-in editor still plays as a guest and saves results)
     if (useTeacher().isTeacher.value) return 'skipped';
-    const input = resultInput(round, profile);
+    // the same id on every try: a retry cannot add a second row
+    const id = newRecordId();
+    const send = () => runOne(() => client.graphql({ query: CREATE, variables: { input: resultInput(round, profile, id) } }) as Promise<MutationResult>);
     try {
-      await runOne(() => client.graphql({ query: CREATE, variables: { input } }) as Promise<MutationResult>);
+      // refused for the clock: once more, with the server's time the refusal carried
+      await withClockRetry(send, isClockSkewError);
       return 'saved';
-    } catch {
+    } catch (e) {
+      // never silent: the result screen says why (StageResult.vue)
+      if (isClockSkewError(e)) return 'clock';
+      if (isAppOutdatedError(e)) return 'outdated';
       return 'failed';
     }
   }

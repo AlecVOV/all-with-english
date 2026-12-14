@@ -3,14 +3,16 @@ export class AppSyncError extends Error {
   constructor(
     message: string,
     public type?: string,
+    public data?: unknown,
+    public info?: unknown,
   ) {
     super(message);
   }
 }
 let ids = 0;
 export const util = {
-  error(message: string, type?: string): never {
-    throw new AppSyncError(message, type);
+  error(message: string, type?: string, data?: unknown, info?: unknown): never {
+    throw new AppSyncError(message, type, data, info);
   },
   unauthorized(): never {
     throw new AppSyncError('Unauthorized', 'Unauthorized');

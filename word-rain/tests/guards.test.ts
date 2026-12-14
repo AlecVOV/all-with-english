@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest';
 import * as model from '../amplify/data/guards/modelGuard.js';
 import * as player from '../amplify/data/guards/playerGuard.js';
 import * as result from '../amplify/data/guards/resultGuard.js';
-import { NOW_ISO } from './mocks/appsyncUtils';
+import { AppSyncError, NOW_ISO } from './mocks/appsyncUtils';
+import { APP_OUTDATED_TEXT, CLOCK_SKEW_TEXT } from '../app/utils/apiGuard';
 
 const NOW = Math.floor(Date.parse(NOW_ISO) / 1000);
 const DAY = 86400;
@@ -57,9 +58,11 @@ describe('modelGuard: what a player may write (audit 1.2, 1.5)', () => {
     expect(run('createBattlePlayer', { input: playerRow })).not.toThrow();
     expect(run('createBattlePlayer', { input: { ...playerRow, score: 9999 } })).toThrow(/Điểm ban đầu/);
     expect(run('createBattlePlayer', { input: { ...playerRow, name: 'x'.repeat(41) } })).toThrow(/Tên/);
-    expect(run('createBattlePlayer', { input: { ...playerRow, expiresAt: NOW + 2 * DAY } })).toThrow(/expiresAt/);
+    // (audit 2) out of the window: the clock answer; missing: only an older app does that
+    expect(run('createBattlePlayer', { input: { ...playerRow, expiresAt: NOW + 2 * DAY } })).toThrow(CLOCK_SKEW_TEXT);
     const { expiresAt: _, ...noExpiry } = playerRow;
-    expect(run('createBattlePlayer', { input: noExpiry })).toThrow(/expiresAt/);
+    expect(run('createBattlePlayer', { input: noExpiry })).toThrow(APP_OUTDATED_TEXT);
+    expect(run('createBattlePlayer', { input: { ...playerRow, expiresAt: 'soon' } })).toThrow(/expiresAt/);
   });
 
   it('a player update touches only the answer fields, in range', () => {
@@ -91,13 +94,14 @@ describe('modelGuard: what a player may write (audit 1.2, 1.5)', () => {
     expect(run('updateChainMatch', { input: { ...turn, chain: JSON.stringify([{ word: 'x', by: 'C', points: 1 }]) } })).toThrow(/Người nối/);
     expect(run('updateChainMatch', { input: { ...turn, heartsB: 7 } })).toThrow(/Tim/);
     expect(run('updateChainMatch', { input: { ...turn, code: 'ZZZZZZ' } })).toThrow(/code/);
-    expect(run('updateChainMatch', { input: { ...turn, deadline: '2030-01-01T00:00:00Z' } })).toThrow(/Hạn lượt/);
+    expect(run('updateChainMatch', { input: { ...turn, deadline: '2030-01-01T00:00:00Z' } })).toThrow(CLOCK_SKEW_TEXT);
+    expect(run('updateChainMatch', { input: { ...turn, deadline: 'not a time' } })).toThrow(/Hạn lượt/);
     expect(run('updateChainMatch', { input: { id: 'm1', nameB: 'Bình', status: 'playing', deadline: turn.deadline } })).not.toThrow();
   });
 
   it('a result: bounded fields, about 90 days of life', () => {
     expect(run('createGameResult', { input: resultRow })).not.toThrow();
-    expect(run('createGameResult', { input: { ...resultRow, expiresAt: NOW + 365 * DAY } })).toThrow(/expiresAt/);
+    expect(run('createGameResult', { input: { ...resultRow, expiresAt: NOW + 365 * DAY } })).toThrow(CLOCK_SKEW_TEXT);
     expect(run('createGameResult', { input: { ...resultRow, missedWordIds: Array.from({ length: 201 }, (_, i) => `w${i}`) } })).toThrow(/trượt/);
     expect(run('createGameResult', { input: { ...resultRow, studentName: 'x'.repeat(41) } })).toThrow(/Tên/);
     expect(run('createGameResult', { input: { ...resultRow, extra: 'x'.repeat(100000) } })).toThrow(/extra/);
@@ -105,8 +109,67 @@ describe('modelGuard: what a player may write (audit 1.2, 1.5)', () => {
 
   it('every new battle expires within a day, even one a teacher makes; teachers are otherwise not limited here', () => {
     expect(run('createBattle', { input: { expiresAt: NOW + 6 * 3600 } }, teacher)).not.toThrow();
-    expect(run('createBattle', { input: { expiresAt: NOW + 30 * DAY } }, teacher)).toThrow(/expiresAt/);
+    expect(run('createBattle', { input: { expiresAt: NOW + 30 * DAY } }, teacher)).toThrow(CLOCK_SKEW_TEXT);
+    expect(run('createBattle', { input: {} }, teacher)).toThrow(APP_OUTDATED_TEXT);
     expect(run('updateBattlePlayer', { input: { id: 'p1', name: 'x' } }, teacher)).not.toThrow();
+  });
+});
+
+describe('modelGuard: a device clock that is off (audit 2)', () => {
+  const caught = (f: () => unknown) => {
+    try {
+      f();
+    } catch (e) {
+      return e as AppSyncError;
+    }
+    return null;
+  };
+  const HOUR = 3600;
+
+  it('rooms: accepted from now + 30 min to now + 30 h (the app sends now + 6 h)', () => {
+    for (const at of [NOW + 30 * 60, NOW + 6 * HOUR, NOW + 30 * HOUR]) {
+      expect(run('createBattlePlayer', { input: { ...playerRow, expiresAt: at } })).not.toThrow();
+      expect(run('createChainMatch', { input: { ...room, expiresAt: at } })).not.toThrow();
+      expect(run('createBattle', { input: { expiresAt: at } }, teacher)).not.toThrow();
+    }
+    for (const at of [NOW + 30 * 60 - 1, NOW, NOW - DAY, NOW + 30 * HOUR + 1]) {
+      expect(run('createBattlePlayer', { input: { ...playerRow, expiresAt: at } })).toThrow(CLOCK_SKEW_TEXT);
+      expect(run('createChainMatch', { input: { ...room, expiresAt: at } })).toThrow(CLOCK_SKEW_TEXT);
+    }
+  });
+
+  it('results: 90 days ± 3', () => {
+    for (const d of [87, 90, 93]) expect(run('createGameResult', { input: { ...resultRow, expiresAt: NOW + d * DAY } })).not.toThrow();
+    for (const at of [NOW + 87 * DAY - 1, NOW + 93 * DAY + 1]) expect(run('createGameResult', { input: { ...resultRow, expiresAt: at } })).toThrow(CLOCK_SKEW_TEXT);
+  });
+
+  it('a word-chain deadline: now ± 10 min', () => {
+    const at = (s: number) => ({ input: { id: 'm1', deadline: new Date((NOW + s) * 1000).toISOString() } });
+    for (const s of [-600, 0, 60, 600]) expect(run('updateChainMatch', at(s))).not.toThrow();
+    for (const s of [-601, 601]) expect(run('updateChainMatch', at(s))).toThrow(CLOCK_SKEW_TEXT);
+  });
+
+  it('the refusal is typed ClockSkew and carries the server time, for the app to correct itself', () => {
+    const e = caught(run('createBattlePlayer', { input: { ...playerRow, expiresAt: NOW - HOUR } }));
+    expect(e?.type).toBe('ClockSkew');
+    expect(e?.info).toEqual({ serverNow: Date.parse(NOW_ISO) });
+  });
+
+  it('an older app (lists every room or class, no expiresAt) is told to update', () => {
+    for (const f of ['listClassrooms', 'listBattles', 'listChainMatches', 'listBattlePlayers', 'listAssignments']) {
+      const e = caught(run(f, { filter: { code: { eq: 'ABCDEF' } } }));
+      expect(e?.type).toBe('AppOutdated');
+      expect(e?.message).toBe(APP_OUTDATED_TEXT);
+    }
+    const { expiresAt: _, ...old } = resultRow;
+    expect(caught(run('createGameResult', { input: old }))?.type).toBe('AppOutdated');
+  });
+
+  it('the guard says the same words as the app (app/utils/apiGuard.ts)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const code = readFileSync(new URL('../amplify/data/guards/modelGuard.js', import.meta.url), 'utf8');
+    expect(code).toContain(`'${CLOCK_SKEW_TEXT}'`);
+    expect(code).toContain(`'${APP_OUTDATED_TEXT}'`);
   });
 });
 

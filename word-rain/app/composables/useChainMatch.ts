@@ -3,6 +3,8 @@ import type { Schema } from '../../amplify/data/resource';
 import { newRecordId } from '../utils/mutationBatch';
 import { isFreshRoom, roomExpiresAt } from '../utils/rooms';
 import { createPoller } from '../utils/poller';
+import { noteRowTime, serverNow, withClockRetry } from '../utils/serverClock';
+import { isClockSkewError } from '../utils/apiGuard';
 import { HEARTS, type MatchRow } from '../utils/wordChain';
 import { generateClassCode, normalizeClassCode } from './useClassrooms';
 import { dataAuth } from './useTeacher';
@@ -15,6 +17,10 @@ import { dataAuth } from './useTeacher';
  * and as the fallback when WebSockets are blocked.
  *
  * Like useBattle, every mutation selects all fields so subscribers get them.
+ *
+ * Times (expiresAt, the turn deadline) are the server's (utils/serverClock.ts):
+ * both phones judge a turn's clock against the same "now", and a phone with
+ * a wrong clock is not refused. Every row read or written tells the offset.
  */
 const client = generateClient<Schema>();
 
@@ -55,7 +61,9 @@ async function gql<T>(query: string, variables: object): Promise<T> {
 
 export function useChainMatch() {
   async function getMatch(id: string): Promise<MatchRow | null> {
-    return (await gql<{ getChainMatch: MatchRow | null }>(GET, { id })).getChainMatch;
+    const row = (await gql<{ getChainMatch: MatchRow | null }>(GET, { id })).getChainMatch;
+    noteRowTime(row);
+    return row;
   }
 
   /** A room still waiting for its second player, by code. */
@@ -71,6 +79,7 @@ export function useChainMatch() {
         nextToken,
       });
       // TTL deletes late: an expired room is not a room any more
+      d.chainMatchesByCode.items.forEach((m) => noteRowTime(m));
       const found = d.chainMatchesByCode.items.find((m) => isFreshRoom(m));
       if (found) return found;
       nextToken = d.chainMatchesByCode.nextToken;
@@ -93,10 +102,12 @@ export function useChainMatch() {
       scoreB: 0,
       seconds: input.seconds,
       wordSetId: input.wordSetId || null,
-      expiresAt: roomExpiresAt(),
     };
     try {
-      return (await gql<{ createChainMatch: MatchRow }>(CREATE, { input: row })).createChainMatch;
+      // refused for the clock → once more, with the server's time (same id)
+      const made = await withClockRetry(() => gql<{ createChainMatch: MatchRow }>(CREATE, { input: { ...row, expiresAt: roomExpiresAt() } }), isClockSkewError);
+      noteRowTime(made.createChainMatch, true);
+      return made.createChainMatch;
     } catch (e) {
       throw new Error(`Không tạo được phòng (${messageOf(e)})`);
     }
@@ -104,14 +115,16 @@ export function useChainMatch() {
 
   /** Take the second seat. Null when someone else got it first. A moves first. */
   async function joinMatch(id: string, nameB: string, seconds: number): Promise<MatchRow | null> {
-    const input = {
+    const input = () => ({
       id,
       nameB: nameB.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 40),
       status: 'playing',
-      deadline: new Date(Date.now() + seconds * 1000).toISOString(),
-    };
+      deadline: new Date(serverNow() + seconds * 1000).toISOString(),
+    });
     try {
-      return (await gql<{ updateChainMatch: MatchRow }>(UPDATE, { input, condition: { status: { eq: 'waiting' } } })).updateChainMatch;
+      const d = await withClockRetry(() => gql<{ updateChainMatch: MatchRow }>(UPDATE, { input: input(), condition: { status: { eq: 'waiting' } } }), isClockSkewError);
+      noteRowTime(d.updateChainMatch, true);
+      return d.updateChainMatch;
     } catch (e) {
       if (isConditionFailure(e)) return null;
       throw new Error(`Không vào được phòng (${messageOf(e)})`);
@@ -124,8 +137,12 @@ export function useChainMatch() {
    * subscription brings the winning state.
    */
   async function writeTurn(id: string, expectedTurnNo: number, patch: Record<string, unknown>): Promise<MatchRow | null> {
+    // a deadline is "so many seconds from now": kept that way if it is sent again with a corrected clock
+    const ahead = typeof patch.deadline === 'string' ? Date.parse(patch.deadline) - serverNow() : null;
+    const input = () => ({ id, ...patch, ...(ahead === null ? {} : { deadline: new Date(serverNow() + ahead).toISOString() }) });
     try {
-      const d = await gql<{ updateChainMatch: MatchRow }>(UPDATE, { input: { id, ...patch }, condition: { turnNo: { eq: expectedTurnNo } } });
+      const d = await withClockRetry(() => gql<{ updateChainMatch: MatchRow }>(UPDATE, { input: input(), condition: { turnNo: { eq: expectedTurnNo } } }), isClockSkewError);
+      noteRowTime(d.updateChainMatch, true);
       return d.updateChainMatch;
     } catch (e) {
       if (isConditionFailure(e)) return null;

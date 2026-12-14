@@ -3,6 +3,7 @@ import { ref, onMounted, onBeforeUnmount } from 'vue';
 import type { GameResult } from './WordRainGame.vue';
 import type { HighScoreResult } from '../utils/highScore';
 import { LIVES, SPEED_LABELS } from '../composables/useGameState';
+import { APP_OUTDATED_TEXT, CLOCK_SKEW_TEXT } from '../utils/apiGuard';
 
 const props = defineProps<{
   result: GameResult;
@@ -10,7 +11,7 @@ const props = defineProps<{
   record?: HighScoreResult | null;
   /** saving the round for the teacher's progress page */
   /** 'skipped' (no class code) shows nothing */
-  saveStatus?: 'saving' | 'saved' | 'failed' | 'skipped' | null;
+  saveStatus?: 'saving' | 'saved' | 'failed' | 'skipped' | 'clock' | 'outdated' | null;
   /** class the round was saved for; null when no class code was given */
   savedClass?: string | null;
 }>();
@@ -156,6 +157,8 @@ onBeforeUnmount(() => {
       <template v-if="saveStatus === 'saving'">Đang lưu kết quả…</template>
       <template v-else-if="saveStatus === 'saved' && savedClass">Đã lưu kết quả vào lớp {{ savedClass }}.</template>
       <template v-else-if="saveStatus === 'saved'">Đã lưu kết quả. Nhập mã lớp ở màn PRESS START để giáo viên thấy.</template>
+      <template v-else-if="saveStatus === 'clock'">Chưa lưu được kết quả: {{ CLOCK_SKEW_TEXT }}</template>
+      <template v-else-if="saveStatus === 'outdated'">Chưa lưu được kết quả: {{ APP_OUTDATED_TEXT }}</template>
       <template v-else>Chưa lưu được kết quả (mạng?). Không sao, cứ chơi tiếp.</template>
     </p>
 
@@ -247,7 +250,9 @@ dd.best {
 .save-line.saved {
   color: var(--color-success);
 }
-.save-line.failed {
+.save-line.failed,
+.save-line.clock,
+.save-line.outdated {
   color: var(--color-warm);
 }
 .record-note {

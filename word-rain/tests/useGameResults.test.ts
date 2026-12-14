@@ -6,6 +6,8 @@ const api = vi.hoisted(() => ({
   failCreates: 0,
   signedIn: false,
   groups: ['teachers'] as string[],
+  /** one-off answers to the next createGameResult calls (audit 2 tests) */
+  createQueue: [] as Array<(req: any) => any>,
 }));
 
 vi.mock('aws-amplify/data', () => ({
@@ -13,6 +15,8 @@ vi.mock('aws-amplify/data', () => ({
     graphql: vi.fn(async (req: { query: string; variables: any; authMode?: string }) => {
       api.calls.push(req);
       if (req.query.includes('createGameResult')) {
+        const once = api.createQueue.shift();
+        if (once) return once(req);
         if (api.failCreates > 0) {
           api.failCreates--;
           throw { errors: [{ message: 'Network error' }] };
@@ -203,5 +207,45 @@ describe('student profile', () => {
     expect(row.missedWordIds).toHaveLength(200);
     expect(new Set(row.missedWordIds).size).toBe(200);
     expect(row.seconds).toBe(86400);
+  });
+});
+
+describe('saveRound and a device clock that is off (audit 2)', () => {
+  it('refused for the clock: sends once more with the server time, same id; a second refusal is shown, never silent', async () => {
+    vi.resetModules();
+    api.signedIn = false;
+    api.rows = [];
+    api.calls = [];
+    const { CLOCK_SKEW_TEXT } = await import('../app/utils/apiGuard');
+    const clock = await import('../app/utils/serverClock');
+    const { useGameResults } = await import('../app/composables/useGameResults');
+    // the server is 5 hours ahead: the first try is refused and carries its time (the plugin notes it)
+    api.createQueue.push(async () => {
+      clock.noteServerTime(Date.now() + 5 * 3_600_000, true);
+      throw { errors: [{ message: CLOCK_SKEW_TEXT, errorType: 'ClockSkew' }] };
+    });
+    expect(await useGameResults().saveRound(round() as never, profile)).toBe('saved');
+    expect(api.rows).toHaveLength(1);
+    const sent = api.calls.filter((c) => c.query.includes('createGameResult'));
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.variables.input.id).toBe(sent[0]!.variables.input.id);
+    expect(sent[1]!.variables.input.expiresAt - sent[0]!.variables.input.expiresAt).toBeGreaterThanOrEqual(5 * 3600 - 1);
+
+    const refuse = async () => {
+      throw { errors: [{ message: CLOCK_SKEW_TEXT, errorType: 'ClockSkew' }] };
+    };
+    api.createQueue.push(refuse, refuse);
+    expect(await useGameResults().saveRound(round() as never, profile)).toBe('clock');
+  });
+
+  it('an older app is told so on the result screen', async () => {
+    vi.resetModules();
+    api.signedIn = false;
+    const { APP_OUTDATED_TEXT } = await import('../app/utils/apiGuard');
+    const { useGameResults } = await import('../app/composables/useGameResults');
+    api.createQueue.push(async () => {
+      throw { errors: [{ message: APP_OUTDATED_TEXT, errorType: 'AppOutdated' }] };
+    });
+    expect(await useGameResults().saveRound(round() as never, profile)).toBe('outdated');
   });
 });

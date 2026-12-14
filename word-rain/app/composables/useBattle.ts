@@ -6,6 +6,8 @@ import { dataAuth, useTeacher } from './useTeacher';
 import type { BattleQuestion, BattleStatus } from '../utils/battle';
 import { isFreshRoom, roomExpiresAt } from '../utils/rooms';
 import { createPoller } from '../utils/poller';
+import { noteRowTime, withClockRetry } from '../utils/serverClock';
+import { isClockSkewError } from '../utils/apiGuard';
 import { isLiveConnected, onLiveChange } from '../utils/liveConnection';
 
 /**
@@ -141,7 +143,9 @@ async function subscribe<T>(query: string, variables: object, onData: (d: T) => 
 
 export function useBattle() {
   async function getBattle(id: string): Promise<Battle | null> {
-    return (await gql<{ getBattle: Battle | null }>(GET_BATTLE, { id })).getBattle;
+    const b = (await gql<{ getBattle: Battle | null }>(GET_BATTLE, { id })).getBattle;
+    noteRowTime(b); // the server's now is at least its last write (utils/serverClock.ts)
+    return b;
   }
 
   async function mustGet(id: string): Promise<Battle> {
@@ -163,6 +167,7 @@ export function useBattle() {
         nextToken,
       });
       // TTL deletes late: an expired room is not a room any more
+      d.battlesByCode.items.forEach((b) => noteRowTime(b));
       const found = d.battlesByCode.items.find((b) => isFreshRoom(b));
       if (found) return found;
       nextToken = d.battlesByCode.nextToken;
@@ -188,14 +193,21 @@ export function useBattle() {
       questions: JSON.stringify(input.questions),
       // round 8: create comes from the teachers group, not the owner rule, so the owner is sent
       owner: useTeacher().session.value?.sub ?? null,
-      expiresAt: roomExpiresAt(),
     };
+    // expiresAt from the server's now; refused for the clock → once more, corrected
+    const made = await withClockRetry(
+      () => mutate<{ createBattle: Battle } | undefined>(CREATE_BATTLE, { input: { ...row, expiresAt: roomExpiresAt() } }),
+      isClockSkewError,
+    );
+    noteRowTime(made?.createBattle, true);
     // a retried create may come back without data: read it instead
-    return (await mutate<{ createBattle: Battle } | undefined>(CREATE_BATTLE, { input: row }))?.createBattle ?? (await mustGet(row.id));
+    return made?.createBattle ?? (await mustGet(row.id));
   }
 
   async function updateBattle(id: string, patch: Partial<Pick<Battle, 'status' | 'questionIndex' | 'bossHp'>>): Promise<Battle> {
-    return (await mutate<{ updateBattle: Battle } | undefined>(UPDATE_BATTLE, { input: { id, ...patch } }))?.updateBattle ?? (await mustGet(id));
+    const b = (await mutate<{ updateBattle: Battle } | undefined>(UPDATE_BATTLE, { input: { id, ...patch } }))?.updateBattle;
+    noteRowTime(b, true);
+    return b ?? (await mustGet(id));
   }
 
   async function listPlayers(battleId: string): Promise<BattlePlayer[]> {
@@ -214,20 +226,26 @@ export function useBattle() {
   }
 
   async function joinBattle(battleId: string, name: string): Promise<BattlePlayer> {
-    const input = {
+    const base = {
       id: newRecordId(),
       battleId,
       name: name.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 40),
       score: 0,
       hits: 0,
       answeredIndex: -1,
-      expiresAt: roomExpiresAt(),
     };
-    return (await mutate<{ createBattlePlayer: BattlePlayer } | undefined>(CREATE_PLAYER, { input }))?.createBattlePlayer ?? { ...input };
+    // expiresAt from the server's now; refused for the clock → once more, corrected (same id)
+    const made = await withClockRetry(
+      () => mutate<{ createBattlePlayer: BattlePlayer } | undefined>(CREATE_PLAYER, { input: { ...base, expiresAt: roomExpiresAt() } }),
+      isClockSkewError,
+    );
+    noteRowTime(made?.createBattlePlayer, true);
+    return made?.createBattlePlayer ?? { ...base };
   }
 
   async function saveAnswer(p: Pick<BattlePlayer, 'id' | 'score' | 'hits' | 'answeredIndex' | 'lastCorrect' | 'lastPoints'>): Promise<BattlePlayer> {
     const d = await mutate<{ updateBattlePlayer: BattlePlayer } | undefined>(UPDATE_PLAYER, { input: p });
+    noteRowTime(d?.updateBattlePlayer, true);
     return d?.updateBattlePlayer ?? (p as BattlePlayer);
   }
 

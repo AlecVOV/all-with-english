@@ -15,14 +15,40 @@
  * - subscriptions: only to one room (filter by id / battleId), never to
  *   every new room;
  * - writes: sizes and value ranges of every field a player may write;
- *   expiresAt between now and 24 hours (rooms) or about 90 days (results).
+ *   expiresAt about 6 hours ahead (rooms) or 90 days (results), with room
+ *   for a device clock that is off (numbers below).
+ *
+ * Two answers the app acts on (app/utils/apiGuard.ts), by errorType:
+ * - ClockSkew: a time (expiresAt, deadline) outside the window below. The
+ *   app's clock is wrong: errorInfo.serverNow (epoch ms) lets it correct
+ *   itself and send once more; the message is shown if it still fails.
+ * - AppOutdated: a call only an older app makes (expiresAt missing, a
+ *   list of every room or class): "there is a new version, reload".
  * Data-dependent checks (an answer only moves forward, a result's teacher is
  * the class owner) are the next step: playerGuard.js, resultGuard.js.
  */
 import { util } from '@aws-appsync/utils';
 
 const DAY = 86400;
+const HOUR = 3600;
 const RESULT_DAYS = 90;
+/*
+ * How far a device's clock may be off before the server refuses its times.
+ * The app reads the server's time from rows and errors (app/utils/serverClock.ts),
+ * so these only matter for a first write from a device whose clock is wrong:
+ * - rooms: the app sends now + 6 h; accepted: now + 30 min … now + 30 h
+ *   (clock up to 5 h 30 behind or 24 h ahead). Never less than 30 min: a room
+ *   that expires at once is useless; never more than 30 h: rooms are for one lesson.
+ * - results: the app sends now + 90 days; accepted: ± 3 days.
+ * - word-chain turn deadline: the app sends now + 5…60 s; accepted: now ± 10 min.
+ */
+const ROOM_MIN = 30 * 60;
+const ROOM_MAX = 30 * HOUR;
+const RESULT_SLACK = 3 * DAY;
+const DEADLINE_SLACK_MS = 10 * 60 * 1000;
+/* the same texts as app/utils/apiGuard.ts (tests/guards.test.ts checks) */
+const CLOCK_SKEW = 'Giờ trên máy bạn đang lệch, hãy bật giờ tự động.';
+const APP_OUTDATED = 'Có bản cập nhật, bấm để tải lại.';
 const CODE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/;
 const HEARTS = 3;
 const MAX_CHAIN_ENTRIES = 300;
@@ -55,9 +81,23 @@ function only(input, allowed) {
   });
 }
 
-function expires(v, lo, hi) {
-  if (typeof v !== 'number' || v <= lo || v > hi) bad('Hạn lưu (expiresAt)');
+/** the device's clock is off: say so, and give the server's time so the app can correct itself */
+function clockSkew() {
+  util.error(CLOCK_SKEW, 'ClockSkew', null, { serverNow: util.time.nowEpochMilliSeconds() });
 }
+
+/** a call only an app older than these checks makes */
+function outdated() {
+  util.error(APP_OUTDATED, 'AppOutdated');
+}
+
+function expires(v, lo, hi) {
+  if (v === null || v === undefined) outdated();
+  if (typeof v !== 'number' || Math.floor(v) !== v) bad('Hạn lưu (expiresAt)');
+  if (v < lo || v > hi) clockSkew();
+}
+
+const roomExpires = (v, now) => expires(v, now + ROOM_MIN, now + ROOM_MAX);
 
 function chainOf(v) {
   const chain = typeof v === 'string' ? JSON.parse(v) : v;
@@ -75,8 +115,9 @@ function chainOf(v) {
 function deadline(v) {
   if (v === null || v === undefined) return;
   const at = typeof v === 'string' ? util.time.parseISO8601ToEpochMilliSeconds(v) : 0;
+  if (!at) bad('Hạn lượt');
   const now = util.time.nowEpochMilliSeconds();
-  if (!at || at < now - 300000 || at > now + 300000) bad('Hạn lượt');
+  if (at < now - DEADLINE_SLACK_MS || at > now + DEADLINE_SLACK_MS) clockSkew();
 }
 
 /** filter: { <key>: { eq: "<id>" } } on a model subscription */
@@ -98,7 +139,9 @@ const NO_SUBSCRIBE = ['onCreateBattle', 'onDeleteBattle', 'onCreateChainMatch', 
 function checkPlayer(ctx, field) {
   const now = util.time.nowEpochSeconds();
   const input = (ctx.args && ctx.args.input) || {};
-  if (NO_LIST.indexOf(field) >= 0 || NO_SUBSCRIBE.indexOf(field) >= 0) util.unauthorized();
+  // the app looks rooms and classes up by code; only an older app lists them all
+  if (NO_LIST.indexOf(field) >= 0) outdated();
+  if (NO_SUBSCRIBE.indexOf(field) >= 0) util.unauthorized();
   if (field === 'battlesByCode' || field === 'chainMatchesByCode' || field === 'classroomsByCode' || field === 'assignmentsByClass') {
     int(ctx.args.limit, 1, 100, 'Số dòng', true);
     return;
@@ -109,7 +152,7 @@ function checkPlayer(ctx, field) {
     str(input.battleId, 64, 'Mã trận');
     str(input.name, 40, 'Tên');
     if (input.score !== 0 || input.hits !== 0 || input.answeredIndex !== -1) bad('Điểm ban đầu');
-    return expires(input.expiresAt, now, now + DAY);
+    return roomExpires(input.expiresAt, now);
   }
   if (field === 'updateBattlePlayer') {
     only(input, ['id', 'score', 'hits', 'answeredIndex', 'lastCorrect', 'lastPoints']);
@@ -128,7 +171,7 @@ function checkPlayer(ctx, field) {
     if (chainOf(input.chain).length !== 0) bad('Chuỗi từ ban đầu');
     if (input.heartsA !== HEARTS || input.heartsB !== HEARTS || input.scoreA !== 0 || input.scoreB !== 0) bad('Điểm ban đầu');
     int(input.seconds, 5, 60, 'Thời gian mỗi lượt');
-    return expires(input.expiresAt, now, now + DAY);
+    return roomExpires(input.expiresAt, now);
   }
   if (field === 'updateChainMatch') {
     only(input, ['id', 'nameB', 'status', 'deadline', 'chain', 'turn', 'turnNo', 'heartsA', 'heartsB', 'scoreA', 'scoreB', 'winner']);
@@ -162,7 +205,7 @@ function checkPlayer(ctx, field) {
       if (!Array.isArray(missed) || missed.length > 200) bad('Danh sách từ trượt');
       missed.forEach((m) => str(m, 64, 'Từ trượt'));
     }
-    return expires(input.expiresAt, now + (RESULT_DAYS - 1) * DAY, now + (RESULT_DAYS + 1) * DAY);
+    return expires(input.expiresAt, now + RESULT_DAYS * DAY - RESULT_SLACK, now + RESULT_DAYS * DAY + RESULT_SLACK);
   }
 }
 
@@ -178,12 +221,10 @@ const ADMIN_LIST = ['listBattlePlayers', 'listChainMatches'];
 
 export function request(ctx) {
   const field = ctx.info.fieldName;
-  if (ADMIN_LIST.indexOf(field) >= 0 && !isAdmin(ctx) && !(ctx.identity && !ctx.identity.cognitoIdentityPoolId && !ctx.identity.sub)) util.unauthorized();
-  // every new battle room expires within a day, whoever makes it (teachers make them)
-  if (field === 'createBattle') {
-    const now = util.time.nowEpochSeconds();
-    expires(((ctx.args && ctx.args.input) || {}).expiresAt, now, now + DAY);
-  }
+  // (players: checkPlayer below, which tells an older app to update)
+  if (ADMIN_LIST.indexOf(field) >= 0 && !isPlayer(ctx) && !isAdmin(ctx) && !(ctx.identity && !ctx.identity.cognitoIdentityPoolId && !ctx.identity.sub)) util.unauthorized();
+  // every new battle room expires within the room window, whoever makes it (teachers make them)
+  if (field === 'createBattle') roomExpires(((ctx.args && ctx.args.input) || {}).expiresAt, util.time.nowEpochSeconds());
   if (isPlayer(ctx)) checkPlayer(ctx, field);
   return { payload: null };
 }

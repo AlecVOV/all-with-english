@@ -9,6 +9,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { revealReadDelay, type Battle, type BattlePlayer } from '../../composables/useBattle';
 import { loadProfile } from '../../composables/useGameResults';
 import { bossKindFor } from '../../composables/useBoss';
+import { reloadFresh } from '../../utils/reloadApp';
 import { answerPoints, battleNeedsUpdate, checkAnswer, parseQuestions, rankOf, rankPlayers, totalHits } from '../../utils/battle';
 
 const route = useRoute();
@@ -143,17 +144,7 @@ async function join() {
 }
 
 /** The app is older than this battle: get the new one past the offline cache. */
-async function updateApp() {
-  try {
-    const regs = (await navigator.serviceWorker?.getRegistrations()) ?? [];
-    await Promise.all(regs.map((r) => r.update().catch(() => {})));
-    const names = (await caches?.keys()) ?? [];
-    await Promise.all(names.map((n) => caches.delete(n)));
-  } catch {
-    // reload anyway
-  }
-  location.reload();
-}
+const updateApp = reloadFresh;
 
 // ---------- answering (one try per question) ----------
 
