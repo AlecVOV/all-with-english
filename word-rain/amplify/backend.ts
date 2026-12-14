@@ -1,6 +1,7 @@
 import { defineBackend } from '@aws-amplify/backend';
 import { Fn, Stack } from 'aws-cdk-lib';
 import { Table } from 'aws-cdk-lib/aws-dynamodb';
+import { PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import { CfnFunctionConfiguration, CfnResolver } from 'aws-cdk-lib/aws-appsync';
 import { readFileSync } from 'node:fs';
 import { auth } from './auth/resource';
@@ -71,6 +72,13 @@ tables['Folder'].grantReadData(lessonTx);
 // (audit 1.6) an editor's hourly save count: rows owned by "__quota__" in UserProfile, deleted by TTL
 tables['UserProfile'].grantReadWriteData(lessonTx);
 amplifyDynamoDbTables['UserProfile'].timeToLiveAttribute = { attributeName: 'expiresAt', enabled: true };
+// (audit 1.6) countPending.js counts an editor's pending lessons through this index of
+// WordSet: a data source on a table is given the table, not its indexes ("not
+// authorized to perform dynamodb:Query on …/index/wordSetsByCreatedBySub", every
+// createLesson refused; found by the audit sandbox).
+lessonTx.grantPrincipal.addToPrincipalPolicy(
+  new PolicyStatement({ actions: ['dynamodb:Query'], resources: [`${tables['WordSet'].tableArn}/index/wordSetsByCreatedBySub`] }),
+);
 
 // ---------- which classes a folder is for (data/resource.ts, note ◊◊) ----------
 // setFolderClasses writes the Folder table and reads Classroom (who owns each class).

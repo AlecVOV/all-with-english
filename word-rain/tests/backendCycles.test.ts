@@ -28,7 +28,7 @@ describe('CloudFormation dependency cycles', () => {
   });
 
   it(
-    'amplify/backend.ts synthesizes without any (main branch context)',
+    'amplify/backend.ts synthesizes without any (main branch context), and grants the indexes resolvers query',
     () => {
       const out = mkdtempSync(join(tmpdir(), 'wr-synth-'));
       try {
@@ -44,6 +44,16 @@ describe('CloudFormation dependency cycles', () => {
         expect(files.length).toBeGreaterThan(5);
         const cycles = files.flatMap((f) => findCycles(JSON.parse(readFileSync(join(out, f), 'utf8'))).map((c) => `${f}: ${c.join(', ')}`));
         expect(cycles).toEqual([]);
+        // every index a custom resolver queries is granted to the role of the lesson data source
+        // (the audit sandbox: createLesson refused, "not authorized … /index/wordSetsByCreatedBySub")
+        const all = files.map((f) => readFileSync(join(out, f), 'utf8')).join('\n');
+        const dataDir = join('amplify', 'data');
+        const used = readdirSync(dataDir, { recursive: true })
+          .map(String)
+          .filter((f) => f.endsWith('.js'))
+          .flatMap((f) => [...readFileSync(join(dataDir, f), 'utf8').matchAll(/index: '([A-Za-z0-9.-]+)'/g)].map((m) => m[1]!));
+        expect(used.length).toBeGreaterThan(0);
+        for (const index of used) expect(all, `no IAM grant for index ${index}`).toContain(`/index/${index}`);
       } finally {
         rmSync(out, { recursive: true, force: true });
       }
