@@ -19,6 +19,10 @@ const RULES: Array<[RegExp, string]> = [
   [/\bcontinue\b|\bbreak\b/, 'continue / break'],
   [/\bdelete\s+\w/, 'the delete operator'],
   [/^export\s+(?!function\s+(request|response)\b)/m, 'exports other than request/response'],
+  // the linter's @aws-appsync/no-regex (found by evaluate-code, audit round 3): a "/" that starts an expression
+  [/(?:^|[=(,:!&|?;{}[]|\breturn)\s*\/(?![/*])[^/\n]+\/[dgimsuy]*/m, 'regex literals (use indexOf / split)'],
+  // @aws-appsync/no-disallowed-methods: "Method String.charCodeAt is not implemented" (compare strings instead)
+  [/\.charCodeAt\s*\(/, 'String.charCodeAt (compare with a one-character string)'],
 ];
 
 describe('lesson and folder resolvers use only what APPSYNC_JS accepts', () => {

@@ -49,7 +49,11 @@ const DEADLINE_SLACK_MS = 10 * 60 * 1000;
 /* the same texts as app/utils/apiGuard.ts (tests/guards.test.ts checks) */
 const CLOCK_SKEW = 'Giờ trên máy bạn đang lệch, hãy bật giờ tự động.';
 const APP_OUTDATED = 'Có bản cập nhật, bấm để tải lại.';
-const CODE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/;
+/** a room code: 6 of these characters (APPSYNC_JS has no regex literals) */
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+function isCode(v) {
+  return typeof v === 'string' && v.length === 6 && v.split('').every((c) => CODE_CHARS.indexOf(c) >= 0);
+}
 const HEARTS = 3;
 const MAX_CHAIN_ENTRIES = 300;
 const MAX_CHAIN_CHARS = 40000;
@@ -164,7 +168,7 @@ function checkPlayer(ctx, field) {
   }
   if (field === 'createChainMatch') {
     only(input, ['id', 'code', 'nameA', 'status', 'chain', 'turn', 'turnNo', 'heartsA', 'heartsB', 'scoreA', 'scoreB', 'seconds', 'wordSetId', 'expiresAt']);
-    if (typeof input.code !== 'string' || !CODE.test(input.code)) bad('Mã phòng');
+    if (!isCode(input.code)) bad('Mã phòng');
     str(input.nameA, 40, 'Tên');
     str(input.wordSetId, 64, 'Mã bài', true);
     if (input.status !== 'waiting' || input.turn !== 'A' || input.turnNo !== 0) bad('Trạng thái phòng');

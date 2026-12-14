@@ -203,6 +203,16 @@ describe('lesson size (audit D1): refused with a clear message, before DynamoDB 
     expect(() => save.request(c)).toThrow(/quá dài để lưu/);
   });
 
+  it('counts non-ASCII characters exactly like the app (itemsBytes), without regex (APPSYNC_JS has none)', async () => {
+    const { itemsBytes } = await import('../app/utils/lessonDiff');
+    // ~100 KB of JSON characters: under the limit as plain length, over it once each "ệ" counts 3 bytes
+    const viet = Array.from({ length: 500 }, (_, i) => ({ id: `w${i}`, term: `w${i}`, meaning: 'ệ'.repeat(180) }));
+    const bytes = itemsBytes(viet);
+    expect(JSON.stringify(viet).length).toBeLessThan(150_000);
+    expect(bytes).toBeGreaterThan(150_000);
+    expect(() => create.request(ctx({ id: 'L9', title: 'T', items: viet }, editor))).toThrow(`khoảng ${Math.ceil(bytes / 1000)} KB`);
+  });
+
   it('saveLesson refuses when the old and new lists together would not fit the revision', () => {
     // a lesson saved before the limit existed, about 250 KB
     const old = Array.from({ length: 800 }, (_, i) => ({ id: `o${i}`, term: `old ${i}`, meaning: 'nghĩa '.padEnd(90, 'ệ') }));

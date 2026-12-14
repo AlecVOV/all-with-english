@@ -18,7 +18,9 @@ const MAX_REVISION_BYTES = 360000;
 function itemsBytes(items) {
   if (!Array.isArray(items)) return 0;
   const json = JSON.stringify(items);
-  return json.length + 2 * json.replace(/[\x00-\x7f]/g, '').length;
+  // APPSYNC_JS has no regex literals: count the non-ASCII characters by code
+  const wide = json.split('').filter((c) => c > '\u007f').length;
+  return json.length + 2 * wide;
 }
 
 function kb(n) {
