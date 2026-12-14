@@ -52,21 +52,26 @@ npx ampx sandbox --identifier audit --once
   POOL=$(node -p "require('./amplify_outputs.json').auth.user_pool_id")
   aws cognito-idp describe-user-pool --user-pool-id $POOL --query 'UserPool.DeletionProtection'   # "INACTIVE"
   ```
-- Mã đăng nhập email vẫn gửi qua SES `chilonthon.com` (cùng tài khoản): dùng email thật của bạn (vd `ban+editor@gmail.com`).
+- Mã đăng nhập email vẫn gửi qua SES `chilonthon.com` (cùng tài khoản): chỉ dùng email thật của bạn (xem B3).
 
-### B3. Tài khoản giáo viên + admin trên sandbox
+### B3. Tài khoản thử trên sandbox
 
+Dùng **email thật của bạn với dấu `+`** (vd `tenban+gv@…`, `tenban+ad@…`, `tenban+ed@…`: cùng về một hộp thư).
+**Không** dùng `example.com` hay địa chỉ không có thật: mail bị trả về làm hỏng uy tín SES của `chilonthon.com`, nơi gửi mã
+đăng nhập cho web thật. `SUPPRESS` + mật khẩu cố định: không mail nào được gửi, editor cũng đăng nhập bằng mật khẩu ở form
+`/teacher` (form này gọi `signIn` mật khẩu, dùng được cho mọi tài khoản).
 ```bash
-POOL=$(node -p "require('./amplify_outputs.json').auth.user_pool_id")
-for U in gv@example.com:teachers ad@example.com:admins; do
-  EMAIL=${U%%:*}; GROUP=${U##*:}
-  aws cognito-idp admin-create-user --user-pool-id $POOL --username $EMAIL \
-    --user-attributes Name=email,Value=$EMAIL Name=email_verified,Value=true \
-    --temporary-password 'Tam-thoi-123' --message-action SUPPRESS
-  aws cognito-idp admin-add-user-to-group --user-pool-id $POOL --username $EMAIL --group-name $GROUP
+POOL=$(node -p "require('./amplify_outputs.json').auth.user_pool_id")    # phải KHÁC pool thật
+PW='<mật khẩu mạnh, chỉ giữ trong biến>'
+for R in gv:teachers ad:admins ed:; do
+  ROLE=${R%%:*}; GROUP=${R##*:}; EMAIL="tenban+$ROLE@<hộp thư của bạn>"
+  aws cognito-idp admin-create-user --user-pool-id $POOL --username "$EMAIL" \
+    --user-attributes Name=email,Value="$EMAIL" Name=email_verified,Value=true --message-action SUPPRESS
+  aws cognito-idp admin-set-user-password --user-pool-id $POOL --username "$EMAIL" --password "$PW" --permanent
+  [ -n "$GROUP" ] && aws cognito-idp admin-add-user-to-group --user-pool-id $POOL --username "$EMAIL" --group-name $GROUP
 done
 ```
-Lần đăng nhập đầu ở `/teacher` sẽ hỏi mật khẩu mới.
+Xoá trước khi xoá sandbox: `aws cognito-idp admin-delete-user --user-pool-id $POOL --username …`.
 
 ### B4. Chạy web với sandbox
 
@@ -82,7 +87,7 @@ trên https/localhost.
 
 | # | Ai / ở đâu | Làm | Phải thấy |
 |---|---|---|---|
-| 1 | GV, `/teacher` | Đăng nhập `gv@example.com`, đặt mật khẩu mới. Tạo lớp "7A" | Lớp có mã 6 ký tự |
+| 1 | GV, `/teacher` | Đăng nhập tài khoản `+gv` bằng mật khẩu. Tạo lớp "7A" | Lớp có mã 6 ký tự |
 | 2 | GV, `/create` | Tạo bài 8–10 từ | Bài hiện ở trang chủ (bài của giáo viên được duyệt luôn; nếu thấy "chờ duyệt" thì duyệt ở `/teacher/duyet`) |
 | 3 | HS1 (ẩn danh), `/` | PRESS START → nhập mã lớp → chơi hết 1 lượt Từ rơi | Màn kết quả: "Đã lưu kết quả vào lớp 7A" |
 | 4 | GV, `/teacher/progress` | Mở lớp 7A | Thấy lượt của HS1; ghi chú "Kết quả chỉ lưu 90 ngày — tải CSV…" |
@@ -95,9 +100,9 @@ trên https/localhost.
 | 11 | GV, `/edit/<id>` | Sửa bài (thêm 1 từ) → lưu | Lưu được; `/lich-su/<id>` có bản mới |
 | 12 | GV | Xoá bài thử ở danh sách | Bài biến mất khỏi trang chủ |
 | 13 | GV, `/lich-su/<id>` | Khôi phục bản trước khi xoá | Bài hiện lại |
-| 14 | Editor (Edge, email thật) | `/edit/<id>` của một bài đã duyệt → đăng nhập bằng mã email → sửa → lưu | Chuyển sang `/cho-duyet`, bài nằm ở nhóm "Đề xuất sửa"; bài đang chạy **không** đổi |
+| 14 | Editor (Edge) | Đăng nhập `+ed` bằng mật khẩu ở `/teacher`, rồi `/edit/<id>` của một bài đã duyệt → sửa → lưu | Chuyển sang `/cho-duyet`, bài nằm ở nhóm "Đề xuất sửa"; bài đang chạy **không** đổi |
 | 15 | GV, `/teacher/duyet` | Mục "Đề xuất sửa bài đang dùng" → **Áp dụng** | Bài đổi theo đề xuất; `/lich-su/<id>` có bản mới |
-| 16 | GV (phiên hết hạn) | DevTools → Application → Local Storage, các khoá `CognitoIdentityServiceProvider.<…>.<…>.`: đặt `refreshToken` = `x` và `clockDrift` = `99999999999` (Amplify coi token đã hết hạn và làm mới bằng refresh token hỏng, như khi phiên hết hạn thật). Rồi bấm "Cập nhật" hoặc mở `/teacher/progress` | Về `/teacher`, form đăng nhập có "Phiên đăng nhập đã hết hạn"; **không** hiện màn bảo trì |
+| 16 | GV (phiên hết hạn) | DevTools → Application → Local Storage, các khoá `CognitoIdentityServiceProvider.<…>.<…>.`: đặt `refreshToken` = `x` và `clockDrift` = `99999999999` (Amplify coi token đã hết hạn và làm mới bằng refresh token hỏng, như khi phiên hết hạn thật). Rồi bấm "Xem tiến độ học sinh" (link trong app, **không** tải lại trang: tải lại thì Amplify bỏ token trước, trang chỉ hiện "đăng nhập") | Về `/teacher`, form đăng nhập có "Phiên đăng nhập đã hết hạn"; **không** hiện màn bảo trì |
 | 17 | HS1 (giờ lệch, tuỳ chọn) | Tắt "Đặt giờ tự động" của Windows, lùi giờ 7 tiếng → chơi 1 lượt, vào 1 trận battle | Kết quả vẫn lưu; góc dưới hiện "Giờ trên máy bạn đang lệch…". **Nhớ bật lại giờ tự động** |
 
 ### B6. Dọn sandbox (bắt buộc, tránh tốn tiền)

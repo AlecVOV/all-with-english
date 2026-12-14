@@ -159,6 +159,8 @@ Luồng sử dụng chính:
 > - Guard trả `errorType` có chủ đích: `ClockSkew` (kèm `errorInfo.serverNow`) và `AppOutdated` (bản cũ: thiếu `expiresAt`, khách `list*`). Câu chữ lặp lại ở `utils/apiGuard.ts` (`CLOCK_SKEW_TEXT`, `APP_OUTDATED_TEXT`), test so khớp. Plugin đọc câu trả lời AppSync nhỏ (≤ 32 KB) để bắt hai lỗi này; `ApiNotice.vue` hiện nút tải lại / ghi chú giờ. Đổi guard làm bản app cũ hỏng thì cho bản cũ nhận `AppOutdated`.
 > - **Battle**: điện thoại học sinh không subscribe người chơi (guard chặn khách), chỉ đọc `listPlayers` 1 lần sau mỗi lần lật đáp án (`revealReadDelay`) và lúc kết thúc. Poll dự phòng theo `safetyPollMs`: 30 s khi WebSocket `Connected` (`utils/liveConnection.ts`), 8 s khi chưa rõ, 2,5 s khi subscription lỗi.
 > - `DeletionProtection` user pool chỉ bật cho `branch` `main` (context CDK của Amplify); sandbox xoá được. Thử sandbox: `docs/SANDBOX-TEST.md`; kiểm resolver: `scripts/evaluate-resolvers.sh`.
+> - **APPSYNC_JS, thêm sau sandbox:** không regex literal, không `String.charCodeAt`, thân `for` luôn có `{ }` (không ngoặc thì runtime chèn giá trị câu lệnh vào trước request → "Unable to parse the JSON document"); AppSync kiểm kiểu TS: không `concat` mảng các object khác dạng (dựng bằng `push`). Luôn chạy `bash scripts/evaluate-resolvers.sh` (+ `SHOW=<file>`) trước khi đổi resolver.
+> - **Backend:** data source tự tạo trỏ bảng **theo tên** (`Table.fromTableName`, `<Model>-<apiId>-NONE`) nếu resolver dùng nó nằm trong stack con của bảng đó (tránh vòng phụ thuộc CloudFormation; synth không bắt, `tests/backendCycles.test.ts` bắt). Query index qua data source tự tạo phải cấp quyền `…/index/<tên>` (test cũng kiểm).
 
 ### 3.3 Flashcard Review
 - Chọn 1 bài đã lưu → vào chế độ flashcard.
