@@ -51,6 +51,18 @@ const MAX_WORDS = 1000;
  */
 const MAX_SAVES_PER_HOUR = 30;
 
+/**
+ * The transaction's items, plus the editor's hourly count when there is one.
+ * Built by push: AppSync type-checks the code, and concat of items with
+ * different shapes is refused there (TS2769, found by evaluate-code).
+ */
+function txList(items, extra) {
+  const all = [];
+  items.forEach((i) => all.push(i));
+  if (extra) all.push(extra);
+  return all;
+}
+
 function quotaItem(ctx, who) {
   const now = util.time.nowEpochSeconds();
   return {
@@ -282,7 +294,7 @@ export function request(ctx) {
   ctx.stash.saved = Object.assign({}, before, changes);
   return {
     operation: 'TransactWriteItems',
-    transactItems: [
+    transactItems: txList([
       {
         table: table(ctx, 'WordSet'),
         operation: 'UpdateItem',
@@ -300,7 +312,7 @@ export function request(ctx) {
         key: util.dynamodb.toMapValues({ id: revision.id }),
         attributeValues: util.dynamodb.toMapValues(revision),
       },
-    ].concat(who.staff ? [] : [quotaItem(ctx, who)]),
+    ], who.staff ? null : quotaItem(ctx, who)),
   };
 }
 
