@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assignItemIds, diffItems, isApproved, lessonStatus, parseItems, parseSnapshot, summarizeChange } from '../app/utils/lessonDiff';
+import { assignItemIds, diffItems, isApproved, itemsBytes, LESSON_MAX_BYTES, lessonSizeProblem, lessonStatus, parseItems, parseSnapshot, summarizeChange } from '../app/utils/lessonDiff';
 
 const w = (id: string, term: string, meaning = `nghĩa ${term}`) => ({ id, term, meaning });
 let n = 0;
@@ -60,5 +60,28 @@ describe('parsing AWSJSON', () => {
     expect(parseItems(null)).toBeNull();
     expect(parseSnapshot({ title: 'T', items: [w('1', 'a')], status: 'pending' })).toEqual({ title: 'T', items: [w('1', 'a')], status: 'pending', folderId: null });
     expect(parseSnapshot('null')).toBeNull();
+  });
+});
+
+describe('lesson size (audit D1)', () => {
+  const item = (i: number, term: string, meaning: string) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, term, meaning });
+
+  it('counts non-ASCII characters as up to 3 bytes (never under the real UTF-8 size)', () => {
+    const items = [item(1, 'ăn', 'to eat – ăn uống'), item(2, 'cat', 'con mèo 🐱')];
+    const utf8 = new TextEncoder().encode(JSON.stringify(items)).length;
+    expect(itemsBytes(items)).toBeGreaterThanOrEqual(utf8);
+    expect(itemsBytes([item(1, 'cat', 'cat')])).toBe(JSON.stringify([item(1, 'cat', 'cat')]).length);
+  });
+
+  it('a normal big lesson passes; the largest one the old limits allowed does not', () => {
+    const normal = Array.from({ length: 300 }, (_, i) => item(i, `word number ${i}`, `nghĩa tiếng Việt của từ số ${i}, có dấu đầy đủ`));
+    expect(lessonSizeProblem(normal)).toBeNull();
+    const huge = Array.from({ length: 1000 }, (_, i) => item(i, 'w'.repeat(119) + (i % 10), 'nghĩa '.padEnd(300, 'ệ')));
+    expect(itemsBytes(huge)).toBeGreaterThan(LESSON_MAX_BYTES);
+    expect(lessonSizeProblem(huge)).toMatch(/tối đa 150 KB/);
+  });
+
+  it('the limit leaves room for a revision holding the list twice under 400 KB', () => {
+    expect(2 * LESSON_MAX_BYTES + 20_000).toBeLessThan(400 * 1024);
   });
 });

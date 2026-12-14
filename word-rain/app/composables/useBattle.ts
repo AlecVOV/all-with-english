@@ -66,6 +66,8 @@ const ON_PLAYER_UPDATE = `subscription OnUpdateBattlePlayer($filter: ModelSubscr
 /** polling while the subscription works (a safety net) and when it does not */
 const SAFETY_POLL_MS = 8000;
 const FALLBACK_POLL_MS = 2500;
+/** after the end, the last read of the players (answers sent at the last second) */
+export const SETTLE_MS = 3000;
 
 function messageOf(e: unknown): string {
   const errs = (e as { errors?: { message: string }[] })?.errors;
@@ -201,15 +203,25 @@ export function useBattle() {
     let sub: Unsub | null = null;
     let poll: ReturnType<typeof setInterval> | null = null;
     let lastUpdate = '';
+    const stop = () => {
+      stopped = true;
+      sub?.unsubscribe();
+      sub = null;
+      if (poll) clearInterval(poll);
+      poll = null;
+    };
     const push = (b: Battle | null) => {
       if (stopped || !b) return;
       // ignore older copies arriving late (poll vs subscription)
       if (b.updatedAt && lastUpdate && b.updatedAt < lastUpdate) return;
       lastUpdate = b.updatedAt ?? lastUpdate;
       onChange(b);
+      // "ended" is final: nothing more to wait for (a screen left open would poll forever)
+      if (b.status === 'ended') stop();
     };
     const refresh = () => getBattle(id).then(push, () => {});
     const startPolling = (ms: number) => {
+      if (stopped) return;
       if (poll) clearInterval(poll);
       poll = setInterval(refresh, ms);
     };
@@ -219,16 +231,19 @@ export function useBattle() {
       if (stopped) s?.unsubscribe();
       else sub = s;
     });
-    return () => {
-      stopped = true;
-      sub?.unsubscribe();
-      if (poll) clearInterval(poll);
-    };
+    return stop;
   }
 
-  /** Host: every player of the battle, as they join and answer. */
-  function watchPlayers(battleId: string, onChange: (players: BattlePlayer[]) => void): () => void {
+  /**
+   * Every player of the battle, as they join and answer. The returned stop()
+   * also has settle(): once the battle has ended, stop watching and read the
+   * list one last time a few seconds later (a late answer still makes the
+   * podium), instead of polling for as long as the screen stays open.
+   */
+  function watchPlayers(battleId: string, onChange: (players: BattlePlayer[]) => void): (() => void) & { settle: () => void } {
     let stopped = false;
+    let settling = false;
+    let last: ReturnType<typeof setTimeout> | null = null;
     const subs: Unsub[] = [];
     let poll: ReturnType<typeof setInterval> | null = null;
     const byId = new Map<string, BattlePlayer>();
@@ -246,6 +261,7 @@ export function useBattle() {
         emit();
       }, () => {});
     const startPolling = (ms: number) => {
+      if (stopped || settling) return;
       if (poll) clearInterval(poll);
       poll = setInterval(refresh, ms);
     };
@@ -259,15 +275,31 @@ export function useBattle() {
     ] as const) {
       void subscribe<Record<string, BattlePlayer>>(query, { filter }, (d) => upsert(d[key]), fail).then((s) => {
         if (!s) return;
-        if (stopped) s.unsubscribe();
+        if (stopped || settling) s.unsubscribe();
         else subs.push(s);
       });
     }
-    return () => {
-      stopped = true;
-      subs.forEach((s) => s.unsubscribe());
+    const quiet = () => {
+      subs.splice(0).forEach((s) => s.unsubscribe());
       if (poll) clearInterval(poll);
+      poll = null;
     };
+    const stop = () => {
+      stopped = true;
+      if (last) clearTimeout(last);
+      quiet();
+    };
+    return Object.assign(stop, {
+      settle: () => {
+        if (stopped || settling) return;
+        settling = true;
+        quiet();
+        last = setTimeout(() => {
+          last = null;
+          if (!stopped) void refresh().then(() => (stopped = true));
+        }, SETTLE_MS);
+      },
+    });
   }
 
   return { getBattle, findBattleByCode, createBattle, updateBattle, listPlayers, joinBattle, saveAnswer, watchBattle, watchPlayers };

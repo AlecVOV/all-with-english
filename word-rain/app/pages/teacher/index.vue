@@ -14,7 +14,7 @@ import type { ClassMemberRow } from '../../composables/useAccountProfile';
 import { leaderboardOf, parseBoard, sameBoard } from '../../utils/classroom';
 
 const teacher = useTeacher();
-const { session, isTeacher, isAdmin } = teacher;
+const { session, isTeacher, isAdmin, sessionExpired } = teacher;
 const { listClassrooms, createClassroom, deleteClassroom, updateLeaderboard } = useClassrooms();
 const { listAssignments } = useAssignments();
 const { listResults } = useGameResults();
@@ -237,6 +237,7 @@ onMounted(async () => {
     <!-- ===== sign in ===== -->
     <PixelPanel v-else-if="!session" class="auth">
       <form v-if="step === 'login'" class="form" @submit.prevent="submitLogin">
+        <p v-if="sessionExpired" class="alert" role="status">Phiên đăng nhập đã hết hạn, đăng nhập lại nhé.</p>
         <PixelInput v-model="email" label="Email" type="email" autocomplete="username" required />
         <PixelInput v-model="password" label="Mật khẩu" type="password" autocomplete="current-password" required />
         <PixelButton type="submit" variant="primary" :disabled="busy">{{ busy ? 'Đang đăng nhập…' : 'Đăng nhập' }}</PixelButton>

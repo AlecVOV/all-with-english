@@ -9,10 +9,25 @@ export function browserStore(): Store | null {
   }
 }
 
+/** Does a parsed value have the fallback's shape (array / object / same primitive type)? A null fallback takes anything. */
+function sameShape(value: unknown, fallback: unknown): boolean {
+  if (fallback === null || fallback === undefined) return true;
+  if (Array.isArray(fallback)) return Array.isArray(value);
+  if (typeof fallback === 'object') return !!value && typeof value === 'object' && !Array.isArray(value);
+  return typeof value === typeof fallback;
+}
+
+/**
+ * A stored JSON value, or `fallback` when it is missing, unreadable, or of
+ * another shape than the fallback (e.g. "null" or "5" where a list is
+ * expected: a damaged entry or an odd backup must not break the page).
+ */
 export function readJson<T>(store: Store | null, key: string, fallback: T): T {
   try {
     const raw = store?.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
+    if (!raw) return fallback;
+    const value: unknown = JSON.parse(raw);
+    return sameShape(value, fallback) ? (value as T) : fallback;
   } catch {
     return fallback;
   }

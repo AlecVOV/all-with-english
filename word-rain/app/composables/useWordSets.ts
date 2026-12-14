@@ -5,7 +5,7 @@ import { dataAuth, lessonAuth } from './useTeacher';
 import { ref } from 'vue';
 import { browserStore } from '../utils/localStore';
 import { isOffline, loadLesson, loadList, saveLesson, saveList } from '../utils/lessonCache';
-import { isApproved, lessonStatus, parseItems, type LessonItem, type LessonStatus } from '../utils/lessonDiff';
+import { isApproved, lessonSizeProblem, lessonStatus, parseItems, type LessonItem, type LessonStatus } from '../utils/lessonDiff';
 
 /** The page shows lessons from this browser's offline copy (no connection). */
 export const usingOfflineCopy = ref(false);
@@ -222,6 +222,8 @@ export function useWordSets() {
    * after a lost response cannot create it twice.
    */
   async function createWordSet(title: string, items: LessonItem[], opts: { folderId?: string | null; creatorName?: string } = {}): Promise<Lesson> {
+    const tooBig = lessonSizeProblem(items);
+    if (tooBig) throw new Error(tooBig);
     const auth = await needSignIn();
     const id = newRecordId();
     const variables = { id, title, items: JSON.stringify(items), folderId: opts.folderId || null, creatorName: opts.creatorName || null };
@@ -238,6 +240,8 @@ export function useWordSets() {
    * editor opened; if someone saved since, the server refuses (no overwrite).
    */
   async function updateWordSet(wordSetId: string, title: string, items: LessonItem[], opts: { expectedVersion: number; editorName?: string }): Promise<Lesson> {
+    const tooBig = lessonSizeProblem(items);
+    if (tooBig) throw new Error(tooBig);
     const auth = await needSignIn();
     const variables = { id: wordSetId, title, items: JSON.stringify(items), expectedVersion: opts.expectedVersion, editorName: opts.editorName || null };
     const data = await query<{ saveLesson: Lesson }>(SAVE, variables, auth);
