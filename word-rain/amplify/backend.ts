@@ -1,5 +1,6 @@
 import { defineBackend } from '@aws-amplify/backend';
-import { Stack } from 'aws-cdk-lib';
+import { Fn, Stack } from 'aws-cdk-lib';
+import { Table } from 'aws-cdk-lib/aws-dynamodb';
 import { CfnFunctionConfiguration, CfnResolver } from 'aws-cdk-lib/aws-appsync';
 import { readFileSync } from 'node:fs';
 import { auth } from './auth/resource';
@@ -95,10 +96,17 @@ for (const child of backend.data.node.findAll()) {
 const guardCode = (file: string) => readFileSync(new URL(`./data/guards/${file}`, import.meta.url), 'utf8');
 const dataStack = Stack.of(lessonTx);
 const apiId = backend.data.resources.graphqlApi.apiId;
+// The guards' tables are named, not referenced: a data source on tables['BattlePlayer']
+// takes the table from the BattlePlayer nested stack, while that stack's
+// resolvers take the guard's function id from this one. CloudFormation refuses
+// that loop ("Circular dependency", found by the audit sandbox; a local synth
+// does not see it). Gen 2 tables are <Model>-<apiId>-NONE, as in the lesson resolvers.
+const tableByName = (model: string) =>
+  Table.fromTableName(dataStack, `${model}GuardTable`, Fn.join('', [`${model}-`, apiId, '-NONE']));
 const guardSources = {
   none: backend.data.addNoneDataSource('GuardDataSource'),
-  player: backend.data.addDynamoDbDataSource('PlayerGuardDataSource', tables['BattlePlayer']),
-  result: backend.data.addDynamoDbDataSource('ResultGuardDataSource', tables['Classroom']),
+  player: backend.data.addDynamoDbDataSource('PlayerGuardDataSource', tableByName('BattlePlayer')),
+  result: backend.data.addDynamoDbDataSource('ResultGuardDataSource', tableByName('Classroom')),
 };
 const guardFn = (name: string, source: keyof typeof guardSources, file: string) => {
   const ds = guardSources[source];
