@@ -1,5 +1,7 @@
 import { ref } from 'vue';
-import { blockedResponse, createApiGuard, isAppSyncUrl } from '../utils/apiGuard';
+import { Hub } from 'aws-amplify/utils';
+import { blockedResponse, createApiGuard, isAppSyncUrl, isSessionExpiredEvent, requestAuthKind, watchApi } from '../utils/apiGuard';
+import { expireSession } from '../composables/useTeacher';
 
 /** true once the API refuses this device across the board (kill switch on): see utils/apiGuard.ts */
 export const apiDown = ref(false);
@@ -13,13 +15,32 @@ export function retryApi() {
 }
 
 export default defineNuxtPlugin(() => {
+  // a teacher's (or editor's) session ran out: back to their sign-in page, once
+  let expiring = false;
+  async function onSessionExpired() {
+    if (expiring) return;
+    expiring = true;
+    try {
+      const to = await expireSession();
+      if (to && useRoute().path !== to) await navigateTo(to);
+    } finally {
+      expiring = false;
+    }
+  }
+  const observe = watchApi(guard, () => void onSessionExpired());
+  Hub.listen('auth', ({ payload }) => {
+    if (isSessionExpiredEvent(payload as { event?: string; data?: unknown })) void onSessionExpired();
+  });
+
   const original = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (!isAppSyncUrl(url)) return original(input, init);
-    if (guard.tripped) return blockedResponse();
+    const kind = requestAuthKind(input, init);
+    // the kill switch only blocks the identity pool: teachers' calls still go out
+    if (guard.tripped && kind !== 'userPool') return blockedResponse();
     const res = await original(input, init);
-    guard.record(res.status);
+    observe(kind, res.status);
     return res;
   };
 });

@@ -79,3 +79,38 @@ describe('dataAuth', () => {
     expect(mod.useTeacher().isTeacher.value).toBe(false);
   });
 });
+
+describe('expireSession (the user pool session ran out)', () => {
+  it('a teacher goes back to /teacher, signed out, with a notice', async () => {
+    auth.claims = { sub: 't1', email: 'co.lan@school.vn', 'cognito:groups': ['teachers'] };
+    const { expireSession, useTeacher, dataAuth } = await import('../app/composables/useTeacher');
+    const t = useTeacher();
+    expect(await dataAuth()).toEqual({ authMode: 'userPool' });
+    expect(await expireSession()).toBe('/teacher');
+    expect(t.session.value).toBeNull();
+    expect(t.sessionExpired.value).toBe(true);
+    expect(await dataAuth()).toEqual({}); // no longer calls as a teacher
+    auth.claims = null;
+  });
+
+  it('an editor goes to the email-code sign-in; nobody signed in: nothing to do', async () => {
+    auth.claims = { sub: 'e1', email: 'hs@x.vn' };
+    const m = await import('../app/composables/useTeacher');
+    expect(await m.expireSession()).toBe('/profile');
+    vi.resetModules();
+    auth.claims = null;
+    const n = await import('../app/composables/useTeacher');
+    expect(await n.expireSession()).toBeNull();
+    expect(n.sessionExpired.value).toBe(false);
+  });
+
+  it('signing in again clears the notice', async () => {
+    auth.claims = { sub: 't1', 'cognito:groups': ['teachers'] };
+    const { expireSession, useTeacher } = await import('../app/composables/useTeacher');
+    const t = useTeacher();
+    await expireSession();
+    await t.refresh();
+    expect(t.sessionExpired.value).toBe(false);
+    auth.claims = null;
+  });
+});
