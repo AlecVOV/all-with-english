@@ -1,0 +1,56 @@
+# Response headers for Amplify Hosting, monorepo format: one entry per
+# appRoot (see amplify.yml). Audit F3 (word-rain/docs/AUDIT-2026-12.md).
+#
+# Content-Security-Policy is REPORT-ONLY: the browser only prints what it
+# would block in the console, nothing is blocked. Watch the console on every
+# page (student, teacher, battle, word chain, login) for a while, then make
+# it a real Content-Security-Policy in a later change.
+#
+# Applied on the next deploy. Check:
+#   curl -sI https://word-rain.chilonthon.com/ | grep -iE "strict-transport|x-content-type|referrer|x-frame|content-security"
+# Undo: revert the commit that added this file (or delete the word-rain entry) and redeploy.
+applications:
+  - appRoot: word-rain
+    customHeaders:
+      - pattern: '**'
+        headers:
+          - key: Strict-Transport-Security
+            value: max-age=31536000
+          - key: X-Content-Type-Options
+            value: nosniff
+          - key: Referrer-Policy
+            value: strict-origin-when-cross-origin
+          - key: X-Frame-Options
+            value: SAMEORIGIN
+          - key: Content-Security-Policy-Report-Only
+            value: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://*.appsync-api.ap-southeast-1.amazonaws.com wss://*.appsync-realtime-api.ap-southeast-1.amazonaws.com https://cognito-idp.ap-southeast-1.amazonaws.com https://cognito-identity.ap-southeast-1.amazonaws.com https://api.dictionaryapi.dev; worker-src 'self'; manifest-src 'self'; media-src 'self' blob: data: https://api.dictionaryapi.dev https://ssl.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+      # (audit 1.9) browser cache: hashed build files never change; data files rarely; HTML and the
+      # service worker are not listed (default max-age=0), so a new deploy is seen at once
+      - pattern: '/_nuxt/**'
+        headers:
+          - key: Cache-Control
+            value: public, max-age=31536000, immutable
+      - pattern: '**/*.woff2'
+        headers:
+          - key: Cache-Control
+            value: public, max-age=31536000, immutable
+      - pattern: '/words/**'
+        headers:
+          - key: Cache-Control
+            value: public, max-age=86400
+      - pattern: '/landing/**'
+        headers:
+          - key: Cache-Control
+            value: public, max-age=604800
+  - appRoot: reading-iellts
+    customHeaders:
+      - pattern: '**'
+        headers:
+          - key: Strict-Transport-Security
+            value: max-age=31536000
+          - key: X-Content-Type-Options
+            value: nosniff
+          - key: Referrer-Policy
+            value: strict-origin-when-cross-origin
+          - key: X-Frame-Options
+            value: SAMEORIGIN
