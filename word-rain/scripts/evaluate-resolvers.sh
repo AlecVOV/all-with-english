@@ -41,7 +41,7 @@ const ctx = {
   info: { fieldName: "saveLesson", parentTypeName: "Mutation", variables: {}, selectionSetList: [] },
   stash: {
     awsAppsyncApiId: "evaluate", folders: {}, folder: { id: "f1", owner: "t1", classIds: [] }, requested: [], old: [], lookUp: [], owners: {},
-    before: { id: "w1", title: "Thử", items: JSON.stringify(items.slice(0, 50)), wordCount: 50, version: 1, status: "pending", createdBySub: "t1" },
+    before: { id: "w1", title: "Thử", items: items.slice(0, 50), wordCount: 50, version: 1, status: "pending", createdBySub: "t1" },
     revision: { id: "r1", lessonId: "w1", action: "edit", before: { title: "Thử", items: items.slice(0, 50) }, after: { title: "Thử", items: items.slice(0, 60) } },
   },
   source: null, result: null, prev: { result: null },
@@ -60,6 +60,13 @@ for dir in $DIRS; do
         --query 'error.message' --output text 2>&1)
       [ "$out" = "None" ] && out=OK
       printf '%-45s %-9s %s\n' "$file" "$fn" "$out"
+      # SHOW=saveLesson bash scripts/evaluate-resolvers.sh: also print what that file's request returns
+      if [ -n "${SHOW:-}" ] && [ "$fn" = request ] && [ "$(basename "$file" .js)" = "$SHOW" ]; then
+        AWS_CLI_FILE_ENCODING=UTF-8 aws appsync evaluate-code --region "$REGION" \
+          --runtime name=APPSYNC_JS,runtimeVersion=1.0.0 \
+          --code "file://$file" --context "file://$ctx" --function request \
+          --query 'evaluationResult' --output text 2>&1
+      fi
     done
   done
 done
