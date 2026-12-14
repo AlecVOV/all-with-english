@@ -77,7 +77,7 @@ aws cognito-idp list-users-in-group --region ap-southeast-1 --user-pool-id $POOL
 - Mỗi lượt chơi ghi 1 dòng vào bảng `GameResult`, tốn 1 lần ghi DynamoDB on-demand.
 - Lượt chơi không có mã lớp vẫn được lưu, nhưng chỉ `admins` thấy.
 - **Bài giao** (bảng `Assignment`, có từ round 4 đợt 3): giáo viên giao bài cho lớp ở `/teacher`. Học sinh nhập mã lớp sẽ thấy bài được giao ở trang chủ. Bảng này có bật PITR như các bảng khác.
-- **Thi đấu trực tiếp** (bảng `Battle`, `BattlePlayer`, có từ round 4 đợt 4): mỗi trận tạo 1 dòng `Battle` và 1 dòng cho mỗi học sinh, cùng vài lần ghi cho mỗi câu. Realtime qua AppSync tính khoảng $2 cho mỗi triệu tin nhắn, nên cả lớp chơi 15 phút chỉ tốn chưa tới 1 cent. Các dòng cũ cứ để đó (vài KB); muốn dọn thì xoá trên DynamoDB Console.
+- **Thi đấu trực tiếp** (bảng `Battle`, `BattlePlayer`, có từ round 4 đợt 4): mỗi trận tạo 1 dòng `Battle` và 1 dòng cho mỗi học sinh, cùng vài lần ghi cho mỗi câu. Realtime qua AppSync tính khoảng $2 cho mỗi triệu tin nhắn, nên cả lớp chơi 15 phút chỉ tốn chưa tới 1 cent. Từ audit 2026-12, phòng và người chơi mới tự xoá sau 2 ngày (DynamoDB TTL, mục "Audit 2026-12" bên dưới).
 - **Nối từ PK online** (bảng `ChainMatch`, có từ round 5): 2 người, không cần tài khoản. **Đã deploy** cùng PR #10 (Amplify job 14, 2026-12-11): bảng `ChainMatch-igy63z6akfdvnp565snosapwue-NONE` đang chạy trên backend thật. Ước tính cho một ván khoảng 30 lượt, giá ap-southeast-1:
 
   | Mục | Số lần | Tiền |
@@ -88,7 +88,7 @@ aws cognito-idp list-users-in-group --region ap-southeast-1 --user-pool-id $POOL
   | DynamoDB: mỗi lần ghi khoảng 1–3 WRU (chuỗi từ nằm trong dòng) | khoảng 70 WRU, khoảng 130 RRU | ≈ $0.0001 |
   | **Một ván** | | **≈ $0.001 (0,1 cent)** |
 
-  Tìm phòng theo mã là một lần quét bảng, nên chi phí tăng dần theo số phòng cũ. Vài trăm phòng (vài trăm KB) thì không đáng kể; khi nào nhiều thì xoá phòng `ended` trên DynamoDB Console, hoặc thêm TTL sau.
+  Từ audit 2026-12, tìm phòng theo mã là Query trên GSI `code` và phòng tự xoá sau 2 ngày (TTL).
 - **Thư mục bài học** (bảng `Folder` + cột tuỳ chọn `WordSet.folderId`, có từ round 6): **chưa deploy**. Khi merge vào `main`, pipeline sẽ tạo bảng `Folder` (bật PITR) và thêm một GSI `gsi-Folder.wordSets` trên bảng `WordSet` thật (DynamoDB tự điền GSI cho dữ liệu cũ, bài cũ không có `folderId` nên không vào GSI). Không cần chuyển dữ liệu: bài cũ hiện ở nhóm "Chưa xếp thư mục". Chi phí: mỗi lần ghi bài có `folderId` tốn thêm 1 lần ghi GSI (vài bài một tuần, không đáng kể); số thư mục chỉ vài dòng.
 - **Bảng xếp hạng** mặc định tắt cho mọi lớp. Khi bật, lớp lưu thêm bản top 10 gồm tên do học sinh tự ghi và tổng điểm 7 ngày. Lưu ý: khách (học sinh) đọc được bảng `Classroom`, nên ai gọi thẳng API cũng xem được top 10 của các lớp đang bật, giống như mã lớp hiện nay.
 
@@ -211,6 +211,56 @@ AWS_CLI_FILE_ENCODING=UTF-8 aws appsync evaluate-code --region ap-southeast-1 \
   --runtime name=APPSYNC_JS,runtimeVersion=1.0.0 \
   --code file://amplify/data/folders/setFolderClasses.js --context file://<ctx>.json --function request
 ```
+
+## Audit 2026-12: GSI, TTL, xoá mềm (`fix/audit-backend`)
+
+Báo cáo đầy đủ: `docs/AUDIT-2026-12.md` (nhánh `fix/audit-app`). Deploy = merge vào `main` như mọi lần. Thay đổi backend:
+- **5 GSI trên bảng có sẵn**, mỗi bảng một cái: `BattlePlayer.battleId` (`playersByBattle`), `Battle.code` (`battlesByCode`),
+  `ChainMatch.code` (`chainMatchesByCode`), `Classroom.code` (`classroomsByCode`), `GameResult.teacher` (`resultsByTeacher`).
+  Cập nhật tại chỗ (khoá chính không đổi; đã so template synth). Stack chỉ xong khi index `ACTIVE`.
+- **TTL** trên `Battle`, `BattlePlayer`, `ChainMatch` (field `expiresAt`, giây epoch; app đặt = lúc tạo + 2 ngày).
+  Dòng cũ không có `expiresAt` thì giữ nguyên; lệnh dọn ở mục 3 của báo cáo.
+- Mutation **`deleteLesson`** (xoá mềm: `status = "deleted"` + revision "delete"); khôi phục bằng `restoreLesson` ở
+  `/lich-su/<id>` ("↺ Khôi phục bài đã xoá"); danh sách ở `/teacher` → "🗑 Bài đã xoá". Teachers mất `delete` trên `WordSet`
+  và quyền ghi trên `Word`; admins giữ.
+- Resolver bài học từ chối danh sách từ > 150 KB (ước tính UTF-8) hoặc revision > 360 KB.
+
+**Kiểm tra sau deploy:**
+```bash
+for T in Battle BattlePlayer ChainMatch Classroom GameResult; do
+  aws dynamodb describe-table --region ap-southeast-1 --table-name $T-igy63z6akfdvnp565snosapwue-NONE \
+    --query '[Table.TableName, Table.GlobalSecondaryIndexes[].[IndexName,IndexStatus]]' --output text
+done
+for T in Battle BattlePlayer ChainMatch; do
+  aws dynamodb describe-time-to-live --region ap-southeast-1 --table-name $T-igy63z6akfdvnp565snosapwue-NONE \
+    --query 'TimeToLiveDescription' --output text
+done
+```
+
+**Quay lại:** Revert PR trên GitHub rồi merge. Trước đó khôi phục mọi bài đang "đã xoá" (bản cũ coi `deleted` là đã duyệt).
+
+**Cảnh báo chi phí:** tài khoản đã có budget $1 / $5 / $10 / $20 mỗi tháng (email) và Cost Anomaly Detection mặc định
+(ngưỡng hiện ≥ $100 và ≥ 40%: nên hạ). Lệnh hạ ngưỡng anomaly, alarm ghi DynamoDB theo giờ và alarm uy tín SES
+(bounce/complaint): mục 3 của `docs/AUDIT-2026-12.md`.
+
+## Audit đợt 2 (2026-12): chống phá, chi phí có trần (cùng nhánh `fix/audit-backend`)
+
+Chi tiết và lệnh: `docs/AUDIT-2026-12.md`, mục "Đợt 2". Tóm tắt những gì deploy cùng nhánh này:
+- **Guard phía server** (`amplify/data/guards/*.js`, nối trong `backend.ts`): hàm APPSYNC_JS chạy **đầu tiên** trong pipeline
+  resolver của chính Amplify cho các model trò chơi. Amplify không cho khách (identity pool) gọi custom resolver
+  (`a.handler.custom` báo lỗi lúc synth), nên các kiểm tra nằm ở đây. Đổi tên model/field mà làm mất resolver được canh thì
+  build **dừng** ("audit guard: no resolver for …").
+- TTL: phòng chơi 6 giờ, `GameResult` 90 ngày, dòng đếm lượt lưu (bảng `UserProfile`, owner `__quota__`) 2 giờ.
+- GSI mới: `Assignment.classId`, `WordSet.createdBySub` (mỗi bảng một cái, cập nhật tại chỗ).
+- Quyền: giáo viên chỉ đọc/sửa lớp, bài giao, trận, thư mục **của mình**; admin tất cả. `Folder.owner`/`ownerEmail` mới.
+- Editor: tối đa 5 bài chờ duyệt, 30 lần lưu/giờ; sửa bài đang dùng thành **đề xuất** (`reviewSuggestion`).
+- User pool: `DeletionProtection: ACTIVE`.
+
+**Sau deploy:** thư mục cũ (không có owner) chỉ admin sửa được: vào `/teacher` → mục thư mục → "Giao cho" để giao từng thư mục
+cho giáo viên. Kiểm GSI/TTL bằng lệnh ở mục "Audit 2026-12" bên dưới, thêm `Assignment`, `WordSet`, `GameResult`, `UserProfile`.
+
+**Bản web cũ đang mở lúc deploy:** vào trận battle/nối từ, gửi kết quả lượt chơi sẽ bị từ chối (thiếu `expiresAt`) cho tới khi
+tải lại trang; học sinh mở lại app là có bản mới (service worker tải trang mới ở lần mở sau).
 
 ## Khôi phục dữ liệu bị xoá / sửa nhầm (Point-in-time recovery)
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** End of a battle, on the projector and on phones: the winner, the podium and the boss's fate. */
+import { ROOM_NOT_KEPT } from '../utils/rooms';
 import { computed, onMounted } from 'vue';
 import type { BossKind } from '../composables/useBoss';
 import type { PlayerLike } from '../utils/battle';
@@ -46,10 +47,16 @@ onMounted(() => {
         </li>
       </ol>
     </template>
+    <p class="not-kept">{{ ROOM_NOT_KEPT }}</p>
   </div>
 </template>
 
 <style scoped>
+.not-kept {
+  margin-top: var(--sp-3);
+  color: var(--color-text-muted);
+  text-align: center;
+}
 .end {
   display: flex;
   flex-direction: column;

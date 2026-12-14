@@ -3,7 +3,7 @@ import type { Schema } from '../../amplify/data/resource';
 import { newRecordId, runInBatches, runOne, summarizeFailures, type MutationResult } from '../utils/mutationBatch';
 import { browserStore, readJson, writeJson } from '../utils/localStore';
 import { isOffline } from '../utils/lessonCache';
-import { dataAuth } from './useTeacher';
+import { dataAuth, useTeacher } from './useTeacher';
 
 /**
  * Lesson folders (Folder model, see amplify/data/resource.ts (◊)). Plain
@@ -23,6 +23,10 @@ export interface Folder {
   createdAt?: string | null;
   /** round 9: the classes this folder is for; empty / missing = community (utils/folderAccess.ts) */
   classIds?: Array<string | null> | null;
+  /** (audit 1.4) the teacher who owns it (sub); none = only admins change it */
+  owner?: string | null;
+  /** (audit 1.4) the owner's email: read by the owner and admins only */
+  ownerEmail?: string | null;
 }
 export interface FolderLesson {
   id: string;
@@ -34,17 +38,21 @@ export interface FolderLesson {
   status?: string | null;
 }
 
-const FIELDS = 'id title order description color createdAt classIds';
+const FIELDS = 'id title order description color createdAt classIds owner';
+/** admins also read whose folder it is (ownerEmail: the owner and admins only, others get an error) */
+const ADMIN_FIELDS = `${FIELDS} ownerEmail`;
 const LESSON_FIELDS = 'id title wordCount folderId createdAt status';
 
-const LIST = /* GraphQL */ `
+const listQuery = (fields: string) => /* GraphQL */ `
   query ListFolders($limit: Int, $nextToken: String) {
     listFolders(limit: $limit, nextToken: $nextToken) {
-      items { ${FIELDS} }
+      items { ${fields} }
       nextToken
     }
   }
 `;
+const LIST = listQuery(FIELDS);
+const ADMIN_LIST = listQuery(ADMIN_FIELDS);
 // Goes through the Folder.wordSets relationship: a Query on the GSI the
 // hasMany creates on WordSet.folderId, so only this folder's lessons are read.
 const FOLDER_WITH_LESSONS = /* GraphQL */ `
@@ -127,8 +135,9 @@ export function useFolders() {
     try {
       const all: Folder[] = [];
       let nextToken: string | null = null;
+      const query = useTeacher().isAdmin.value ? ADMIN_LIST : LIST;
       do {
-        const data: { listFolders: { items: Folder[]; nextToken: string | null } } = await gql(LIST, { limit: 1000, nextToken });
+        const data: { listFolders: { items: Folder[]; nextToken: string | null } } = await gql(query, { limit: 1000, nextToken });
         all.push(...data.listFolders.items);
         nextToken = data.listFolders.nextToken;
       } while (nextToken);
@@ -160,11 +169,23 @@ export function useFolders() {
     return { folder: folder!, lessons };
   }
 
+  /**
+   * A new folder, owned by the signed-in teacher (audit 1.4). No client id:
+   * a teacher may write only some fields, and the id is not one of them
+   * (the server makes it). Not retried, so no duplicate.
+   */
   async function createFolder(input: { title: string; order: number; description?: string | null; color?: string | null }): Promise<Folder> {
     const title = input.title.trim();
     if (!title) throw new Error('Thư mục cần có tên.');
-    const data = await gql<{ createFolder: Folder }>(CREATE, { input: { id: newRecordId(), ...input, title } });
+    const s = useTeacher().session.value;
+    const data = await gql<{ createFolder: Folder }>(CREATE, { input: { ...input, title, owner: s?.sub ?? null, ownerEmail: s?.email || null } });
     return data.createFolder;
+  }
+
+  /** Admins: give a folder to a teacher (or take it back: null). */
+  async function assignFolder(id: string, owner: string | null, ownerEmail: string | null): Promise<Folder> {
+    const data = await gql<{ updateFolder: Folder }>(UPDATE, { input: { id, owner, ownerEmail } });
+    return data.updateFolder;
   }
 
   async function updateFolder(input: { id: string; title?: string; order?: number; description?: string | null; color?: string | null }): Promise<Folder> {
@@ -200,5 +221,5 @@ export function useFolders() {
     await runOne(() => mutation(DELETE, { input: { id } }));
   }
 
-  return { listFolders, getFolderWithLessons, createFolder, updateFolder, fileLessons, setFolderClasses, deleteFolder };
+  return { listFolders, getFolderWithLessons, createFolder, updateFolder, assignFolder, fileLessons, setFolderClasses, deleteFolder };
 }

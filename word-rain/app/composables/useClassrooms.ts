@@ -43,6 +43,17 @@ const listQuery = (fields: string) => /* GraphQL */ `
 `;
 const LIST = listQuery(FIELDS);
 const STAFF_LIST = listQuery(STAFF_FIELDS);
+/** a class by its code, through the code index (listClassrooms with a filter scanned every class) */
+const byCodeQuery = (fields: string) => /* GraphQL */ `
+  query ClassroomsByCode($code: String!, $limit: Int, $nextToken: String) {
+    classroomsByCode(code: $code, limit: $limit, nextToken: $nextToken) {
+      items { ${fields} }
+      nextToken
+    }
+  }
+`;
+const BY_CODE = byCodeQuery(FIELDS);
+const STAFF_BY_CODE = byCodeQuery(STAFF_FIELDS);
 const CREATE = /* GraphQL */ `
   mutation CreateClassroom($input: CreateClassroomInput!) {
     createClassroom(input: $input) { ${FIELDS} }
@@ -86,26 +97,33 @@ function messageOf(e: unknown): string {
   return (e as Error)?.message ?? String(e);
 }
 
-interface ListResult {
-  listClassrooms: { items: Classroom[]; nextToken: string | null };
-}
+type Page = { items: Classroom[]; nextToken: string | null };
 
-/** Every page of a list call (a filter is applied page by page, so keep going). */
-async function listAll(filter?: object, stopAtFirst = false): Promise<Classroom[]> {
+/** Every page of a list (or index) call; stopAtFirst: return as soon as a page has a row. */
+async function listAll(by: { code: string } | null = null, stopAtFirst = false): Promise<Classroom[]> {
   const auth = await dataAuth();
+  const staff = 'authMode' in auth;
   const all: Classroom[] = [];
   let nextToken: string | null = null;
   do {
-    let res: { data: ListResult };
+    let page: Page;
     try {
-      res = (await client.graphql({ query: 'authMode' in auth ? STAFF_LIST : LIST, variables: { filter, limit: 1000, nextToken }, ...auth })) as {
-        data: ListResult;
-      };
+      if (by) {
+        const res = (await client.graphql({ query: staff ? STAFF_BY_CODE : BY_CODE, variables: { code: by.code, limit: 100, nextToken }, ...auth })) as {
+          data: { classroomsByCode: Page };
+        };
+        page = res.data.classroomsByCode;
+      } else {
+        const res = (await client.graphql({ query: staff ? STAFF_LIST : LIST, variables: { limit: 1000, nextToken }, ...auth })) as {
+          data: { listClassrooms: Page };
+        };
+        page = res.data.listClassrooms;
+      }
     } catch (e) {
       throw new Error(messageOf(e));
     }
-    all.push(...res.data.listClassrooms.items);
-    nextToken = res.data.listClassrooms.nextToken;
+    all.push(...page.items);
+    nextToken = page.nextToken;
   } while (nextToken && !(stopAtFirst && all.length));
   return all;
 }
@@ -127,7 +145,7 @@ export function useClassrooms() {
   async function findClassByCode(typed: string): Promise<Classroom | null> {
     const code = normalizeClassCode(typed);
     if (!code) return null;
-    const [found] = await listAll({ code: { eq: code } }, true);
+    const [found] = await listAll({ code }, true);
     return found ?? null;
   }
 

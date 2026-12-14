@@ -11,9 +11,9 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
  *
  * | Model          | guest+                  | editor (no group)       | teachers                    | admins       |
  * |----------------|-------------------------|-------------------------|-----------------------------|--------------|
- * | WordSet        | read                    | read                    | read, delete                | read, delete |
- * |  (writes)      | -                       | createLesson (pending), saveLesson | + review/restore/setFolder | same |
- * | Word (legacy)  | read                    | read                    | everything                  | everything   |
+ * | WordSet        | read                    | read                    | read                        | read, delete |
+ * |  (writes)      | -                       | createLesson (pending, ≤5), saveLesson (own pending/rejected; else a suggestion) | + review/restore/setFolder (own folders)/deleteLesson/reviewSuggestion | same, any folder |
+ * | Word (legacy)  | read                    | read                    | read                        | everything   |
  * | WordSetRevision| read (no email/sub)     | read (no email/sub)     | read                        | read         |
  * | Folder         | read                    | read                    | everything but classIds (◊) | same         |
  * |  (classIds)    | read                    | read                    | setFolderClasses: own classes (◊◊) | any class |
@@ -39,6 +39,10 @@ import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
  *     lists only once a teacher approves them; a missing status = approved
  *     (every lesson from before round 8).
  *     A revision's editor email and sub are readable by teachers/admins only.
+ *     (audit D2) Deleting is deleteLesson: status "deleted" + a "delete"
+ *     revision, so it can be undone from the history (restoreLesson).
+ *     Teachers lost the plain deleteWordSet (and every write on Word), which
+ *     left no trace; admins keep them for a real clean-up.
  * (◊) Folder: one level only (folder → lessons). Filing a lesson goes
  *     through setLessonFolder (teachers/admins). Deleting a folder first
  *     takes its lessons out; a lesson pointing to a missing folder counts as
@@ -96,18 +100,25 @@ const schema = a.schema({
       items: a.json(),
       /** (L) bumps on every save; writes are conditional on it */
       version: a.integer(),
-      /** (L) pending | approved | rejected; null = approved */
+      /** (L) pending | approved | rejected | deleted (D2); null = approved */
       status: a.string(),
       createdByName: a.string(),
       createdBySub: a.string(),
       rejectReason: a.string(),
       reviewedByName: a.string(),
       reviewedAt: a.datetime(),
+      /** (audit 1.7) an editor's change waiting for a teacher: the "suggest" revision's id (the words above stay live) */
+      suggestionId: a.id(),
+      suggestedByName: a.string(),
+      suggestedAt: a.datetime(),
     })
+    // (audit 1.6) createLesson counts an editor's pending lessons with a Query (at most 5 at a time)
+    .secondaryIndexes((index) => [index('createdBySub').queryField('lessonsByCreator')])
     .authorization((allow) => [
       allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
       allow.authenticated().to(['read']),
-      allow.groups(['teachers', 'admins']).to(['read', 'delete']),
+      allow.groups(['teachers']).to(['read']),
+      allow.groups(['admins']).to(['read', 'delete']),
     ]),
 
   /** (L) One saved change of a lesson, with the whole lesson before and after. */
@@ -116,7 +127,7 @@ const schema = a.schema({
       wordSetId: a.id().required(),
       /** when (the index sorts a lesson's history by it) */
       at: a.datetime().required(),
-      /** create | edit | approve | reject | restore */
+      /** create | edit | approve | reject | restore | delete | suggest | discard */
       action: a.string().required(),
       /** the lesson's version after this change */
       version: a.integer(),
@@ -153,15 +164,42 @@ const schema = a.schema({
           allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
           allow.authenticated().to(['read']),
           // 'delete' is needed for deleteFolder (Amplify refuses to delete a row with a field the caller may not
-          // delete); it also lets updateFolder set the list to null, i.e. back to community (◊◊)
-          allow.groups(['teachers', 'admins']).to(['read', 'delete']),
+          // delete); it also lets updateFolder set the list to null, i.e. back to community (◊◊).
+          // (audit 1.4) only the folder's owner and admins
+          allow.ownerDefinedIn('owner').identityClaim('sub').to(['read', 'delete']),
+          allow.group('admins'),
+        ]),
+      /**
+       * (audit 1.4) the teacher who made the folder (Cognito sub). Folders from
+       * before have none: only admins change them until an admin gives them to
+       * a teacher. Only admins change it.
+       */
+      owner: a
+        .string()
+        .authorization((allow) => [
+          allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
+          allow.authenticated().to(['read']),
+          allow.groups(['teachers']).to(['create']),
+          allow.ownerDefinedIn('owner').identityClaim('sub').to(['read', 'delete']),
+          allow.group('admins'),
+        ]),
+      /** (audit 1.4) the owner's email, for admins: owner and admins only */
+      ownerEmail: a
+        .string()
+        .authorization((allow) => [
+          allow.groups(['teachers']).to(['create']),
+          allow.ownerDefinedIn('owner').identityClaim('sub').to(['read', 'delete']),
+          allow.group('admins'),
         ]),
       wordSets: a.hasMany('WordSet', 'folderId'),
     })
     .authorization((allow) => [
       allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
       allow.authenticated().to(['read']),
-      allow.groups(['teachers', 'admins']),
+      // (audit 1.4) teachers make folders; each changes only their own; admins every folder
+      allow.groups(['teachers']).to(['create']),
+      allow.ownerDefinedIn('owner').identityClaim('sub').to(['read', 'update', 'delete']),
+      allow.group('admins'),
     ]),
 
   Word: a
@@ -175,7 +213,9 @@ const schema = a.schema({
     .authorization((allow) => [
       allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
       allow.authenticated().to(['read']),
-      allow.groups(['teachers', 'admins']),
+      // (audit D2) nothing writes Word rows since round 8; teachers deleting them left no trace
+      allow.groups(['teachers']).to(['read']),
+      allow.group('admins'),
     ]),
 
   Classroom: a
@@ -190,7 +230,8 @@ const schema = a.schema({
        * class, or when its teacher opens /teacher).
        */
       ownerEmail: a.string().authorization((allow) => [
-        allow.groups(['teachers']).to(['create', 'read']),
+        // (audit 1.4) no longer readable by every teacher: the class owner and admins
+        allow.groups(['teachers']).to(['create']),
         allow.owner().identityClaim('sub'),
         allow.group('admins'),
       ]),
@@ -200,9 +241,12 @@ const schema = a.schema({
       leaderboard: a.json(),
       leaderboardAt: a.datetime(),
     })
+    // (audit C2) look a typed code up with a Query, not a scan of every class
+    .secondaryIndexes((index) => [index('code').queryField('classroomsByCode')])
     .authorization((allow) => [
-      allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
-      allow.authenticated().to(['read']),
+      // (audit 1.4) no 'listen' (would stream every new class code); listClassrooms is refused to players by the model guard
+      allow.guest().to(['get', 'list']), allow.authenticated('identityPool').to(['get', 'list']),
+      // (audit 1.4) a teacher reads their own classes only (no more allow.authenticated() read of every class)
       allow.groups(['teachers']).to(['create']),
       allow.owner().identityClaim('sub').to(['read', 'update', 'delete']),
       allow.group('admins'),
@@ -220,10 +264,12 @@ const schema = a.schema({
       note: a.string(),
       owner: a.string(),
     })
+    // (audit 1.4) a class's assignments with a Query; listAssignments is refused to players by the model guard
+    .secondaryIndexes((index) => [index('classId').queryField('assignmentsByClass')])
     .authorization((allow) => [
-      allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
-      allow.authenticated().to(['read']),
-      allow.groups(['teachers']).to(['read', 'create']),
+      allow.guest().to(['get', 'list']), allow.authenticated('identityPool').to(['get', 'list']),
+      // (audit 1.4) a teacher reads their own assignments only
+      allow.groups(['teachers']).to(['create']),
       allow.owner().identityClaim('sub').to(['read', 'update', 'delete']),
       allow.group('admins'),
     ]),
@@ -246,10 +292,15 @@ const schema = a.schema({
       /** the shared boss's health, set when the battle starts */
       bossHp: a.integer(),
       owner: a.string(),
+      /** (audit C3) epoch seconds: DynamoDB TTL deletes the room some time after (rows from older apps have none) */
+      expiresAt: a.timestamp(),
     })
+    // (audit C2) find a room by its code with a Query, not a scan
+    .secondaryIndexes((index) => [index('code').queryField('battlesByCode')])
     .authorization((allow) => [
-      allow.guest().to(['read']), allow.authenticated('identityPool').to(['read']),
-      allow.authenticated().to(['read']),
+      // the model guard limits players to one room by code / one battle's subscription (amplify/data/guards)
+      allow.guest().to(['get', 'list', 'listen']), allow.authenticated('identityPool').to(['get', 'list', 'listen']),
+      // (audit 1.4) a teacher reads their own battles only
       allow.groups(['teachers']).to(['create']),
       allow.owner().identityClaim('sub').to(['read', 'update', 'delete']),
       allow.group('admins'),
@@ -268,9 +319,14 @@ const schema = a.schema({
       lastCorrect: a.boolean(),
       /** points the last answer earned */
       lastPoints: a.integer(),
+      /** (audit C3) epoch seconds: DynamoDB TTL deletes the row some time after */
+      expiresAt: a.timestamp(),
     })
+    // (audit C1) a battle's players with a Query on battleId, not a scan of every battle's players
+    .secondaryIndexes((index) => [index('battleId').queryField('playersByBattle')])
     .authorization((allow) => [
-      allow.guest().to(['create', 'read', 'update']), allow.authenticated('identityPool').to(['create', 'read', 'update']),
+      // writes and subscriptions are checked by the model guard and the player guard (amplify/data/guards)
+      allow.guest().to(['create', 'update', 'get', 'list', 'listen']), allow.authenticated('identityPool').to(['create', 'update', 'get', 'list', 'listen']),
       allow.groups(['teachers', 'admins']).to(['read', 'delete']),
     ]),
 
@@ -299,9 +355,14 @@ const schema = a.schema({
       wordSetId: a.id(),
       /** 'A' | 'B' */
       winner: a.string(),
+      /** (audit C3) epoch seconds: DynamoDB TTL deletes the room some time after */
+      expiresAt: a.timestamp(),
     })
+    // (audit C2) find a room by its code with a Query, not a scan
+    .secondaryIndexes((index) => [index('code').queryField('chainMatchesByCode')])
     .authorization((allow) => [
-      allow.guest().to(['create', 'read', 'update']), allow.authenticated('identityPool').to(['create', 'read', 'update']),
+      // writes and subscriptions are checked by the model guard (amplify/data/guards)
+      allow.guest().to(['create', 'update', 'get', 'list', 'listen']), allow.authenticated('identityPool').to(['create', 'update', 'get', 'list', 'listen']),
       allow.groups(['teachers', 'admins']),
     ]),
 
@@ -322,7 +383,11 @@ const schema = a.schema({
       seconds: a.integer().required(),
       completed: a.boolean().required(),
       missedWordIds: a.string().array(),
+      /** (audit 1.3) epoch seconds, about 90 days after the round; DynamoDB TTL deletes the row (checked by the model guard) */
+      expiresAt: a.timestamp(),
     })
+    // (audit C4) a teacher reads their classes' results with a Query on teacher, not a scan of every result
+    .secondaryIndexes((index) => [index('teacher').queryField('resultsByTeacher')])
     .authorization((allow) => [
       allow.guest().to(['create']), allow.authenticated('identityPool').to(['create']),
       allow.ownerDefinedIn('teacher').identityClaim('sub').to(['read', 'delete']),
@@ -367,7 +432,11 @@ const schema = a.schema({
     })
     .returns(a.ref('WordSet'))
     .authorization((allow) => [allow.authenticated(), allow.groups(['teachers', 'admins'])])
-    .handler(a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/createLesson.js' })),
+    .handler([
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadFolders.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/countPending.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/createLesson.js' }),
+    ]),
 
   /** Signed in (email code): change a lesson's title and words. */
   saveLesson: a
@@ -400,6 +469,7 @@ const schema = a.schema({
     .authorization((allow) => [allow.groups(['teachers', 'admins'])])
     .handler([
       a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadLesson.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadFolders.js' }),
       a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/reviewLesson.js' }),
     ]),
 
@@ -419,13 +489,49 @@ const schema = a.schema({
       a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/restoreLesson.js' }),
     ]),
 
+  /** (audit 1.7) Teachers/admins: apply an editor's suggestion to the lesson, or drop it. */
+  reviewSuggestion: a
+    .mutation()
+    .arguments({
+      id: a.id().required(),
+      revisionId: a.id().required(),
+      decision: a.string().required(),
+      expectedVersion: a.integer().required(),
+      reviewerName: a.string(),
+    })
+    .returns(a.ref('WordSet'))
+    .authorization((allow) => [allow.groups(['teachers', 'admins'])])
+    .handler([
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadRevision.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/reviewSuggestion.js' }),
+    ]),
+
+  /**
+   * (audit D2) Teachers/admins: delete a lesson so that it can come back.
+   * Status "deleted" + a "delete" revision in one transaction; undone with
+   * restoreLesson. Conditional on the version read in step 1.
+   */
+  deleteLesson: a
+    .mutation()
+    .arguments({ id: a.id().required(), editorName: a.string() })
+    .returns(a.ref('WordSet'))
+    .authorization((allow) => [allow.groups(['teachers', 'admins'])])
+    .handler([
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadLesson.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/deleteLesson.js' }),
+    ]),
+
   /** Teachers/admins: file a lesson in a folder (null: take it out). Not a content change: no revision. */
   setLessonFolder: a
     .mutation()
     .arguments({ id: a.id().required(), folderId: a.id() })
     .returns(a.ref('WordSet'))
     .authorization((allow) => [allow.groups(['teachers', 'admins'])])
-    .handler(a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/setLessonFolder.js' })),
+    .handler([
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadLesson.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/loadFolders.js' }),
+      a.handler.custom({ dataSource: 'LessonTxDataSource', entry: './lessons/setLessonFolder.js' }),
+    ]),
 
   // ---------- (◊◊) which classes a folder is for ----------
 

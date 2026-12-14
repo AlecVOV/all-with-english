@@ -4,11 +4,19 @@ import { newRecordId, runOne, type MutationResult } from '../utils/mutationBatch
 import { generateClassCode, normalizeClassCode } from './useClassrooms';
 import { dataAuth, useTeacher } from './useTeacher';
 import type { BattleQuestion, BattleStatus } from '../utils/battle';
+import { isFreshRoom, roomExpiresAt } from '../utils/rooms';
+import { createPoller } from '../utils/poller';
+import { noteRowTime, withClockRetry } from '../utils/serverClock';
+import { isClockSkewError } from '../utils/apiGuard';
+import { isLiveConnected, onLiveChange } from '../utils/liveConnection';
 
 /**
  * Live class battle over AppSync (see amplify/data/resource.ts ¶). The host
  * (teacher) moves the Battle row along; players subscribe to it. The host
- * subscribes to the players' rows to see answers come in.
+ * subscribes to the players' rows to see answers come in. Players' phones do
+ * not (audit 2: every answer pushed to every phone was ~95% of the cost):
+ * they read the list once per question, at the reveal (pages/battle/index.vue),
+ * and the server refuses them the player subscriptions (modelGuard.js).
  *
  * AppSync only sends subscribers the fields the triggering mutation selected,
  * so every mutation here selects all fields. Subscriptions can be blocked
@@ -31,6 +39,8 @@ export interface Battle {
   questions: unknown;
   bossHp?: number | null;
   owner?: string | null;
+  expiresAt?: number | null;
+  createdAt?: string | null;
   updatedAt?: string | null;
 }
 
@@ -46,26 +56,41 @@ export interface BattlePlayer {
   updatedAt?: string | null;
 }
 
-const B = 'id code wordSetId title classId status questionIndex questionCount seconds questions bossHp owner createdAt updatedAt';
+const B = 'id code wordSetId title classId status questionIndex questionCount seconds questions bossHp owner expiresAt createdAt updatedAt';
 const P = 'id battleId name score hits answeredIndex lastCorrect lastPoints createdAt updatedAt';
 
 const GET_BATTLE = `query GetBattle($id: ID!) { getBattle(id: $id) { ${B} } }`;
-const LIST_BATTLES = `query ListBattles($filter: ModelBattleFilterInput, $limit: Int, $nextToken: String) {
-  listBattles(filter: $filter, limit: $limit, nextToken: $nextToken) { items { ${B} } nextToken } }`;
+/** open rooms with a code, through the code index (listBattles with a filter scanned every battle) */
+const BATTLES_BY_CODE = `query BattlesByCode($code: String!, $filter: ModelBattleFilterInput, $limit: Int, $nextToken: String) {
+  battlesByCode(code: $code, filter: $filter, limit: $limit, nextToken: $nextToken) { items { ${B} } nextToken } }`;
 const CREATE_BATTLE = `mutation CreateBattle($input: CreateBattleInput!) { createBattle(input: $input) { ${B} } }`;
 const UPDATE_BATTLE = `mutation UpdateBattle($input: UpdateBattleInput!) { updateBattle(input: $input) { ${B} } }`;
 const ON_BATTLE = `subscription OnUpdateBattle($filter: ModelSubscriptionBattleFilterInput) { onUpdateBattle(filter: $filter) { ${B} } }`;
 
-const LIST_PLAYERS = `query ListBattlePlayers($filter: ModelBattlePlayerFilterInput, $limit: Int, $nextToken: String) {
-  listBattlePlayers(filter: $filter, limit: $limit, nextToken: $nextToken) { items { ${P} } nextToken } }`;
+/** a battle's players through the battleId index (a Query; listBattlePlayers with a filter scanned every battle's rows) */
+const PLAYERS_BY_BATTLE = `query PlayersByBattle($battleId: ID!, $limit: Int, $nextToken: String) {
+  playersByBattle(battleId: $battleId, limit: $limit, nextToken: $nextToken) { items { ${P} } nextToken } }`;
 const CREATE_PLAYER = `mutation CreateBattlePlayer($input: CreateBattlePlayerInput!) { createBattlePlayer(input: $input) { ${P} } }`;
 const UPDATE_PLAYER = `mutation UpdateBattlePlayer($input: UpdateBattlePlayerInput!) { updateBattlePlayer(input: $input) { ${P} } }`;
 const ON_PLAYER_CREATE = `subscription OnCreateBattlePlayer($filter: ModelSubscriptionBattlePlayerFilterInput) { onCreateBattlePlayer(filter: $filter) { ${P} } }`;
 const ON_PLAYER_UPDATE = `subscription OnUpdateBattlePlayer($filter: ModelSubscriptionBattlePlayerFilterInput) { onUpdateBattlePlayer(filter: $filter) { ${P} } }`;
 
-/** polling while the subscription works (a safety net) and when it does not */
-const SAFETY_POLL_MS = 8000;
-const FALLBACK_POLL_MS = 2500;
+/** polling: a safety net while the subscription is up, often when it failed */
+export const SAFETY_POLL_MS = 8000;
+/** (audit 2) the realtime connection is known to be up: a slow safety net is enough */
+export const CONNECTED_POLL_MS = 30_000;
+export const FALLBACK_POLL_MS = 2500;
+
+/** how often a watcher polls: fast once its subscription failed, slow while realtime is up */
+export function safetyPollMs(subscriptionFailed: boolean, connected: boolean): number {
+  if (subscriptionFailed) return FALLBACK_POLL_MS;
+  return connected ? CONNECTED_POLL_MS : SAFETY_POLL_MS;
+}
+
+/** (audit 2) a phone reads the players this long after the reveal: late answers land, and 35 phones do not ask at the same instant */
+export function revealReadDelay(rand: () => number = Math.random): number {
+  return 600 + Math.floor(rand() * 1400);
+}
 /** after the end, the last read of the players (answers sent at the last second) */
 export const SETTLE_MS = 3000;
 
@@ -118,7 +143,9 @@ async function subscribe<T>(query: string, variables: object, onData: (d: T) => 
 
 export function useBattle() {
   async function getBattle(id: string): Promise<Battle | null> {
-    return (await gql<{ getBattle: Battle | null }>(GET_BATTLE, { id })).getBattle;
+    const b = (await gql<{ getBattle: Battle | null }>(GET_BATTLE, { id })).getBattle;
+    noteRowTime(b); // the server's now is at least its last write (utils/serverClock.ts)
+    return b;
   }
 
   async function mustGet(id: string): Promise<Battle> {
@@ -133,14 +160,17 @@ export function useBattle() {
     if (!code) return null;
     let nextToken: string | null = null;
     do {
-      const d: { listBattles: { items: Battle[]; nextToken: string | null } } = await gql(LIST_BATTLES, {
-        filter: { code: { eq: code }, status: { ne: 'ended' } },
-        limit: 1000,
+      const d: { battlesByCode: { items: Battle[]; nextToken: string | null } } = await gql(BATTLES_BY_CODE, {
+        code,
+        filter: { status: { ne: 'ended' } },
+        limit: 100,
         nextToken,
       });
-      const found = d.listBattles.items[0];
+      // TTL deletes late: an expired room is not a room any more
+      d.battlesByCode.items.forEach((b) => noteRowTime(b));
+      const found = d.battlesByCode.items.find((b) => isFreshRoom(b));
       if (found) return found;
-      nextToken = d.listBattles.nextToken;
+      nextToken = d.battlesByCode.nextToken;
     } while (nextToken);
     return null;
   }
@@ -164,36 +194,58 @@ export function useBattle() {
       // round 8: create comes from the teachers group, not the owner rule, so the owner is sent
       owner: useTeacher().session.value?.sub ?? null,
     };
+    // expiresAt from the server's now; refused for the clock → once more, corrected
+    const made = await withClockRetry(
+      () => mutate<{ createBattle: Battle } | undefined>(CREATE_BATTLE, { input: { ...row, expiresAt: roomExpiresAt() } }),
+      isClockSkewError,
+    );
+    noteRowTime(made?.createBattle, true);
     // a retried create may come back without data: read it instead
-    return (await mutate<{ createBattle: Battle } | undefined>(CREATE_BATTLE, { input: row }))?.createBattle ?? (await mustGet(row.id));
+    return made?.createBattle ?? (await mustGet(row.id));
   }
 
   async function updateBattle(id: string, patch: Partial<Pick<Battle, 'status' | 'questionIndex' | 'bossHp'>>): Promise<Battle> {
-    return (await mutate<{ updateBattle: Battle } | undefined>(UPDATE_BATTLE, { input: { id, ...patch } }))?.updateBattle ?? (await mustGet(id));
+    const b = (await mutate<{ updateBattle: Battle } | undefined>(UPDATE_BATTLE, { input: { id, ...patch } }))?.updateBattle;
+    noteRowTime(b, true);
+    return b ?? (await mustGet(id));
   }
 
   async function listPlayers(battleId: string): Promise<BattlePlayer[]> {
     const all: BattlePlayer[] = [];
     let nextToken: string | null = null;
     do {
-      const d: { listBattlePlayers: { items: BattlePlayer[]; nextToken: string | null } } = await gql(LIST_PLAYERS, {
-        filter: { battleId: { eq: battleId } },
+      const d: { playersByBattle: { items: BattlePlayer[]; nextToken: string | null } } = await gql(PLAYERS_BY_BATTLE, {
+        battleId,
         limit: 1000,
         nextToken,
       });
-      all.push(...d.listBattlePlayers.items);
-      nextToken = d.listBattlePlayers.nextToken;
+      all.push(...d.playersByBattle.items);
+      nextToken = d.playersByBattle.nextToken;
     } while (nextToken);
     return all;
   }
 
   async function joinBattle(battleId: string, name: string): Promise<BattlePlayer> {
-    const input = { id: newRecordId(), battleId, name: name.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 40), score: 0, hits: 0, answeredIndex: -1 };
-    return (await mutate<{ createBattlePlayer: BattlePlayer } | undefined>(CREATE_PLAYER, { input }))?.createBattlePlayer ?? { ...input };
+    const base = {
+      id: newRecordId(),
+      battleId,
+      name: name.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 40),
+      score: 0,
+      hits: 0,
+      answeredIndex: -1,
+    };
+    // expiresAt from the server's now; refused for the clock → once more, corrected (same id)
+    const made = await withClockRetry(
+      () => mutate<{ createBattlePlayer: BattlePlayer } | undefined>(CREATE_PLAYER, { input: { ...base, expiresAt: roomExpiresAt() } }),
+      isClockSkewError,
+    );
+    noteRowTime(made?.createBattlePlayer, true);
+    return made?.createBattlePlayer ?? { ...base };
   }
 
   async function saveAnswer(p: Pick<BattlePlayer, 'id' | 'score' | 'hits' | 'answeredIndex' | 'lastCorrect' | 'lastPoints'>): Promise<BattlePlayer> {
     const d = await mutate<{ updateBattlePlayer: BattlePlayer } | undefined>(UPDATE_PLAYER, { input: p });
+    noteRowTime(d?.updateBattlePlayer, true);
     return d?.updateBattlePlayer ?? (p as BattlePlayer);
   }
 
@@ -201,14 +253,13 @@ export function useBattle() {
   function watchBattle(id: string, onChange: (b: Battle) => void): () => void {
     let stopped = false;
     let sub: Unsub | null = null;
-    let poll: ReturnType<typeof setInterval> | null = null;
     let lastUpdate = '';
     const stop = () => {
       stopped = true;
       sub?.unsubscribe();
       sub = null;
-      if (poll) clearInterval(poll);
-      poll = null;
+      poller.stop();
+      offLive();
     };
     const push = (b: Battle | null) => {
       if (stopped || !b) return;
@@ -219,15 +270,20 @@ export function useBattle() {
       // "ended" is final: nothing more to wait for (a screen left open would poll forever)
       if (b.status === 'ended') stop();
     };
-    const refresh = () => getBattle(id).then(push, () => {});
-    const startPolling = (ms: number) => {
-      if (stopped) return;
-      if (poll) clearInterval(poll);
-      poll = setInterval(refresh, ms);
+    const refresh = () => getBattle(id).then(push);
+    // backs off while reads fail (utils/poller.ts)
+    const poller = createPoller(refresh);
+    // 8 s, 30 s once realtime is up, 2.5 s if the subscription failed
+    let failed = false;
+    const repoll = () => !stopped && poller.every(safetyPollMs(failed, isLiveConnected()));
+    const offLive = onLiveChange(repoll);
+    void refresh().catch(() => {});
+    repoll();
+    const fail = () => {
+      failed = true;
+      repoll();
     };
-    void refresh();
-    startPolling(SAFETY_POLL_MS);
-    void subscribe<{ onUpdateBattle: Battle }>(ON_BATTLE, { filter: { id: { eq: id } } }, (d) => push(d.onUpdateBattle), () => startPolling(FALLBACK_POLL_MS)).then((s) => {
+    void subscribe<{ onUpdateBattle: Battle }>(ON_BATTLE, { filter: { id: { eq: id } } }, (d) => push(d.onUpdateBattle), fail).then((s) => {
       if (stopped) s?.unsubscribe();
       else sub = s;
     });
@@ -245,7 +301,6 @@ export function useBattle() {
     let settling = false;
     let last: ReturnType<typeof setTimeout> | null = null;
     const subs: Unsub[] = [];
-    let poll: ReturnType<typeof setInterval> | null = null;
     const byId = new Map<string, BattlePlayer>();
     const emit = () => !stopped && onChange([...byId.values()]);
     const upsert = (p: BattlePlayer | null | undefined) => {
@@ -259,16 +314,19 @@ export function useBattle() {
       listPlayers(battleId).then((list) => {
         for (const p of list) upsert(p);
         emit();
-      }, () => {});
-    const startPolling = (ms: number) => {
-      if (stopped || settling) return;
-      if (poll) clearInterval(poll);
-      poll = setInterval(refresh, ms);
-    };
-    void refresh();
-    startPolling(SAFETY_POLL_MS);
+      });
+    // backs off while reads fail (utils/poller.ts); 8 s, 30 s once realtime is up, 2.5 s if a subscription failed
+    const poller = createPoller(refresh);
+    let failed = false;
+    const repoll = () => !stopped && !settling && poller.every(safetyPollMs(failed, isLiveConnected()));
+    const offLive = onLiveChange(repoll);
+    void refresh().catch(() => {});
+    repoll();
     const filter = { battleId: { eq: battleId } };
-    const fail = () => startPolling(FALLBACK_POLL_MS);
+    const fail = () => {
+      failed = true;
+      repoll();
+    };
     for (const [query, key] of [
       [ON_PLAYER_CREATE, 'onCreateBattlePlayer'],
       [ON_PLAYER_UPDATE, 'onUpdateBattlePlayer'],
@@ -281,8 +339,8 @@ export function useBattle() {
     }
     const quiet = () => {
       subs.splice(0).forEach((s) => s.unsubscribe());
-      if (poll) clearInterval(poll);
-      poll = null;
+      poller.stop();
+      offLive();
     };
     const stop = () => {
       stopped = true;
@@ -296,7 +354,10 @@ export function useBattle() {
         quiet();
         last = setTimeout(() => {
           last = null;
-          if (!stopped) void refresh().then(() => (stopped = true));
+          if (!stopped) void refresh().then(
+            () => (stopped = true),
+            () => (stopped = true),
+          );
         }, SETTLE_MS);
       },
     });

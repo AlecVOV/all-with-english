@@ -10,7 +10,82 @@
  */
 import { util } from '@aws-appsync/utils';
 
+/**
+ * (audit D1) DynamoDB stores at most 400 KB in one item, and a revision holds
+ * the word list twice (before and after). MAX_ITEMS_BYTES must match
+ * LESSON_MAX_BYTES in app/utils/lessonDiff.ts.
+ */
+const MAX_ITEMS_BYTES = 150000;
+const MAX_REVISION_BYTES = 360000;
+
+/** Upper bound of a word list's UTF-8 size: JSON length + 2 bytes per non-ASCII character (as itemsBytes in the app). */
+function itemsBytes(items) {
+  if (!Array.isArray(items)) return 0;
+  const json = JSON.stringify(items);
+  // APPSYNC_JS has no regex literals: count the non-ASCII characters by code
+  const wide = json.split('').filter((c) => c > '\u007f').length;
+  return json.length + 2 * wide;
+}
+
+function kb(n) {
+  return Math.ceil(n / 1000);
+}
+
+/** The new list fits, and so does the revision holding the old and the new one. */
+function checkSize(beforeItems, afterItems) {
+  const after = itemsBytes(afterItems);
+  if (after > MAX_ITEMS_BYTES) {
+    util.error('Bài quá dài để lưu (khoảng ' + kb(after) + ' KB, tối đa ' + kb(MAX_ITEMS_BYTES) + ' KB). Hãy tách thành nhiều bài hoặc rút gọn phần nghĩa.', 'BadRequest');
+  }
+  if (after + itemsBytes(beforeItems) > MAX_REVISION_BYTES) {
+    util.error('Bài quá lớn để lưu kèm lịch sử sửa. Hãy tách thành nhiều bài.', 'BadRequest');
+  }
+}
+
 const MAX_WORDS = 1000;
+/** (audit 1.6) an editor's lessons waiting for review at one time */
+const MAX_PENDING = 5;
+
+/**
+ * (audit 1.6) Sign-up is open, so an editor (no group) gets limits that a
+ * person never reaches: MAX_SAVES_PER_HOUR lesson saves an hour. The count
+ * is one row per account and hour in the UserProfile table (owner
+ * "__quota__": nobody can read or change it through the API), updated in the
+ * same transaction as the save, deleted by TTL two hours later.
+ */
+const MAX_SAVES_PER_HOUR = 30;
+
+/**
+ * The transaction's items, plus the editor's hourly count when there is one.
+ * Built by push: AppSync type-checks the code, and concat of items with
+ * different shapes is refused there (TS2769, found by evaluate-code).
+ */
+function txList(items, extra) {
+  const all = [];
+  items.forEach((i) => all.push(i));
+  if (extra) all.push(extra);
+  return all;
+}
+
+function quotaItem(ctx, who) {
+  const now = util.time.nowEpochSeconds();
+  return {
+    table: 'UserProfile-' + ctx.stash.awsAppsyncApiId + '-NONE',
+    operation: 'UpdateItem',
+    key: util.dynamodb.toMapValues({ id: 'quota#' + who.sub + '#' + util.time.nowFormatted('yyyyMMddHH', 'UTC') }),
+    update: {
+      expression: 'SET #o = :o, #p = if_not_exists(#p, :p), #e = :e, #t = :t ADD #n :one',
+      expressionNames: { '#o': 'owner', '#p': 'profile', '#e': 'expiresAt', '#t': '__typename', '#n': 'saves' },
+      expressionValues: util.dynamodb.toMapValues({ ':o': '__quota__', ':p': '{}', ':e': now + 7200, ':t': 'UserProfile', ':one': 1 }),
+    },
+    condition: {
+      expression: 'attribute_not_exists(#n) OR #n < :max',
+      expressionNames: { '#n': 'saves' },
+      expressionValues: util.dynamodb.toMapValues({ ':max': MAX_SAVES_PER_HOUR }),
+    },
+  };
+}
+
 
 /** Gen 2 table names: <Model>-<apiId>-NONE (the pipeline puts the API id in the stash). */
 function table(ctx, model) {
@@ -22,8 +97,21 @@ function caller(ctx) {
   const claims = id.claims || {};
   const groups = id.groups || claims['cognito:groups'] || [];
   const staff = groups.indexOf('teachers') >= 0 || groups.indexOf('admins') >= 0;
-  return { sub: id.sub || claims.sub || null, email: claims.email || null, staff: staff };
+  return { sub: id.sub || claims.sub || null, email: claims.email || null, staff: staff, admin: groups.indexOf('admins') >= 0 };
 }
+
+/**
+ * (audit 1.4) May this caller put a lesson in (or take it out of) this
+ * folder? Admins: any. Teachers: only a folder they own; a folder that no
+ * longer exists counts as none. Folders come from loadFolders.js (stash).
+ */
+function checkFolder(ctx, who, folderId) {
+  if (!folderId || who.admin) return;
+  const folder = (ctx.stash.folders || {})[folderId];
+  if (!folder) return;
+  if (folder.owner !== who.sub) util.error('Bạn chỉ xếp bài vào (hoặc ra khỏi) thư mục của chính mình.', 'Unauthorized');
+}
+
 
 function cleanName(name) {
   const n = typeof name === 'string' ? name.trim().slice(0, 40) : '';
@@ -65,8 +153,12 @@ export function request(ctx) {
   if (!who.sub) util.error('Cần đăng nhập bằng email để tạo bài.', 'Unauthorized');
   const title = cleanTitle(ctx.args.title);
   const items = cleanItems(ctx.args.items);
+  checkSize(null, items);
   const now = util.time.nowISO8601();
   const status = who.staff ? 'approved' : 'pending';
+  if (!who.staff && (ctx.stash.pendingCount || 0) >= MAX_PENDING) {
+    util.error('Bạn đã có ' + MAX_PENDING + ' bài đang chờ duyệt. Chờ giáo viên duyệt bớt rồi tạo bài mới nhé.', 'LimitExceeded');
+  }
   const name = cleanName(ctx.args.creatorName);
   const lesson = {
     id: ctx.args.id,
@@ -82,7 +174,10 @@ export function request(ctx) {
   };
   if (who.sub) lesson.createdBySub = who.sub;
   // only a teacher/admin may file the new lesson in a folder
-  if (who.staff && ctx.args.folderId) lesson.folderId = ctx.args.folderId;
+  if (who.staff && ctx.args.folderId) {
+    checkFolder(ctx, who, ctx.args.folderId);
+    lesson.folderId = ctx.args.folderId;
+  }
   if (status === 'approved') {
     lesson.reviewedByName = name;
     lesson.reviewedAt = now;
@@ -105,7 +200,7 @@ export function request(ctx) {
   ctx.stash.lesson = lesson;
   return {
     operation: 'TransactWriteItems',
-    transactItems: [
+    transactItems: txList([
       {
         table: table(ctx, 'WordSet'),
         operation: 'PutItem',
@@ -119,7 +214,7 @@ export function request(ctx) {
         key: util.dynamodb.toMapValues({ id: revision.id }),
         attributeValues: util.dynamodb.toMapValues(revision),
       },
-    ],
+    ], who.staff ? null : quotaItem(ctx, who)),
   };
 }
 
@@ -128,6 +223,9 @@ export function response(ctx) {
     const reasons = (ctx.result && ctx.result.cancellationReasons) || [];
     if (reasons.length && reasons[0] && reasons[0].type === 'ConditionalCheckFailed') {
       util.error('Bài học này đã được lưu rồi.', 'Conflict');
+    }
+    if (reasons[2] && reasons[2].type === 'ConditionalCheckFailed') {
+      util.error('Bạn đã lưu quá nhiều lần trong một giờ. Thử lại sau nhé.', 'LimitExceeded');
     }
     util.error(ctx.error.message, ctx.error.type);
   }

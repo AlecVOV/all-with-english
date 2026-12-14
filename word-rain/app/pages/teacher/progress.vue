@@ -84,7 +84,8 @@ async function loadWordsOf(wordSetIds: Iterable<string>) {
   await Promise.all(
     todo.map(async (id) => {
       try {
-        const { words: list } = await getWordSetWithWords(id);
+        // a deleted lesson's old results still name their words
+        const { words: list } = await getWordSetWithWords(id, { withDeleted: true });
         for (const w of list) words.set(w.id, { term: w.term, meaning: w.meaning });
         wordsLoaded.add(id);
       } catch {
@@ -183,7 +184,10 @@ onMounted(async () => {
             <span class="font-arcade num">{{ filtered.length }}</span> lượt chơi ·
             <span class="font-arcade num">{{ studentCount }}</span> học sinh
           </p>
-          <PixelButton size="sm" variant="info" :disabled="!cells.length" @click="exportCsv">Xuất CSV</PixelButton>
+          <span class="keep">
+            Kết quả chỉ lưu 90 ngày — tải CSV nếu muốn giữ.
+            <PixelButton size="sm" variant="info" :disabled="!cells.length" @click="exportCsv">Xuất CSV</PixelButton>
+          </span>
         </div>
 
         <div v-if="filtered.length" class="charts">
@@ -255,6 +259,13 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.keep {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--color-text-muted);
+}
 .charts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

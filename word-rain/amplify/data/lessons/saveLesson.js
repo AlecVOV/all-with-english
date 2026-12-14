@@ -8,7 +8,80 @@
  */
 import { util } from '@aws-appsync/utils';
 
+/**
+ * (audit D1) DynamoDB stores at most 400 KB in one item, and a revision holds
+ * the word list twice (before and after). MAX_ITEMS_BYTES must match
+ * LESSON_MAX_BYTES in app/utils/lessonDiff.ts.
+ */
+const MAX_ITEMS_BYTES = 150000;
+const MAX_REVISION_BYTES = 360000;
+
+/** Upper bound of a word list's UTF-8 size: JSON length + 2 bytes per non-ASCII character (as itemsBytes in the app). */
+function itemsBytes(items) {
+  if (!Array.isArray(items)) return 0;
+  const json = JSON.stringify(items);
+  // APPSYNC_JS has no regex literals: count the non-ASCII characters by code
+  const wide = json.split('').filter((c) => c > '\u007f').length;
+  return json.length + 2 * wide;
+}
+
+function kb(n) {
+  return Math.ceil(n / 1000);
+}
+
+/** The new list fits, and so does the revision holding the old and the new one. */
+function checkSize(beforeItems, afterItems) {
+  const after = itemsBytes(afterItems);
+  if (after > MAX_ITEMS_BYTES) {
+    util.error('Bài quá dài để lưu (khoảng ' + kb(after) + ' KB, tối đa ' + kb(MAX_ITEMS_BYTES) + ' KB). Hãy tách thành nhiều bài hoặc rút gọn phần nghĩa.', 'BadRequest');
+  }
+  if (after + itemsBytes(beforeItems) > MAX_REVISION_BYTES) {
+    util.error('Bài quá lớn để lưu kèm lịch sử sửa. Hãy tách thành nhiều bài.', 'BadRequest');
+  }
+}
+
 const MAX_WORDS = 1000;
+
+/**
+ * (audit 1.6) Sign-up is open, so an editor (no group) gets limits that a
+ * person never reaches: MAX_SAVES_PER_HOUR lesson saves an hour. The count
+ * is one row per account and hour in the UserProfile table (owner
+ * "__quota__": nobody can read or change it through the API), updated in the
+ * same transaction as the save, deleted by TTL two hours later.
+ */
+const MAX_SAVES_PER_HOUR = 30;
+
+/**
+ * The transaction's items, plus the editor's hourly count when there is one.
+ * Built by push: AppSync type-checks the code, and concat of items with
+ * different shapes is refused there (TS2769, found by evaluate-code).
+ */
+function txList(items, extra) {
+  const all = [];
+  items.forEach((i) => all.push(i));
+  if (extra) all.push(extra);
+  return all;
+}
+
+function quotaItem(ctx, who) {
+  const now = util.time.nowEpochSeconds();
+  return {
+    table: 'UserProfile-' + ctx.stash.awsAppsyncApiId + '-NONE',
+    operation: 'UpdateItem',
+    key: util.dynamodb.toMapValues({ id: 'quota#' + who.sub + '#' + util.time.nowFormatted('yyyyMMddHH', 'UTC') }),
+    update: {
+      expression: 'SET #o = :o, #p = if_not_exists(#p, :p), #e = :e, #t = :t ADD #n :one',
+      expressionNames: { '#o': 'owner', '#p': 'profile', '#e': 'expiresAt', '#t': '__typename', '#n': 'saves' },
+      expressionValues: util.dynamodb.toMapValues({ ':o': '__quota__', ':p': '{}', ':e': now + 7200, ':t': 'UserProfile', ':one': 1 }),
+    },
+    condition: {
+      expression: 'attribute_not_exists(#n) OR #n < :max',
+      expressionNames: { '#n': 'saves' },
+      expressionValues: util.dynamodb.toMapValues({ ':max': MAX_SAVES_PER_HOUR }),
+    },
+  };
+}
+
 
 function table(ctx, model) {
   return model + '-' + ctx.stash.awsAppsyncApiId + '-NONE';
@@ -65,7 +138,11 @@ function summarize(beforeTitle, beforeItems, afterTitle, afterItems) {
     return parts.join(', ');
   }
   const old = {};
-  for (const b of beforeItems) old[b.id] = b;
+  // a loop body without braces: APPSYNC_JS writes each statement's value in front of the request
+  // ("Unable to parse the JSON document", found by the audit sandbox)
+  for (const b of beforeItems) {
+    old[b.id] = b;
+  }
   const kept = {};
   let added = 0;
   let terms = 0;
@@ -80,7 +157,9 @@ function summarize(beforeTitle, beforeItems, afterTitle, afterItems) {
     }
   }
   let removed = 0;
-  for (const b of beforeItems) if (!kept[b.id]) removed = removed + 1;
+  for (const b of beforeItems) {
+    if (!kept[b.id]) removed = removed + 1;
+  }
   if (added) parts.push('+' + added + ' từ');
   if (removed) parts.push('−' + removed + ' từ');
   if (terms) parts.push('sửa ' + terms + ' từ');
@@ -109,17 +188,82 @@ function versionCondition(version) {
   return { expression: '#v = :v', expressionNames: { '#v': 'version' }, expressionValues: util.dynamodb.toMapValues({ ':v': version }) };
 }
 
+/**
+ * (audit 1.7) Who changes a lesson at once: teachers/admins always; an editor
+ * only their own lesson while it is pending or rejected. Anyone else's change
+ * (above all to an approved lesson students already use) becomes a
+ * suggestion: the lesson stays as it is until a teacher applies it.
+ */
+function directEdit(who, before) {
+  if (who.staff) return true;
+  const status = before.status || 'approved';
+  return before.createdBySub === who.sub && (status === 'pending' || status === 'rejected');
+}
+
+/**
+ * The suggestion: a "suggest" revision (lesson now → proposed), and the
+ * lesson only remembers which revision is waiting (suggestionId). The words
+ * students see do not change; the version does not move.
+ */
+function suggestion(ctx, who, before, current, title, items, now) {
+  const name = cleanName(ctx.args.editorName);
+  const revision = {
+    id: util.autoId(),
+    __typename: 'WordSetRevision',
+    wordSetId: before.id,
+    at: now,
+    action: 'suggest',
+    version: current,
+    editorName: name,
+    editorSub: who.sub,
+    summary: 'Đề xuất: ' + summarize(before.title, Array.isArray(before.items) ? before.items : null, title, items),
+    before: snapshot(before),
+    after: { title: title, items: items, status: before.status || null, folderId: before.folderId || null },
+    createdAt: now,
+    updatedAt: now,
+  };
+  if (who.email) revision.editorEmail = who.email;
+  const marks = { suggestionId: revision.id, suggestedByName: name, suggestedAt: now };
+  ctx.stash.saved = Object.assign({}, before, marks);
+  return {
+    operation: 'TransactWriteItems',
+    transactItems: [
+      {
+        table: table(ctx, 'WordSet'),
+        operation: 'UpdateItem',
+        key: util.dynamodb.toMapValues({ id: before.id }),
+        update: {
+          expression: 'SET #sid = :sid, #sby = :sby, #sat = :sat',
+          expressionNames: { '#sid': 'suggestionId', '#sby': 'suggestedByName', '#sat': 'suggestedAt' },
+          expressionValues: util.dynamodb.toMapValues({ ':sid': revision.id, ':sby': name, ':sat': now }),
+        },
+        condition: versionCondition(current),
+      },
+      {
+        table: table(ctx, 'WordSetRevision'),
+        operation: 'PutItem',
+        key: util.dynamodb.toMapValues({ id: revision.id }),
+        attributeValues: util.dynamodb.toMapValues(revision),
+      },
+      quotaItem(ctx, who),
+    ],
+  };
+}
+
 export function request(ctx) {
   const who = caller(ctx);
   if (!who.sub) util.error('Cần đăng nhập bằng email để sửa bài.', 'Unauthorized');
   const before = ctx.stash.before;
+  if (before.status === 'deleted') util.error('Bài này đã bị xoá. Khôi phục bài trong lịch sử trước khi sửa.', 'Conflict');
   const current = before.version || 0;
   if (ctx.args.expectedVersion !== current) {
     util.error('Bài vừa được người khác sửa. Tải lại trang để xem bản mới rồi sửa tiếp.', 'Conflict');
   }
   const title = cleanTitle(ctx.args.title);
   const items = cleanItems(ctx.args.items);
+  checkSize(before.items, items);
   const now = util.time.nowISO8601();
+  if (!directEdit(who, before)) return suggestion(ctx, who, before, current, title, items, now);
   const version = current + 1;
   let status = before.status || null;
   if (!who.staff && status === 'rejected') status = 'pending';
@@ -156,7 +300,7 @@ export function request(ctx) {
   ctx.stash.saved = Object.assign({}, before, changes);
   return {
     operation: 'TransactWriteItems',
-    transactItems: [
+    transactItems: txList([
       {
         table: table(ctx, 'WordSet'),
         operation: 'UpdateItem',
@@ -174,7 +318,7 @@ export function request(ctx) {
         key: util.dynamodb.toMapValues({ id: revision.id }),
         attributeValues: util.dynamodb.toMapValues(revision),
       },
-    ],
+    ], who.staff ? null : quotaItem(ctx, who)),
   };
 }
 
@@ -183,6 +327,9 @@ export function response(ctx) {
     const reasons = (ctx.result && ctx.result.cancellationReasons) || [];
     if (reasons.length && reasons[0] && reasons[0].type === 'ConditionalCheckFailed') {
       util.error('Bài vừa được người khác sửa. Tải lại trang để xem bản mới rồi sửa tiếp.', 'Conflict');
+    }
+    if (reasons[2] && reasons[2].type === 'ConditionalCheckFailed') {
+      util.error('Bạn đã lưu quá nhiều lần trong một giờ. Thử lại sau nhé.', 'LimitExceeded');
     }
     util.error(ctx.error.message, ctx.error.type);
   }

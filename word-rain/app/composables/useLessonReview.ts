@@ -16,7 +16,7 @@ export interface Revision {
   id: string;
   wordSetId: string;
   at: string;
-  action: 'create' | 'edit' | 'approve' | 'reject' | 'restore' | string;
+  action: 'create' | 'edit' | 'approve' | 'reject' | 'restore' | 'delete' | 'suggest' | 'discard' | string;
   version?: number | null;
   editorName?: string | null;
   /** teachers/admins only */
@@ -32,6 +32,9 @@ export const ACTION_LABEL: Record<string, string> = {
   approve: 'Duyệt',
   reject: 'Từ chối',
   restore: 'Khôi phục',
+  delete: 'Xoá bài',
+  suggest: 'Đề xuất sửa',
+  discard: 'Bỏ đề xuất',
 };
 
 const BASE = 'id wordSetId at action version editorName summary before after';
@@ -43,7 +46,13 @@ const revisionsQuery = (staff: boolean) => /* GraphQL */ `
     }
   }
 `;
-const FIELDS = 'id title wordCount folderId createdAt updatedAt status version createdByName rejectReason reviewedByName reviewedAt';
+const FIELDS = 'id title wordCount folderId createdAt updatedAt status version createdByName rejectReason reviewedByName reviewedAt suggestionId suggestedByName suggestedAt';
+/** (audit 1.7) apply or drop an editor's suggestion */
+const REVIEW_SUGGESTION = /* GraphQL */ `
+  mutation ReviewSuggestion($id: ID!, $revisionId: ID!, $decision: String!, $expectedVersion: Int!, $reviewerName: String) {
+    reviewSuggestion(id: $id, revisionId: $revisionId, decision: $decision, expectedVersion: $expectedVersion, reviewerName: $reviewerName) { ${FIELDS} }
+  }
+`;
 const REVIEW = /* GraphQL */ `
   mutation ReviewLesson($id: ID!, $decision: String!, $reason: String, $folderId: ID, $reviewerName: String) {
     reviewLesson(id: $id, decision: $decision, reason: $reason, folderId: $folderId, reviewerName: $reviewerName) { ${FIELDS} }
@@ -95,5 +104,11 @@ export function useLessonReview() {
     return data.restoreLesson;
   }
 
-  return { listRevisions, reviewLesson, restoreLesson };
+  /** Teachers/admins (audit 1.7): put an editor's suggestion live ('apply') or drop it ('discard'). */
+  async function reviewSuggestion(id: string, revisionId: string, decision: 'apply' | 'discard', expectedVersion: number, reviewerName?: string): Promise<Lesson> {
+    const data = await call<{ reviewSuggestion: Lesson }>(REVIEW_SUGGESTION, { id, revisionId, decision, expectedVersion, reviewerName: reviewerName || null });
+    return data.reviewSuggestion;
+  }
+
+  return { listRevisions, reviewLesson, restoreLesson, reviewSuggestion };
 }

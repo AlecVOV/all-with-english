@@ -11,15 +11,19 @@ export interface LessonItem {
   meaning: string;
 }
 
-export type LessonStatus = 'pending' | 'approved' | 'rejected';
+/** deleted (audit D2): deleteLesson hides a lesson everywhere; it comes back from its history. */
+export type LessonStatus = 'pending' | 'approved' | 'rejected' | 'deleted';
 
 /** A lesson from before round 8 has no status: it was approved by being there. */
 export function lessonStatus(ws: { status?: string | null }): LessonStatus {
-  return ws.status === 'pending' || ws.status === 'rejected' ? ws.status : 'approved';
+  return ws.status === 'pending' || ws.status === 'rejected' || ws.status === 'deleted' ? ws.status : 'approved';
 }
 export const isApproved = (ws: { status?: string | null }) => lessonStatus(ws) === 'approved';
+export const isDeleted = (ws: { status?: string | null }) => lessonStatus(ws) === 'deleted';
+/** waiting for a teacher: pending, or rejected (the author may fix it) */
+export const isInReview = (ws: { status?: string | null }) => lessonStatus(ws) === 'pending' || lessonStatus(ws) === 'rejected';
 
-export const STATUS_LABEL: Record<LessonStatus, string> = { pending: 'Đang chờ duyệt', approved: 'Đã duyệt', rejected: 'Bị từ chối' };
+export const STATUS_LABEL: Record<LessonStatus, string> = { pending: 'Đang chờ duyệt', approved: 'Đã duyệt', rejected: 'Bị từ chối', deleted: 'Đã xoá' };
 
 /**
  * Give each edited word an id: the id it had before when the term is the

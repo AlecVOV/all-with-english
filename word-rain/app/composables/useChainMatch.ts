@@ -1,6 +1,10 @@
 import { generateClient } from 'aws-amplify/data';
 import type { Schema } from '../../amplify/data/resource';
 import { newRecordId } from '../utils/mutationBatch';
+import { isFreshRoom, roomExpiresAt } from '../utils/rooms';
+import { createPoller } from '../utils/poller';
+import { noteRowTime, serverNow, withClockRetry } from '../utils/serverClock';
+import { isClockSkewError } from '../utils/apiGuard';
 import { HEARTS, type MatchRow } from '../utils/wordChain';
 import { generateClassCode, normalizeClassCode } from './useClassrooms';
 import { dataAuth } from './useTeacher';
@@ -13,13 +17,18 @@ import { dataAuth } from './useTeacher';
  * and as the fallback when WebSockets are blocked.
  *
  * Like useBattle, every mutation selects all fields so subscribers get them.
+ *
+ * Times (expiresAt, the turn deadline) are the server's (utils/serverClock.ts):
+ * both phones judge a turn's clock against the same "now", and a phone with
+ * a wrong clock is not refused. Every row read or written tells the offset.
  */
 const client = generateClient<Schema>();
 
-const F = 'id code nameA nameB status chain turn turnNo deadline heartsA heartsB scoreA scoreB seconds wordSetId winner createdAt updatedAt';
+const F = 'id code nameA nameB status chain turn turnNo deadline heartsA heartsB scoreA scoreB seconds wordSetId winner expiresAt createdAt updatedAt';
 const GET = `query GetChainMatch($id: ID!) { getChainMatch(id: $id) { ${F} } }`;
-const LIST = `query ListChainMatches($filter: ModelChainMatchFilterInput, $limit: Int, $nextToken: String) {
-  listChainMatches(filter: $filter, limit: $limit, nextToken: $nextToken) { items { ${F} } nextToken } }`;
+/** rooms with a code, through the code index (listChainMatches with a filter scanned every room) */
+const BY_CODE = `query ChainMatchesByCode($code: String!, $filter: ModelChainMatchFilterInput, $limit: Int, $nextToken: String) {
+  chainMatchesByCode(code: $code, filter: $filter, limit: $limit, nextToken: $nextToken) { items { ${F} } nextToken } }`;
 const CREATE = `mutation CreateChainMatch($input: CreateChainMatchInput!) { createChainMatch(input: $input) { ${F} } }`;
 const UPDATE = `mutation UpdateChainMatch($input: UpdateChainMatchInput!, $condition: ModelChainMatchConditionInput) {
   updateChainMatch(input: $input, condition: $condition) { ${F} } }`;
@@ -52,7 +61,9 @@ async function gql<T>(query: string, variables: object): Promise<T> {
 
 export function useChainMatch() {
   async function getMatch(id: string): Promise<MatchRow | null> {
-    return (await gql<{ getChainMatch: MatchRow | null }>(GET, { id })).getChainMatch;
+    const row = (await gql<{ getChainMatch: MatchRow | null }>(GET, { id })).getChainMatch;
+    noteRowTime(row);
+    return row;
   }
 
   /** A room still waiting for its second player, by code. */
@@ -61,13 +72,17 @@ export function useChainMatch() {
     if (!code) return null;
     let nextToken: string | null = null;
     do {
-      const d: { listChainMatches: { items: MatchRow[]; nextToken: string | null } } = await gql(LIST, {
-        filter: { code: { eq: code }, status: { eq: 'waiting' } },
-        limit: 1000,
+      const d: { chainMatchesByCode: { items: MatchRow[]; nextToken: string | null } } = await gql(BY_CODE, {
+        code,
+        filter: { status: { eq: 'waiting' } },
+        limit: 100,
         nextToken,
       });
-      if (d.listChainMatches.items[0]) return d.listChainMatches.items[0];
-      nextToken = d.listChainMatches.nextToken;
+      // TTL deletes late: an expired room is not a room any more
+      d.chainMatchesByCode.items.forEach((m) => noteRowTime(m));
+      const found = d.chainMatchesByCode.items.find((m) => isFreshRoom(m));
+      if (found) return found;
+      nextToken = d.chainMatchesByCode.nextToken;
     } while (nextToken);
     return null;
   }
@@ -89,7 +104,10 @@ export function useChainMatch() {
       wordSetId: input.wordSetId || null,
     };
     try {
-      return (await gql<{ createChainMatch: MatchRow }>(CREATE, { input: row })).createChainMatch;
+      // refused for the clock → once more, with the server's time (same id)
+      const made = await withClockRetry(() => gql<{ createChainMatch: MatchRow }>(CREATE, { input: { ...row, expiresAt: roomExpiresAt() } }), isClockSkewError);
+      noteRowTime(made.createChainMatch, true);
+      return made.createChainMatch;
     } catch (e) {
       throw new Error(`Không tạo được phòng (${messageOf(e)})`);
     }
@@ -97,14 +115,16 @@ export function useChainMatch() {
 
   /** Take the second seat. Null when someone else got it first. A moves first. */
   async function joinMatch(id: string, nameB: string, seconds: number): Promise<MatchRow | null> {
-    const input = {
+    const input = () => ({
       id,
       nameB: nameB.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 40),
       status: 'playing',
-      deadline: new Date(Date.now() + seconds * 1000).toISOString(),
-    };
+      deadline: new Date(serverNow() + seconds * 1000).toISOString(),
+    });
     try {
-      return (await gql<{ updateChainMatch: MatchRow }>(UPDATE, { input, condition: { status: { eq: 'waiting' } } })).updateChainMatch;
+      const d = await withClockRetry(() => gql<{ updateChainMatch: MatchRow }>(UPDATE, { input: input(), condition: { status: { eq: 'waiting' } } }), isClockSkewError);
+      noteRowTime(d.updateChainMatch, true);
+      return d.updateChainMatch;
     } catch (e) {
       if (isConditionFailure(e)) return null;
       throw new Error(`Không vào được phòng (${messageOf(e)})`);
@@ -117,8 +137,12 @@ export function useChainMatch() {
    * subscription brings the winning state.
    */
   async function writeTurn(id: string, expectedTurnNo: number, patch: Record<string, unknown>): Promise<MatchRow | null> {
+    // a deadline is "so many seconds from now": kept that way if it is sent again with a corrected clock
+    const ahead = typeof patch.deadline === 'string' ? Date.parse(patch.deadline) - serverNow() : null;
+    const input = () => ({ id, ...patch, ...(ahead === null ? {} : { deadline: new Date(serverNow() + ahead).toISOString() }) });
     try {
-      const d = await gql<{ updateChainMatch: MatchRow }>(UPDATE, { input: { id, ...patch }, condition: { turnNo: { eq: expectedTurnNo } } });
+      const d = await withClockRetry(() => gql<{ updateChainMatch: MatchRow }>(UPDATE, { input: input(), condition: { turnNo: { eq: expectedTurnNo } } }), isClockSkewError);
+      noteRowTime(d.updateChainMatch, true);
       return d.updateChainMatch;
     } catch (e) {
       if (isConditionFailure(e)) return null;
@@ -130,15 +154,13 @@ export function useChainMatch() {
   function watchMatch(id: string, onChange: (row: MatchRow) => void): () => void {
     let stopped = false;
     let sub: { unsubscribe: () => void } | null = null;
-    let poll: ReturnType<typeof setInterval> | null = null;
     let lastTurnNo = -1;
     let lastStatus = '';
     const stop = () => {
       stopped = true;
       sub?.unsubscribe();
       sub = null;
-      if (poll) clearInterval(poll);
-      poll = null;
+      poller.stop();
     };
     const push = (row: MatchRow | null) => {
       if (stopped || !row) return;
@@ -150,13 +172,11 @@ export function useChainMatch() {
       // "ended" is final: stop, or a review screen left open keeps polling
       if (row.status === 'ended') stop();
     };
-    const refresh = () => getMatch(id).then(push, () => {});
-    const startPolling = (ms: number) => {
-      if (stopped) return;
-      if (poll) clearInterval(poll);
-      poll = setInterval(refresh, ms);
-    };
-    void refresh();
+    const refresh = () => getMatch(id).then(push);
+    // backs off while reads fail (utils/poller.ts)
+    const poller = createPoller(refresh);
+    const startPolling = (ms: number) => !stopped && poller.every(ms);
+    void refresh().catch(() => {});
     startPolling(SAFETY_POLL_MS);
     void dataAuth().then((auth) => {
       if (stopped) return;

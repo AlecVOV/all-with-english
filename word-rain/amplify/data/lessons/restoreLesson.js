@@ -3,8 +3,42 @@
  * and words back as they were after the chosen revision. The restore is a
  * revision of its own (before = the lesson now), so a wrong restore can be
  * undone the same way. Teachers/admins only; conditional on expectedVersion.
+ * A deleted lesson (deleteLesson) comes back the same way, with the status
+ * it had before; restoring the delete revision itself means "undelete".
  */
 import { util } from '@aws-appsync/utils';
+
+/**
+ * (audit D1) DynamoDB stores at most 400 KB in one item, and a revision holds
+ * the word list twice (before and after). MAX_ITEMS_BYTES must match
+ * LESSON_MAX_BYTES in app/utils/lessonDiff.ts.
+ */
+const MAX_ITEMS_BYTES = 150000;
+const MAX_REVISION_BYTES = 360000;
+
+/** Upper bound of a word list's UTF-8 size: JSON length + 2 bytes per non-ASCII character (as itemsBytes in the app). */
+function itemsBytes(items) {
+  if (!Array.isArray(items)) return 0;
+  const json = JSON.stringify(items);
+  // APPSYNC_JS has no regex literals: count the non-ASCII characters by code
+  const wide = json.split('').filter((c) => c > '\u007f').length;
+  return json.length + 2 * wide;
+}
+
+function kb(n) {
+  return Math.ceil(n / 1000);
+}
+
+/** The new list fits, and so does the revision holding the old and the new one. */
+function checkSize(beforeItems, afterItems) {
+  const after = itemsBytes(afterItems);
+  if (after > MAX_ITEMS_BYTES) {
+    util.error('Bài quá dài để lưu (khoảng ' + kb(after) + ' KB, tối đa ' + kb(MAX_ITEMS_BYTES) + ' KB). Hãy tách thành nhiều bài hoặc rút gọn phần nghĩa.', 'BadRequest');
+  }
+  if (after + itemsBytes(beforeItems) > MAX_REVISION_BYTES) {
+    util.error('Bài quá lớn để lưu kèm lịch sử sửa. Hãy tách thành nhiều bài.', 'BadRequest');
+  }
+}
 
 function table(ctx, model) {
   return model + '-' + ctx.stash.awsAppsyncApiId + '-NONE';
@@ -52,14 +86,40 @@ export function request(ctx) {
   if (ctx.args.expectedVersion !== current) {
     util.error('Bài vừa được người khác sửa. Tải lại trang rồi khôi phục lại.', 'Conflict');
   }
-  const target = revision.after || {};
-  if (!target.title || !Array.isArray(target.items) || target.items.length === 0) {
+  // (audit D2) a delete revision is undone by going back to how the lesson was just before it
+  const fromDelete = revision.action === 'delete';
+  const target = (fromDelete ? revision.before : revision.after) || {};
+  const withItems = Array.isArray(target.items) && target.items.length > 0;
+  // a lesson still on Word rows (before round 8) has no list in its revisions: undeleting it keeps its words as they are
+  if (!target.title || (!withItems && !fromDelete)) {
     util.error('Bản này không có danh sách từ để khôi phục.', 'BadRequest');
   }
+  if (withItems) checkSize(before.items, target.items);
   const now = util.time.nowISO8601();
   const version = current + 1;
   const name = cleanName(ctx.args.editorName);
-  const changes = { title: target.title, items: target.items, wordCount: target.items.length, version: version, updatedAt: now };
+  // a deleted lesson comes back with the status it had then (none = approved); otherwise the status is kept
+  const wasDeleted = before.status === 'deleted';
+  let status = before.status || null;
+  if (wasDeleted) status = target.status && target.status !== 'deleted' ? target.status : null;
+  const changes = { title: target.title, version: version, updatedAt: now, status: status };
+  const names = { '#t': 'title', '#v': 'version', '#u': 'updatedAt', '#s': 'status' };
+  const values = { ':t': target.title, ':nv': version, ':u': now };
+  let set = 'SET #t = :t, #v = :nv, #u = :u';
+  if (withItems) {
+    changes.items = target.items;
+    changes.wordCount = target.items.length;
+    names['#i'] = 'items';
+    names['#wc'] = 'wordCount';
+    values[':i'] = target.items;
+    values[':wc'] = target.items.length;
+    set = set + ', #i = :i, #wc = :wc';
+  }
+  let expression = set + ' REMOVE #s';
+  if (status) {
+    values[':s'] = status;
+    expression = set + ', #s = :s';
+  }
   const revisionOut = {
     id: util.autoId(),
     __typename: 'WordSetRevision',
@@ -69,9 +129,9 @@ export function request(ctx) {
     version: version,
     editorName: name,
     editorSub: who.sub,
-    summary: 'Khôi phục bản lúc ' + revision.at + (revision.version ? ' (v' + revision.version + ')' : ''),
+    summary: (wasDeleted ? 'Khôi phục bài đã xoá, bản lúc ' : 'Khôi phục bản lúc ') + revision.at + (revision.version ? ' (v' + revision.version + ')' : ''),
     before: snapshot(before),
-    after: { title: target.title, items: target.items, status: before.status || null, folderId: before.folderId || null },
+    after: { title: target.title, items: withItems ? target.items : snapshot(before).items, status: status, folderId: before.folderId || null },
     createdAt: now,
     updatedAt: now,
   };
@@ -85,9 +145,9 @@ export function request(ctx) {
         operation: 'UpdateItem',
         key: util.dynamodb.toMapValues({ id: before.id }),
         update: {
-          expression: 'SET #t = :t, #i = :i, #wc = :wc, #v = :nv, #u = :u',
-          expressionNames: { '#t': 'title', '#i': 'items', '#wc': 'wordCount', '#v': 'version', '#u': 'updatedAt' },
-          expressionValues: util.dynamodb.toMapValues({ ':t': changes.title, ':i': changes.items, ':wc': changes.wordCount, ':nv': version, ':u': now }),
+          expression: expression,
+          expressionNames: names,
+          expressionValues: util.dynamodb.toMapValues(values),
         },
         condition: versionCondition(current),
       },

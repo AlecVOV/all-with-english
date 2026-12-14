@@ -6,9 +6,10 @@
  * sent to this device. At the end: the winner, the podium and the boss's fate.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { Battle, BattlePlayer } from '../../composables/useBattle';
+import { revealReadDelay, type Battle, type BattlePlayer } from '../../composables/useBattle';
 import { loadProfile } from '../../composables/useGameResults';
 import { bossKindFor } from '../../composables/useBoss';
+import { reloadFresh } from '../../utils/reloadApp';
 import { answerPoints, battleNeedsUpdate, checkAnswer, parseQuestions, rankOf, rankPlayers, totalHits } from '../../utils/battle';
 
 const route = useRoute();
@@ -26,7 +27,7 @@ const error = ref('');
 
 const battle = ref<Battle | null>(null);
 const me = ref<BattlePlayer | null>(null);
-/** every player of the battle (shared boss health, ranking) */
+/** every player of the battle (shared boss health, ranking), as read at the last reveal */
 const players = ref<BattlePlayer[]>([]);
 /** the result of my answer to the current question */
 const verdict = ref<{ index: number; correct: boolean; points: number } | null>(null);
@@ -35,7 +36,36 @@ const hurt = ref(false);
 /** my correct answer took the boss's last health */
 const finalBlow = ref(false);
 let stopBattle: (() => void) | null = null;
-let stopPlayers: ReturnType<ReturnType<typeof useBattle>['watchPlayers']> | null = null;
+let playersTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * (audit 2) This phone does not follow every classmate's answer live: it
+ * reads the players once per question, a moment after the reveal (and at the
+ * end), so the boss's health and the ranking move then. Its own answer shows
+ * at once (me). The host's screen still follows answers live.
+ */
+function readPlayersSoon() {
+  const id = battle.value?.id;
+  if (!id) return;
+  if (playersTimer) clearTimeout(playersTimer);
+  playersTimer = setTimeout(() => {
+    playersTimer = null;
+    api
+      .listPlayers(id)
+      .then((list) => {
+        if (battle.value?.id === id) players.value = list;
+      })
+      .catch(() => {})
+      // the end screen's podium and badges wait for this last read (or its failure)
+      .finally(() => {
+        if (battle.value?.id === id && status.value === 'ended') recordBattle();
+      });
+  }, revealReadDelay());
+}
+function stopReading() {
+  if (playersTimer) clearTimeout(playersTimer);
+  playersTimer = null;
+}
 
 const needsUpdate = computed(() => !!battle.value && battleNeedsUpdate(battle.value.questions));
 const questions = computed(() => parseQuestions(battle.value?.questions));
@@ -76,21 +106,19 @@ watch([status, index], ([s]) => {
     startClock();
     music.setScene('boss');
   } else music.setScene('menu');
-  if (s === 'ended') {
-    recordBattle();
-    // the battle is over: one last look at the players, then stop polling
-    stopPlayers?.settle();
-  }
+  if (s === 'reveal' || s === 'ended') readPlayersSoon();
 });
+
 
 // ---------- joining ----------
 
 function follow(b: Battle) {
   battle.value = b;
   stopBattle?.();
-  stopPlayers?.();
+  stopReading();
   stopBattle = api.watchBattle(b.id, (fresh) => (battle.value = fresh));
-  stopPlayers = api.watchPlayers(b.id, (list) => (players.value = list));
+  // who is in the room so far (a reload in the middle of a battle: the ranking)
+  readPlayersSoon();
 }
 
 async function join() {
@@ -116,17 +144,7 @@ async function join() {
 }
 
 /** The app is older than this battle: get the new one past the offline cache. */
-async function updateApp() {
-  try {
-    const regs = (await navigator.serviceWorker?.getRegistrations()) ?? [];
-    await Promise.all(regs.map((r) => r.update().catch(() => {})));
-    const names = (await caches?.keys()) ?? [];
-    await Promise.all(names.map((n) => caches.delete(n)));
-  } catch {
-    // reload anyway
-  }
-  location.reload();
-}
+const updateApp = reloadFresh;
 
 // ---------- answering (one try per question) ----------
 
@@ -183,7 +201,7 @@ function recordBattle() {
 
 function leave() {
   stopBattle?.();
-  stopPlayers?.();
+  stopReading();
   sessionStorage.removeItem(SESSION_KEY);
   battle.value = null;
   me.value = null;
@@ -210,7 +228,7 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => {
   stopBattle?.();
-  stopPlayers?.();
+  stopReading();
   if (clock) clearInterval(clock);
   music.setScene('menu');
 });

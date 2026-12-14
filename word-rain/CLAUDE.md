@@ -137,6 +137,31 @@ Luồng sử dụng chính:
 > - **Chuyển nhà** (`utils/moveHouse.ts`, `MoveBanner.vue`, `MoveImport.vue`): domain cũ (nhận bằng `location.hostname`, không bằng cờ build) có banner; gói `#wr-move=1.<base64url(gzip(backup))>` sang domain mới; domain mới hỏi rồi mới ghi (`startMoveImport`: `preview` không ghi, `confirm()` mới ghi), xoá `#` bằng `history.replaceState`. Gói > 60 000 ký tự hoặc thiếu `CompressionStream` → tải file sao lưu. Đổi định dạng gói thì tăng `MOVE_VERSION`.
 > - Mock: `.playwright-mcp/mock9.js` (lớp, thư mục có `classIds`, `setFolderClasses`, admin `admin@x.vn`; tự reset dữ liệu mỗi lần cài), kịch bản `r9.js` (proxy domain cũ/mới về dev server; gỡ service worker của trang thật trước). `npx nuxi typecheck` cần `vue-tsc` (chưa có trong devDependencies); `npx tsc -p .nuxt/tsconfig.app.json --noEmit` kiểm được phần `.ts`.
 
+> **Cập nhật audit 2026-12 (`docs/AUDIT-2026-12.md`, nhánh `fix/audit-*`):**
+> - **Không đọc theo filter trên bảng lớn**: `list…(filter: …)` là Scan. Người chơi một trận: `playersByBattle`; phòng/lớp theo mã: `battlesByCode`, `chainMatchesByCode`, `classroomsByCode`; kết quả của giáo viên: `resultsByTeacher` (admin vẫn `listGameResults`). Thêm GSI vào bảng có dữ liệu: mỗi bảng một GSI mỗi lần deploy, so template synth trước/sau (khoá chính, tên bảng, logical ID không đổi).
+> - **Phòng chơi hết hạn**: `Battle`, `BattlePlayer`, `ChainMatch` có `expiresAt` (giây epoch, `utils/rooms.ts`, +2 ngày) + DynamoDB TTL (`backend.ts`). Model phòng mới thì làm giống vậy.
+> - **Watcher dừng khi `ended`**: `watchBattle`/`watchMatch` tự dừng; `watchPlayers(...).settle()` đọc lần cuối sau `SETTLE_MS` rồi dừng.
+> - **Xoá bài = xoá mềm** (`deleteLesson`, `status: "deleted"`, revision "delete"); khôi phục bằng `restoreLesson`. `lessonStatus()` có `deleted`; danh sách chờ duyệt dùng `isInReview`, không dùng `!isApproved`. `getWordSetWithWords` coi bài đã xoá là không tìm thấy, trừ `{ withDeleted: true }` (lịch sử, tiến độ).
+> - **Kích thước bài**: danh sách từ ≤ 150 KB (`LESSON_MAX_BYTES`, `itemsBytes` ở app; `MAX_ITEMS_BYTES` lặp lại trong từng resolver), revision ≤ 360 KB.
+> - `readJson(store, key, fallback)` trả `fallback` khi giá trị lưu sai kiểu so với `fallback` (mảng/đối tượng/kiểu nguyên thuỷ); `fallback` null thì nhận mọi giá trị.
+
+> **Cập nhật audit đợt 2 (2026-12):**
+> - **Khách không gọi được custom resolver** (Amplify: "identityPool-based auth … is not supported with a.handler.custom"). Kiểm tra dữ liệu khách ghi nằm ở **guard** `amplify/data/guards/*.js`, chèn đầu pipeline resolver model trong `backend.ts` (`GUARDED`). Thêm field khách được ghi → thêm vào danh sách `only(...)` và kiểm khoảng giá trị trong `modelGuard.js`, nếu không guard sẽ từ chối. Guard không đổi dữ liệu, chỉ chặn.
+> - Khách: không `list*` các bảng lớp/phòng/người chơi/kết quả/bài giao (chỉ truy vấn index theo mã/lớp/trận), không subscribe `onCreate*` phòng, chỉ subscribe một phòng (filter `id`/`battleId`).
+> - Phòng sống 6 giờ (`utils/rooms.ts`, `isFreshRoom`), kết quả 90 ngày (`RESULT_DAYS`, `resultWindowStart`): app không trông vào việc TTL đã xoá.
+> - Chủ sở hữu: `Folder.owner` (giáo viên tạo; thư mục cũ không owner = chỉ admin; admin "Giao cho"); xếp bài chỉ vào/ra thư mục của mình (`loadFolders.js`). Lớp/bài giao/trận: giáo viên chỉ thấy của mình (rule owner), admin lọc theo email.
+> - Editor: ≤ 5 bài `pending` (GSI `wordSetsByCreatedBySub`, `countPending.js`), ≤ 30 lần lưu/giờ (dòng `quota#<sub>#<giờ>` trong bảng `UserProfile`, owner `__quota__`). Sửa bài không phải của mình đang chờ/bị từ chối → **đề xuất** (`suggestionId`, revision `suggest`; giáo viên `reviewSuggestion` apply/discard).
+> - Polling đi qua `utils/poller.ts` (giãn gấp đôi khi lỗi, tối đa 60 s). `plugins/apiGuard.client.ts`: AppSync trả 401/403 liên tiếp (kill switch) → màn bảo trì, chặn request tại máy.
+
+> **Cập nhật audit đợt 3 (2026-12):**
+> - Cầu dao chỉ đếm request ký IAM (identity pool). userPool 401 / làm mới token hết phiên → `expireSession()` (useTeacher): về `/teacher` (giáo viên) hoặc `/profile` (editor), `sessionExpired` hiện trên form.
+> - **Giờ server**: thời điểm server kiểm (`expiresAt`, `deadline`, `isFreshRoom`) lấy từ `serverNow()` (`utils/serverClock.ts`), không `Date.now()`. Dòng mới đọc/ghi thì gọi `noteRowTime(row, exact)`. Ghi có thời điểm thì bọc `withClockRetry(send, isClockSkewError)` và dựng input **bên trong** `send`. Khoảng guard chấp nhận: phòng now+30 phút…now+30 h, kết quả 90 ngày ±3, deadline ±10 phút.
+> - Guard trả `errorType` có chủ đích: `ClockSkew` (kèm `errorInfo.serverNow`) và `AppOutdated` (bản cũ: thiếu `expiresAt`, khách `list*`). Câu chữ lặp lại ở `utils/apiGuard.ts` (`CLOCK_SKEW_TEXT`, `APP_OUTDATED_TEXT`), test so khớp. Plugin đọc câu trả lời AppSync nhỏ (≤ 32 KB) để bắt hai lỗi này; `ApiNotice.vue` hiện nút tải lại / ghi chú giờ. Đổi guard làm bản app cũ hỏng thì cho bản cũ nhận `AppOutdated`.
+> - **Battle**: điện thoại học sinh không subscribe người chơi (guard chặn khách), chỉ đọc `listPlayers` 1 lần sau mỗi lần lật đáp án (`revealReadDelay`) và lúc kết thúc. Poll dự phòng theo `safetyPollMs`: 30 s khi WebSocket `Connected` (`utils/liveConnection.ts`), 8 s khi chưa rõ, 2,5 s khi subscription lỗi.
+> - `DeletionProtection` user pool chỉ bật cho `branch` `main` (context CDK của Amplify); sandbox xoá được. Thử sandbox: `docs/SANDBOX-TEST.md`; kiểm resolver: `scripts/evaluate-resolvers.sh`.
+> - **APPSYNC_JS, thêm sau sandbox:** không regex literal, không `String.charCodeAt`, thân `for` luôn có `{ }` (không ngoặc thì runtime chèn giá trị câu lệnh vào trước request → "Unable to parse the JSON document"); AppSync kiểm kiểu TS: không `concat` mảng các object khác dạng (dựng bằng `push`). Luôn chạy `bash scripts/evaluate-resolvers.sh` (+ `SHOW=<file>`) trước khi đổi resolver.
+> - **Backend:** data source tự tạo trỏ bảng **theo tên** (`Table.fromTableName`, `<Model>-<apiId>-NONE`) nếu resolver dùng nó nằm trong stack con của bảng đó (tránh vòng phụ thuộc CloudFormation; synth không bắt, `tests/backendCycles.test.ts` bắt). Query index qua data source tự tạo phải cấp quyền `…/index/<tên>` (test cũng kiểm).
+
 ### 3.3 Flashcard Review
 - Chọn 1 bài đã lưu → vào chế độ flashcard.
 - Hiển thị từng thẻ: mặt trước là từ, bấm/chạm để lật sang mặt sau là nghĩa (hoặc ngược lại).

@@ -6,6 +6,38 @@
  */
 import { util } from '@aws-appsync/utils';
 
+/**
+ * (audit D1) DynamoDB stores at most 400 KB in one item, and a revision holds
+ * the word list twice (before and after). MAX_ITEMS_BYTES must match
+ * LESSON_MAX_BYTES in app/utils/lessonDiff.ts.
+ */
+const MAX_ITEMS_BYTES = 150000;
+const MAX_REVISION_BYTES = 360000;
+
+/** Upper bound of a word list's UTF-8 size: JSON length + 2 bytes per non-ASCII character (as itemsBytes in the app). */
+function itemsBytes(items) {
+  if (!Array.isArray(items)) return 0;
+  const json = JSON.stringify(items);
+  // APPSYNC_JS has no regex literals: count the non-ASCII characters by code
+  const wide = json.split('').filter((c) => c > '\u007f').length;
+  return json.length + 2 * wide;
+}
+
+function kb(n) {
+  return Math.ceil(n / 1000);
+}
+
+/** The new list fits, and so does the revision holding the old and the new one. */
+function checkSize(beforeItems, afterItems) {
+  const after = itemsBytes(afterItems);
+  if (after > MAX_ITEMS_BYTES) {
+    util.error('Bài quá dài để lưu (khoảng ' + kb(after) + ' KB, tối đa ' + kb(MAX_ITEMS_BYTES) + ' KB). Hãy tách thành nhiều bài hoặc rút gọn phần nghĩa.', 'BadRequest');
+  }
+  if (after + itemsBytes(beforeItems) > MAX_REVISION_BYTES) {
+    util.error('Bài quá lớn để lưu kèm lịch sử sửa. Hãy tách thành nhiều bài.', 'BadRequest');
+  }
+}
+
 function table(ctx, model) {
   return model + '-' + ctx.stash.awsAppsyncApiId + '-NONE';
 }
@@ -15,8 +47,21 @@ function caller(ctx) {
   const claims = id.claims || {};
   const groups = id.groups || claims['cognito:groups'] || [];
   const staff = groups.indexOf('teachers') >= 0 || groups.indexOf('admins') >= 0;
-  return { sub: id.sub || claims.sub || null, email: claims.email || null, staff: staff };
+  return { sub: id.sub || claims.sub || null, email: claims.email || null, staff: staff, admin: groups.indexOf('admins') >= 0 };
 }
+
+/**
+ * (audit 1.4) May this caller put a lesson in (or take it out of) this
+ * folder? Admins: any. Teachers: only a folder they own; a folder that no
+ * longer exists counts as none. Folders come from loadFolders.js (stash).
+ */
+function checkFolder(ctx, who, folderId) {
+  if (!folderId || who.admin) return;
+  const folder = (ctx.stash.folders || {})[folderId];
+  if (!folder) return;
+  if (folder.owner !== who.sub) util.error('Bạn chỉ xếp bài vào (hoặc ra khỏi) thư mục của chính mình.', 'Unauthorized');
+}
+
 
 function cleanName(name) {
   const n = typeof name === 'string' ? name.trim().slice(0, 40) : '';
@@ -52,12 +97,14 @@ export function request(ctx) {
   if (decision === 'reject' && !reason) util.error('Từ chối cần ghi lý do.', 'BadRequest');
 
   const before = ctx.stash.before;
+  if (before.status === 'deleted') util.error('Bài này đã bị xoá.', 'Conflict');
   const current = before.version || 0;
   const version = current + 1;
   const now = util.time.nowISO8601();
   const name = cleanName(ctx.args.reviewerName);
   const status = decision === 'approve' ? 'approved' : 'rejected';
   const folderId = decision === 'approve' && ctx.args.folderId ? ctx.args.folderId : before.folderId || null;
+  if (decision === 'approve' && ctx.args.folderId) checkFolder(ctx, who, ctx.args.folderId);
 
   const names = { '#s': 'status', '#rb': 'reviewedByName', '#ra': 'reviewedAt', '#v': 'version', '#u': 'updatedAt' };
   const values = { ':s': status, ':rb': name, ':ra': now, ':nv': version, ':u': now };
@@ -82,6 +129,8 @@ export function request(ctx) {
   }
 
   const after = { title: before.title, items: Array.isArray(before.items) ? before.items : null, status: status, folderId: folderId };
+  // the revision holds the list twice (before and after): say so clearly instead of failing in DynamoDB
+  checkSize(after.items, after.items);
   const revision = {
     id: util.autoId(),
     __typename: 'WordSetRevision',

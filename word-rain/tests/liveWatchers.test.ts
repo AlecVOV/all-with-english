@@ -11,6 +11,9 @@ const api = vi.hoisted(() => ({
   match: null as any,
   calls: [] as string[],
   unsubscribed: 0,
+  /** answers to updateChainMatch, in order (audit 2 tests) */
+  turnAnswers: [] as Array<(req: any) => any>,
+  turnInputs: [] as any[],
 }));
 
 vi.mock('aws-amplify/data', () => ({
@@ -31,6 +34,11 @@ vi.mock('aws-amplify/data', () => ({
           return Promise.resolve({ data: { [op]: { items: api.players, nextToken: null } } });
         }
       }
+      if (q.includes('updateChainMatch')) {
+        api.turnInputs.push(req.variables.input);
+        const next = api.turnAnswers.shift();
+        return next ? Promise.resolve().then(() => next(req)) : Promise.reject(new Error('unexpected turn'));
+      }
       if (q.includes('getChainMatch')) {
         api.calls.push('getChainMatch');
         return Promise.resolve({ data: { getChainMatch: api.match } });
@@ -46,7 +54,10 @@ vi.mock('aws-amplify/auth', () => ({
   signOut: vi.fn(),
 }));
 
-import { SETTLE_MS, useBattle } from '../app/composables/useBattle';
+import { CONNECTED_POLL_MS, FALLBACK_POLL_MS, revealReadDelay, SAFETY_POLL_MS, safetyPollMs, SETTLE_MS, useBattle } from '../app/composables/useBattle';
+import { setLiveState } from '../app/utils/liveConnection';
+import { clockOffset, noteServerTime, resetServerClock } from '../app/utils/serverClock';
+import { CLOCK_SKEW_TEXT } from '../app/utils/apiGuard';
 import { useChainMatch } from '../app/composables/useChainMatch';
 
 const battle = (status: string, updatedAt: string) => ({
@@ -144,5 +155,59 @@ describe('watchMatch', () => {
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(count('getChainMatch')).toBe(after);
     expect(api.unsubscribed).toBe(1);
+  });
+});
+
+describe('battle cost (audit 2): a slow safety net while realtime is up', () => {
+  afterEach(() => setLiveState('Disconnected'));
+
+  it('8 s until realtime is known to be up, 30 s while it is, 2.5 s once a subscription failed', () => {
+    expect(safetyPollMs(false, false)).toBe(SAFETY_POLL_MS);
+    expect(safetyPollMs(false, true)).toBe(CONNECTED_POLL_MS);
+    expect(CONNECTED_POLL_MS).toBe(30_000);
+    expect(safetyPollMs(true, true)).toBe(FALLBACK_POLL_MS);
+  });
+
+  it('watchBattle follows the connection state', async () => {
+    api.battle = battle('question', '2026-12-14T00:00:01Z');
+    const stop = useBattle().watchBattle('b1', () => {});
+    await flush();
+    setLiveState('Connected');
+    const before = count('getBattle');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(count('getBattle') - before).toBe(2);
+    setLiveState('ConnectionDisrupted');
+    const mid = count('getBattle');
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(count('getBattle') - mid).toBe(2);
+    stop();
+  });
+
+  it('phones read the players 0.6–2 s after the reveal, spread out', () => {
+    expect(revealReadDelay(() => 0)).toBe(600);
+    expect(revealReadDelay(() => 0.999)).toBeLessThan(2000);
+  });
+});
+
+describe('word chain turns and a device clock that is off (audit 2)', () => {
+  afterEach(() => resetServerClock());
+
+  it('a turn refused for the clock is sent once more, the deadline still "so many seconds from now" by the server', async () => {
+    const row = { id: 'm1', turnNo: 4, updatedAt: '2026-12-14T00:00:00Z' };
+    api.turnInputs = [];
+    api.turnAnswers = [
+      () => {
+        noteServerTime(Date.now() + 3 * 3_600_000, true); // what the plugin does with errorInfo.serverNow
+        throw { errors: [{ message: CLOCK_SKEW_TEXT, errorType: 'ClockSkew' }] };
+      },
+      () => ({ data: { updateChainMatch: { ...row, updatedAt: new Date(Date.now() + 3 * 3_600_000).toISOString() } } }),
+    ];
+    const deadline = new Date(Date.now() + 15_000).toISOString();
+    const written = await useChainMatch().writeTurn('m1', 3, { turnNo: 4, deadline });
+    expect(written?.id).toBe('m1');
+    expect(api.turnInputs).toHaveLength(2);
+    const ahead = Date.parse(api.turnInputs[1].deadline) - Date.parse(api.turnInputs[0].deadline);
+    expect(Math.abs(ahead - 3 * 3_600_000)).toBeLessThan(50);
+    expect(Math.abs(clockOffset() - 3 * 3_600_000)).toBeLessThan(50);
   });
 });

@@ -6,6 +6,8 @@
  * loses a heart) and reported. A missed turn is penalised by whichever device
  * notices first (conditional write on turnNo).
  */
+import { ROOM_NOT_KEPT } from '../utils/rooms';
+import { serverNow } from '../utils/serverClock';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { lookupWord } from '../utils/dictionary';
 import { browserStore } from '../utils/localStore';
@@ -194,7 +196,8 @@ function tick() {
   const r = row.value;
   const s = state.value;
   if (!r || !s || r.status !== 'playing' || s.winner || !r.deadline) return;
-  const left = new Date(r.deadline).getTime() - Date.now();
+  // the server's now (utils/serverClock.ts): both phones agree on whose time is up
+  const left = new Date(r.deadline).getTime() - serverNow();
   timeLeft.value = Math.max(0, left / 1000);
   // whoever notices first takes the heart; the conditional write stops a second one
   if (left < -GRACE_MS) void penalise(s);
@@ -205,7 +208,7 @@ async function penalise(s: ChainState) {
   if (!row.value || penalising === s.turnNo) return;
   penalising = s.turnNo;
   const next = timeOut(s);
-  const written = await api.writeTurn(row.value.id, s.turnNo, { ...statePatch(next), deadline: deadlineFrom(Date.now()) }).catch(() => null);
+  const written = await api.writeTurn(row.value.id, s.turnNo, { ...statePatch(next), deadline: deadlineFrom(serverNow()) }).catch(() => null);
   if (written) onRow(written);
 }
 
@@ -244,7 +247,7 @@ async function submit() {
     notice.value = r.entry.lesson ? `Từ bài học! +${r.entry.points}` : `+${r.entry.points}`;
   }
   // a valid move hands the turn over with a fresh clock; an invalid one keeps the clock running
-  const patch = { ...statePatch(r.state), ...(r.ok ? { deadline: deadlineFrom(Date.now()) } : {}) };
+  const patch = { ...statePatch(r.state), ...(r.ok ? { deadline: deadlineFrom(serverNow()) } : {}) };
   try {
     const written = await api.writeTurn(row.value.id, s.turnNo, patch);
     if (written) onRow(written);
@@ -381,6 +384,7 @@ onBeforeUnmount(() => {
         <PixelPanel tone="accent" class="over" role="status">
           <p class="over-head font-arcade" :class="{ win: state.winner === me }">{{ state.winner === me ? 'YOU WIN!' : 'GAME OVER' }}</p>
           <p>{{ state.winner ? `${names[state.winner]} thắng` : 'Hết ván' }} · chuỗi {{ state.chain.length }} từ · em được <strong>{{ state.scores[me] }}</strong> điểm.</p>
+          <p class="not-kept">{{ ROOM_NOT_KEPT }}</p>
           <PixelButton variant="primary" @click="leave">Ván mới</PixelButton>
         </PixelPanel>
         <p v-if="notice" class="notice" role="status">{{ notice }}</p>
@@ -394,6 +398,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.not-kept {
+  color: var(--color-text-muted);
+}
 .online {
   display: flex;
   flex-direction: column;

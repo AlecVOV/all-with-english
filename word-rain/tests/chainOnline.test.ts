@@ -11,10 +11,11 @@ vi.mock('aws-amplify/data', () => ({
       if (q.startsWith('subscription')) return { subscribe: () => ({ unsubscribe() {} }) };
       return (async () => {
         if (q.includes('getChainMatch')) return { data: { getChainMatch: db.rows.get(req.variables.id) ?? null } };
-        if (q.includes('listChainMatches')) {
+        if (q.includes('chainMatchesByCode')) {
+          // the code index (audit C2): rows with that code, then the status filter
           const f = req.variables.filter;
-          const items = [...db.rows.values()].filter((r) => r.code === f.code.eq && r.status === f.status.eq);
-          return { data: { listChainMatches: { items, nextToken: null } } };
+          const items = [...db.rows.values()].filter((r) => r.code === req.variables.code && r.status === f.status.eq);
+          return { data: { chainMatchesByCode: { items, nextToken: null } } };
         }
         if (q.includes('createChainMatch')) {
           const row = { ...req.variables.input, updatedAt: 't0' };
@@ -36,6 +37,7 @@ vi.mock('aws-amplify/data', () => ({
 }));
 vi.mock('aws-amplify/auth', () => ({ fetchAuthSession: vi.fn(async () => ({ tokens: undefined })), signIn: vi.fn(), confirmSignIn: vi.fn(), signOut: vi.fn() }));
 
+import { ROOM_TTL_SECONDS } from '../app/utils/rooms';
 import { isConditionFailure, useChainMatch } from '../app/composables/useChainMatch';
 import { HEARTS, makeDictionary, newGame, playWord, reconcile, rowToState, statePatch, timeOut, wordPoints, type ChainState } from '../app/utils/wordChain';
 
@@ -48,6 +50,14 @@ beforeEach(() => {
 });
 
 describe('online room', () => {
+  it('a new room carries expiresAt, two days ahead in epoch seconds, for DynamoDB TTL (audit C3)', async () => {
+    const before = Math.floor(Date.now() / 1000);
+    const a = await useChainMatch().createMatch({ nameA: 'An', seconds: 15 });
+    const row = db.rows.get(a.id);
+    expect(row.expiresAt).toBeGreaterThanOrEqual(before + ROOM_TTL_SECONDS);
+    expect(row.expiresAt).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + ROOM_TTL_SECONDS);
+  });
+
   it('A creates, B joins with the code, a third player cannot', async () => {
     const api = useChainMatch();
     const a = await api.createMatch({ nameA: ' An ', seconds: 15, wordSetId: 'L1' });

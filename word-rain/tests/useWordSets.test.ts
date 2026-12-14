@@ -41,12 +41,13 @@ vi.mock('aws-amplify/data', () => ({
         }
         case 'SetLessonFolder':
           return { data: { setLessonFolder: { id: v.id, folderId: v.folderId } } };
-        case 'DeleteWord':
-          api.words.delete(v.input.id);
-          return { data: { deleteWord: { id: v.input.id } } };
-        case 'DeleteWordSet':
-          api.sets.delete(v.input.id);
-          return { data: { deleteWordSet: { id: v.input.id } } };
+        case 'DeleteLesson': {
+          const row = api.sets.get(v.id)!;
+          if (row.status === 'deleted') return { data: null, errors: [{ message: 'Bài này đã bị xoá rồi.', errorType: 'Conflict' }] };
+          const next = { ...row, status: 'deleted', version: (Number(row.version) || 0) + 1 };
+          api.sets.set(v.id, next);
+          return { data: { deleteLesson: next } };
+        }
       }
       throw new Error('unexpected ' + name);
     }),
@@ -155,14 +156,36 @@ describe('writing lessons', () => {
     expect(api.calls.at(-1)!.authMode).toBe('userPool');
   });
 
-  it('deleting a lesson removes its old Word rows first, then the lesson', async () => {
+  it('deleting a lesson only marks it deleted, through deleteLesson; nothing is erased (audit D2)', async () => {
     api.groups = ['teachers'];
     api.sets.set('old', { id: 'old', title: 'Old' });
     api.words.set('w1', { id: 'w1', wordSetId: 'old', term: 'a', meaning: 'a', order: 0 });
-    await (await fresh()).deleteWordSet('old');
-    expect(api.words.size).toBe(0);
-    expect(api.sets.has('old')).toBe(false);
-    const names = api.calls.map((c) => c.name);
-    expect(names.indexOf('DeleteWord')).toBeLessThan(names.indexOf('DeleteWordSet'));
+    await (await fresh()).deleteWordSet('old', 'Cô Hoa');
+    expect(api.sets.get('old')).toMatchObject({ status: 'deleted' });
+    expect(api.words.size).toBe(1);
+    expect(api.calls.map((c) => c.name)).toEqual(['DeleteLesson']);
+    expect(api.calls[0]).toMatchObject({ variables: { id: 'old', editorName: 'Cô Hoa' }, authMode: 'userPool' });
+  });
+
+  it('deleting twice (a retry after a lost answer) is not an error', async () => {
+    api.groups = ['teachers'];
+    api.sets.set('L', { id: 'L', title: 'T', status: 'deleted' });
+    await expect((await fresh()).deleteWordSet('L')).resolves.toBeUndefined();
+  });
+
+  it('a deleted lesson is hidden from every list and "not found" by id, except for its history (audit D2)', async () => {
+    api.sets.set('a', { id: 'a', title: 'A', items: '[]', createdAt: '2026-12-03' });
+    api.sets.set('p', { id: 'p', title: 'P', items: '[]', status: 'pending', createdAt: '2026-12-02' });
+    api.sets.set('d', { id: 'd', title: 'D', items: '[]', status: 'deleted', createdAt: '2026-12-01' });
+    const w = await fresh();
+    expect((await w.listWordSets()).map((l) => l.id)).toEqual(['a']);
+    expect((await w.listWordSets({ status: 'pending' })).map((l) => l.id)).toEqual(['p']);
+    // (audit 1.7) an approved lesson with a suggestion waiting is in the review queue too, and still on the main list
+    api.sets.set('s', { id: 's', title: 'S', items: '[]', suggestionId: 'rev-1', createdAt: '2026-12-04' });
+    expect((await w.listWordSets({ status: 'pending' })).map((l) => l.id)).toEqual(['p', 's'].sort((x, y) => (x === 's' ? -1 : 1)));
+    expect((await w.listWordSets()).map((l) => l.id)).toContain('s');
+    expect((await w.listWordSets({ status: 'deleted' })).map((l) => l.id)).toEqual(['d']);
+    await expect(w.getWordSetWithWords('d')).rejects.toThrow(/đã bị xoá/);
+    expect((await w.getWordSetWithWords('d', { withDeleted: true })).wordSet.id).toBe('d');
   });
 });

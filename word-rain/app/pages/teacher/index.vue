@@ -9,7 +9,7 @@ import type { Classroom } from '../../composables/useClassrooms';
 import { sortAssignments, type Assignment } from '../../composables/useAssignments';
 import type { GameResultRow } from '../../composables/useGameResults';
 import type { Folder } from '../../composables/useFolders';
-import { isApproved, lessonStatus } from '../../utils/lessonDiff';
+import { isApproved, isDeleted, lessonStatus } from '../../utils/lessonDiff';
 import type { ClassMemberRow } from '../../composables/useAccountProfile';
 import { leaderboardOf, parseBoard, sameBoard } from '../../utils/classroom';
 
@@ -37,6 +37,8 @@ function patchFolderClasses(folderId: string, classIds: string[]) {
 const extrasError = ref('');
 /** lessons waiting for review (badge on "Duyệt bài") */
 const pendingCount = ref(0);
+/** (audit D2) deleted lessons, newest first: each comes back from its history page */
+const deletedLessons = ref<Array<{ id: string; title: string }>>([]);
 /** students with an account, per class (ClassMember rows the teacher may read) */
 const members = ref<ClassMemberRow[]>([]);
 const membersOf = (classId: string) => members.value.filter((m) => m.classId === classId);
@@ -137,6 +139,10 @@ async function loadExtras() {
     // only approved lessons can be given or filed; the rest wait on /teacher/duyet
     lessons.value = all.filter(isApproved).map((x) => ({ id: x.id, title: x.title, folderId: x.folderId, createdAt: x.createdAt }));
     pendingCount.value = all.filter((x) => lessonStatus(x) === 'pending').length;
+    deletedLessons.value = all
+      .filter(isDeleted)
+      .sort((x, y) => (y.updatedAt ?? '').localeCompare(x.updatedAt ?? ''))
+      .map((x) => ({ id: x.id, title: x.title }));
     // who has an account: a nice-to-have, never blocks the page
     void useAccountProfile()
       .listMembers()
@@ -181,6 +187,10 @@ async function refreshBoards() {
 
 /** A teacher edits their own classes; an admin every class. */
 const canEdit = (c: Classroom) => isAdmin.value || c.owner === session.value?.sub;
+// (audit 1.4) an admin sees every class: a filter by the teacher's email
+const ownerFilter = ref('');
+const ownerEmails = computed(() => [...new Set(classes.value.map((c) => c.ownerEmail || '(chưa rõ email)'))].sort());
+const shownClasses = computed(() => (isAdmin.value && ownerFilter.value ? classes.value.filter((c) => (c.ownerEmail || '(chưa rõ email)') === ownerFilter.value) : classes.value));
 const canManage = (a: Assignment) => isAdmin.value || a.owner === session.value?.sub;
 const assignmentsOf = (classId: string) => assignments.value.filter((a) => a.classId === classId);
 const resultsOf = (classId: string) => results.value.filter((r) => r.classId === classId);
@@ -279,6 +289,14 @@ onMounted(async () => {
           <PixelButton to="/battle/host" variant="danger">⚔ Thi đấu cả lớp</PixelButton>
           <PixelButton @click="logout">Đăng xuất</PixelButton>
         </div>
+        <details v-if="deletedLessons.length" class="deleted-lessons">
+          <summary>🗑 Bài đã xoá ({{ deletedLessons.length }}): mở lịch sử để khôi phục</summary>
+          <ul>
+            <li v-for="l in deletedLessons" :key="l.id">
+              <NuxtLink :to="`/lich-su/${l.id}`">{{ l.title }}</NuxtLink>
+            </li>
+          </ul>
+        </details>
       </PixelPanel>
 
       <h2 class="section-title font-arcade">CLASSES</h2>
@@ -286,6 +304,13 @@ onMounted(async () => {
         Học sinh nhập <strong>mã lớp</strong> và tên ở màn PRESS START; kết quả các lượt chơi sẽ hiện ở trang tiến độ.
         <template v-if="isAdmin"> Quản trị viên thấy lớp của mọi giáo viên.</template>
       </p>
+      <label v-if="isAdmin && ownerEmails.length > 1" class="owner-filter">
+        Lớp của giáo viên
+        <select v-model="ownerFilter" class="px-select px-sunken">
+          <option value="">(tất cả)</option>
+          <option v-for="e in ownerEmails" :key="e" :value="e">{{ e }}</option>
+        </select>
+      </label>
 
       <form class="new-class" @submit.prevent="addClass">
         <PixelInput v-model="newClassName" label="Tên lớp mới" placeholder="Ví dụ: 7A – sáng thứ Hai" maxlength="60" />
@@ -299,7 +324,7 @@ onMounted(async () => {
       </PixelPanel>
       <p v-if="extrasError" class="alert" role="alert">{{ extrasError }}</p>
       <ul v-if="!classesLoading && classes.length" class="classes">
-        <li v-for="c in classes" :key="c.id">
+        <li v-for="c in shownClasses" :key="c.id">
           <TeacherClassCard
             :classroom="c"
             :assignments="assignmentsOf(c.id)"
@@ -344,6 +369,12 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.owner-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
 .pending-badge {
   margin-left: var(--sp-1);
   padding: 2px var(--sp-1);
@@ -371,6 +402,13 @@ onMounted(async () => {
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-4);
+}
+.deleted-lessons {
+  margin-top: var(--sp-3);
+  color: var(--color-text-muted);
+}
+.deleted-lessons a {
+  color: var(--color-info);
 }
 .who-actions {
   display: flex;
