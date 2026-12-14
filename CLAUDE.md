@@ -32,7 +32,7 @@ Lịch sử chuyển app và các lỗi build đã gặp: xem `word-rain/DEPLOY.
 ## 3. Việc còn lại
 
 - `wordCount` của Unit 1 (60, thực tế 64) và Unit 2 (15, thực tế 40) sẽ tự đúng khi người dùng lưu lại bài đó qua web — không cần sửa tay.
-- **Round 9 (tên miền):** sau khi merge, gán `word-rain.chilonthon.com` cho app (lệnh trong `word-rain/DEPLOY.md`, mục "Tên miền") — đổi tài nguyên AWS, phải hỏi trước.
+- **Audit 2026-12: đã deploy 2026-12-14** (PR #17 web, #18 backend, #19 header; Amplify job 21–23). Báo cáo: `word-rain/docs/AUDIT-2026-12.md` (mục "Đợt 5" = kết quả deploy). Còn lại: người dùng bấm xác nhận 3 email SNS; thử trên điện thoại thật; theo dõi vi phạm CSP Report-Only trước khi siết CSP.
 - **Thư mục lớp chỉ lọc ở giao diện** (khách vẫn đọc được mọi bài qua API). Đề xuất khoá thật ở `word-rain/CLAUDE.md` (round 9), chờ người dùng quyết.
 - **Deploy reading-iellts** (khi người dùng yêu cầu): Amplify Console → Create new app → GitHub → `all-with-english`, nhánh `main` → tick **"My app is a monorepo"**, root `reading-iellts`. Nếu có route phía client thì thêm rewrite SPA giống word-rain.
 
@@ -42,5 +42,6 @@ Lịch sử chuyển app và các lỗi build đã gặp: xem `word-rain/DEPLOY.
 - **Tạo app Amplify qua Console không gắn service role** → build lỗi `ssm:GetParameter ... cdk-bootstrap`. Luôn kiểm tra `iamServiceRoleArn` sau khi tạo app.
 - **Nitro tự đổi preset trên Amplify** (`aws-amplify`, xuất ra `.amplify-hosting/`) → `amplify.yml` ép `NITRO_PRESET=static` để giữ `.output/public`. Đừng bỏ.
 - Node trên máy build Amplify: 22 (Nuxt 4 cần ≥ 22.19) — đã khai báo trong `amplify.yml`.
+- **Tài nguyên tạo tay cho word-rain (audit, 2026-12-14), không thuộc stack, không xoá:** SNS topic `word-rain-alarms` (2 alarm CloudWatch `word-rain-ses-bounce`, `word-rain-ses-complaint`), budget `word-rain-killswitch` ($20, action APPLY_IAM_POLICY tự động), IAM policy `word-rain-killswitch-deny-appsync`, role `word-rain-budgets-action`. Cầu dao nhảy (học sinh bị "tạm bảo trì") → mở lại: `word-rain/docs/AUDIT-2026-12.md` mục Đ2.3-5. Ngưỡng Cost Anomaly của account: ≥ $5.
 - DynamoDB `PAY_PER_REQUEST`; các Lambda/S3 `amplify-…` thuộc stack, chỉ chạy lúc deploy — không xoá tay. Tài nguyên khác trong account (portfolio, focus-mode, kinhmatgiao…) thuộc project khác — không đụng.
 - Repo public: `word-rain/DEPLOY.md` có account ID và app ID (không phải bí mật, người dùng đã được báo).
