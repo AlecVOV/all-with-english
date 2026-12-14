@@ -23,6 +23,9 @@ const RULES: Array<[RegExp, string]> = [
   [/(?:^|[=(,:!&|?;{}[]|\breturn)\s*\/(?![/*])[^/\n]+\/[dgimsuy]*/m, 'regex literals (use indexOf / split)'],
   // @aws-appsync/no-disallowed-methods: "Method String.charCodeAt is not implemented" (compare strings instead)
   [/\.charCodeAt\s*\(/, 'String.charCodeAt (compare with a one-character string)'],
+  // a for…of body without braces: the runtime writes each statement's value in front of the request,
+  // which then is not JSON ("Unable to parse the JSON document": saveLesson, found by the audit sandbox)
+  [/\bfor\s*\((?:[^()]|\([^()]*\))*\)\s*(?!\{)\S/, 'a loop body without { }'],
 ];
 
 describe('lesson and folder resolvers use only what APPSYNC_JS accepts', () => {

@@ -138,7 +138,11 @@ function summarize(beforeTitle, beforeItems, afterTitle, afterItems) {
     return parts.join(', ');
   }
   const old = {};
-  for (const b of beforeItems) old[b.id] = b;
+  // a loop body without braces: APPSYNC_JS writes each statement's value in front of the request
+  // ("Unable to parse the JSON document", found by the audit sandbox)
+  for (const b of beforeItems) {
+    old[b.id] = b;
+  }
   const kept = {};
   let added = 0;
   let terms = 0;
@@ -153,7 +157,9 @@ function summarize(beforeTitle, beforeItems, afterTitle, afterItems) {
     }
   }
   let removed = 0;
-  for (const b of beforeItems) if (!kept[b.id]) removed = removed + 1;
+  for (const b of beforeItems) {
+    if (!kept[b.id]) removed = removed + 1;
+  }
   if (added) parts.push('+' + added + ' từ');
   if (removed) parts.push('−' + removed + ' từ');
   if (terms) parts.push('sửa ' + terms + ' từ');
