@@ -153,6 +153,13 @@ Luồng sử dụng chính:
 > - Editor: ≤ 5 bài `pending` (GSI `wordSetsByCreatedBySub`, `countPending.js`), ≤ 30 lần lưu/giờ (dòng `quota#<sub>#<giờ>` trong bảng `UserProfile`, owner `__quota__`). Sửa bài không phải của mình đang chờ/bị từ chối → **đề xuất** (`suggestionId`, revision `suggest`; giáo viên `reviewSuggestion` apply/discard).
 > - Polling đi qua `utils/poller.ts` (giãn gấp đôi khi lỗi, tối đa 60 s). `plugins/apiGuard.client.ts`: AppSync trả 401/403 liên tiếp (kill switch) → màn bảo trì, chặn request tại máy.
 
+> **Cập nhật audit đợt 3 (2026-12):**
+> - Cầu dao chỉ đếm request ký IAM (identity pool). userPool 401 / làm mới token hết phiên → `expireSession()` (useTeacher): về `/teacher` (giáo viên) hoặc `/profile` (editor), `sessionExpired` hiện trên form.
+> - **Giờ server**: thời điểm server kiểm (`expiresAt`, `deadline`, `isFreshRoom`) lấy từ `serverNow()` (`utils/serverClock.ts`), không `Date.now()`. Dòng mới đọc/ghi thì gọi `noteRowTime(row, exact)`. Ghi có thời điểm thì bọc `withClockRetry(send, isClockSkewError)` và dựng input **bên trong** `send`. Khoảng guard chấp nhận: phòng now+30 phút…now+30 h, kết quả 90 ngày ±3, deadline ±10 phút.
+> - Guard trả `errorType` có chủ đích: `ClockSkew` (kèm `errorInfo.serverNow`) và `AppOutdated` (bản cũ: thiếu `expiresAt`, khách `list*`). Câu chữ lặp lại ở `utils/apiGuard.ts` (`CLOCK_SKEW_TEXT`, `APP_OUTDATED_TEXT`), test so khớp. Plugin đọc câu trả lời AppSync nhỏ (≤ 32 KB) để bắt hai lỗi này; `ApiNotice.vue` hiện nút tải lại / ghi chú giờ. Đổi guard làm bản app cũ hỏng thì cho bản cũ nhận `AppOutdated`.
+> - **Battle**: điện thoại học sinh không subscribe người chơi (guard chặn khách), chỉ đọc `listPlayers` 1 lần sau mỗi lần lật đáp án (`revealReadDelay`) và lúc kết thúc. Poll dự phòng theo `safetyPollMs`: 30 s khi WebSocket `Connected` (`utils/liveConnection.ts`), 8 s khi chưa rõ, 2,5 s khi subscription lỗi.
+> - `DeletionProtection` user pool chỉ bật cho `branch` `main` (context CDK của Amplify); sandbox xoá được. Thử sandbox: `docs/SANDBOX-TEST.md`; kiểm resolver: `scripts/evaluate-resolvers.sh`.
+
 ### 3.3 Flashcard Review
 - Chọn 1 bài đã lưu → vào chế độ flashcard.
 - Hiển thị từng thẻ: mặt trước là từ, bấm/chạm để lật sang mặt sau là nghĩa (hoặc ngược lại).
