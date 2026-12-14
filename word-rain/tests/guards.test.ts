@@ -43,7 +43,10 @@ describe('modelGuard: no mass listing, no streams of every room (audit 1.4)', ()
     expect(run('onCreateBattle', {})).toThrow();
     expect(run('onUpdateBattle', {})).toThrow();
     expect(run('onUpdateBattle', { filter: { id: { eq: 'b1' } } })).not.toThrow();
-    expect(run('onUpdateBattlePlayer', { filter: { battleId: { eq: 'b1' } } })).not.toThrow();
+    // (audit 2) phones read the players at the reveal; only the host (a teacher) follows them live
+    expect(run('onUpdateBattlePlayer', { filter: { battleId: { eq: 'b1' } } })).toThrow(/Unauthorized/);
+    expect(run('onCreateBattlePlayer', { filter: { battleId: { eq: 'b1' } } })).toThrow(/Unauthorized/);
+    expect(run('onUpdateBattlePlayer', { filter: { battleId: { eq: 'b1' } } }, teacher)).not.toThrow();
     expect(run('onCreateBattlePlayer', { filter: {} })).toThrow();
     expect(run('onUpdateChainMatch', { filter: { code: { eq: 'ABCDEF' } } })).toThrow();
   });

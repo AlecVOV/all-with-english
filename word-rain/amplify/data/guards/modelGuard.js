@@ -87,7 +87,13 @@ function needsFilter(ctx, key) {
 }
 
 const NO_LIST = ['listClassrooms', 'listBattles', 'listChainMatches', 'listBattlePlayers', 'listGameResults', 'listAssignments'];
-const NO_SUBSCRIBE = ['onCreateBattle', 'onDeleteBattle', 'onCreateChainMatch', 'onDeleteChainMatch', 'onDeleteBattlePlayer'];
+/*
+ * Players do not follow other players' rows either (audit 2, battle cost):
+ * every answer used to be pushed to every phone in the room. Phones read
+ * the list once per question at the reveal (playersByBattle); only the host
+ * (a teacher, user pool) subscribes to the players.
+ */
+const NO_SUBSCRIBE = ['onCreateBattle', 'onDeleteBattle', 'onCreateChainMatch', 'onDeleteChainMatch', 'onCreateBattlePlayer', 'onUpdateBattlePlayer', 'onDeleteBattlePlayer'];
 
 function checkPlayer(ctx, field) {
   const now = util.time.nowEpochSeconds();
@@ -98,7 +104,6 @@ function checkPlayer(ctx, field) {
     return;
   }
   if (field === 'onUpdateBattle' || field === 'onUpdateChainMatch') return needsFilter(ctx, 'id');
-  if (field === 'onCreateBattlePlayer' || field === 'onUpdateBattlePlayer') return needsFilter(ctx, 'battleId');
   if (field === 'createBattlePlayer') {
     only(input, ['id', 'battleId', 'name', 'score', 'hits', 'answeredIndex', 'expiresAt']);
     str(input.battleId, 64, 'Mã trận');

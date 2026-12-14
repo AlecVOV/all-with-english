@@ -12,6 +12,9 @@ export const util = {
   error(message: string, type?: string): never {
     throw new AppSyncError(message, type);
   },
+  unauthorized(): never {
+    throw new AppSyncError('Unauthorized', 'Unauthorized');
+  },
   autoId: () => `rev-${++ids}`,
   time: {
     nowISO8601: () => NOW_ISO,

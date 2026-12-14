@@ -6,11 +6,15 @@ import { dataAuth, useTeacher } from './useTeacher';
 import type { BattleQuestion, BattleStatus } from '../utils/battle';
 import { isFreshRoom, roomExpiresAt } from '../utils/rooms';
 import { createPoller } from '../utils/poller';
+import { isLiveConnected, onLiveChange } from '../utils/liveConnection';
 
 /**
  * Live class battle over AppSync (see amplify/data/resource.ts ¶). The host
  * (teacher) moves the Battle row along; players subscribe to it. The host
- * subscribes to the players' rows to see answers come in.
+ * subscribes to the players' rows to see answers come in. Players' phones do
+ * not (audit 2: every answer pushed to every phone was ~95% of the cost):
+ * they read the list once per question, at the reveal (pages/battle/index.vue),
+ * and the server refuses them the player subscriptions (modelGuard.js).
  *
  * AppSync only sends subscribers the fields the triggering mutation selected,
  * so every mutation here selects all fields. Subscriptions can be blocked
@@ -69,9 +73,22 @@ const UPDATE_PLAYER = `mutation UpdateBattlePlayer($input: UpdateBattlePlayerInp
 const ON_PLAYER_CREATE = `subscription OnCreateBattlePlayer($filter: ModelSubscriptionBattlePlayerFilterInput) { onCreateBattlePlayer(filter: $filter) { ${P} } }`;
 const ON_PLAYER_UPDATE = `subscription OnUpdateBattlePlayer($filter: ModelSubscriptionBattlePlayerFilterInput) { onUpdateBattlePlayer(filter: $filter) { ${P} } }`;
 
-/** polling while the subscription works (a safety net) and when it does not */
-const SAFETY_POLL_MS = 8000;
-const FALLBACK_POLL_MS = 2500;
+/** polling: a safety net while the subscription is up, often when it failed */
+export const SAFETY_POLL_MS = 8000;
+/** (audit 2) the realtime connection is known to be up: a slow safety net is enough */
+export const CONNECTED_POLL_MS = 30_000;
+export const FALLBACK_POLL_MS = 2500;
+
+/** how often a watcher polls: fast once its subscription failed, slow while realtime is up */
+export function safetyPollMs(subscriptionFailed: boolean, connected: boolean): number {
+  if (subscriptionFailed) return FALLBACK_POLL_MS;
+  return connected ? CONNECTED_POLL_MS : SAFETY_POLL_MS;
+}
+
+/** (audit 2) a phone reads the players this long after the reveal: late answers land, and 35 phones do not ask at the same instant */
+export function revealReadDelay(rand: () => number = Math.random): number {
+  return 600 + Math.floor(rand() * 1400);
+}
 /** after the end, the last read of the players (answers sent at the last second) */
 export const SETTLE_MS = 3000;
 
@@ -224,6 +241,7 @@ export function useBattle() {
       sub?.unsubscribe();
       sub = null;
       poller.stop();
+      offLive();
     };
     const push = (b: Battle | null) => {
       if (stopped || !b) return;
@@ -237,10 +255,17 @@ export function useBattle() {
     const refresh = () => getBattle(id).then(push);
     // backs off while reads fail (utils/poller.ts)
     const poller = createPoller(refresh);
-    const startPolling = (ms: number) => !stopped && poller.every(ms);
+    // 8 s, 30 s once realtime is up, 2.5 s if the subscription failed
+    let failed = false;
+    const repoll = () => !stopped && poller.every(safetyPollMs(failed, isLiveConnected()));
+    const offLive = onLiveChange(repoll);
     void refresh().catch(() => {});
-    startPolling(SAFETY_POLL_MS);
-    void subscribe<{ onUpdateBattle: Battle }>(ON_BATTLE, { filter: { id: { eq: id } } }, (d) => push(d.onUpdateBattle), () => startPolling(FALLBACK_POLL_MS)).then((s) => {
+    repoll();
+    const fail = () => {
+      failed = true;
+      repoll();
+    };
+    void subscribe<{ onUpdateBattle: Battle }>(ON_BATTLE, { filter: { id: { eq: id } } }, (d) => push(d.onUpdateBattle), fail).then((s) => {
       if (stopped) s?.unsubscribe();
       else sub = s;
     });
@@ -272,13 +297,18 @@ export function useBattle() {
         for (const p of list) upsert(p);
         emit();
       });
-    // backs off while reads fail (utils/poller.ts)
+    // backs off while reads fail (utils/poller.ts); 8 s, 30 s once realtime is up, 2.5 s if a subscription failed
     const poller = createPoller(refresh);
-    const startPolling = (ms: number) => !stopped && !settling && poller.every(ms);
+    let failed = false;
+    const repoll = () => !stopped && !settling && poller.every(safetyPollMs(failed, isLiveConnected()));
+    const offLive = onLiveChange(repoll);
     void refresh().catch(() => {});
-    startPolling(SAFETY_POLL_MS);
+    repoll();
     const filter = { battleId: { eq: battleId } };
-    const fail = () => startPolling(FALLBACK_POLL_MS);
+    const fail = () => {
+      failed = true;
+      repoll();
+    };
     for (const [query, key] of [
       [ON_PLAYER_CREATE, 'onCreateBattlePlayer'],
       [ON_PLAYER_UPDATE, 'onUpdateBattlePlayer'],
@@ -292,6 +322,7 @@ export function useBattle() {
     const quiet = () => {
       subs.splice(0).forEach((s) => s.unsubscribe());
       poller.stop();
+      offLive();
     };
     const stop = () => {
       stopped = true;

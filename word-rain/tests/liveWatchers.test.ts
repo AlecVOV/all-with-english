@@ -46,7 +46,8 @@ vi.mock('aws-amplify/auth', () => ({
   signOut: vi.fn(),
 }));
 
-import { SETTLE_MS, useBattle } from '../app/composables/useBattle';
+import { CONNECTED_POLL_MS, FALLBACK_POLL_MS, revealReadDelay, SAFETY_POLL_MS, safetyPollMs, SETTLE_MS, useBattle } from '../app/composables/useBattle';
+import { setLiveState } from '../app/utils/liveConnection';
 import { useChainMatch } from '../app/composables/useChainMatch';
 
 const battle = (status: string, updatedAt: string) => ({
@@ -144,5 +145,36 @@ describe('watchMatch', () => {
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(count('getChainMatch')).toBe(after);
     expect(api.unsubscribed).toBe(1);
+  });
+});
+
+describe('battle cost (audit 2): a slow safety net while realtime is up', () => {
+  afterEach(() => setLiveState('Disconnected'));
+
+  it('8 s until realtime is known to be up, 30 s while it is, 2.5 s once a subscription failed', () => {
+    expect(safetyPollMs(false, false)).toBe(SAFETY_POLL_MS);
+    expect(safetyPollMs(false, true)).toBe(CONNECTED_POLL_MS);
+    expect(CONNECTED_POLL_MS).toBe(30_000);
+    expect(safetyPollMs(true, true)).toBe(FALLBACK_POLL_MS);
+  });
+
+  it('watchBattle follows the connection state', async () => {
+    api.battle = battle('question', '2026-12-14T00:00:01Z');
+    const stop = useBattle().watchBattle('b1', () => {});
+    await flush();
+    setLiveState('Connected');
+    const before = count('getBattle');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(count('getBattle') - before).toBe(2);
+    setLiveState('ConnectionDisrupted');
+    const mid = count('getBattle');
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(count('getBattle') - mid).toBe(2);
+    stop();
+  });
+
+  it('phones read the players 0.6–2 s after the reveal, spread out', () => {
+    expect(revealReadDelay(() => 0)).toBe(600);
+    expect(revealReadDelay(() => 0.999)).toBeLessThan(2000);
   });
 });
