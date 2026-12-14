@@ -1,0 +1,2 @@
+# shell scripts must keep LF line ends, or Git Bash fails on "\r" (core.autocrlf is on)
+*.sh text eol=lf
