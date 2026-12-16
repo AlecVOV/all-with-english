@@ -40,7 +40,7 @@ const props = defineProps<{
   lessons: Array<{ id: string; title: string; folderId?: string | null }>;
   folders?: Array<{ id: string; title: string; order?: number | null }>;
 }>();
-const emit = defineEmits<{ 'update:lessonId': [string] }>();
+const emit = defineEmits<{ 'update:lessonId': [string]; room: [inRoom: boolean] }>();
 
 const route = useRoute();
 const api = useChainMatch();
@@ -59,6 +59,8 @@ const code = ref(typeof route.query.room === 'string' ? route.query.room : '');
 const busy = ref(false);
 const error = ref('');
 const notice = ref('');
+/** "+24" after this device's own move: on the status line only, never on the end screen */
+const scored = ref('');
 
 const row = ref<MatchRow | null>(null);
 const me = ref<Side>('A');
@@ -159,6 +161,12 @@ function enter(r: MatchRow) {
   clock = setInterval(tick, 250);
 }
 
+// the page drops its setup frame while this device is in a room (no frame around the game and the word list)
+watch(
+  () => !!row.value,
+  (inRoom) => emit('room', inRoom),
+);
+
 // once the game starts, show the whole board (it fits the visible height)
 watch(
   () => row.value?.status,
@@ -186,6 +194,7 @@ function onRow(next: MatchRow) {
   } else if (fresh.chain.length > prev.chain.length && fresh.chain.at(-1)!.by !== me.value) {
     sound.key();
     notice.value = ''; // the status line goes back to "Lượt của em!"
+    scored.value = '';
   }
   if (r.state.winner) finish();
 }
@@ -244,7 +253,8 @@ async function submit() {
   } else {
     sound.hit();
     themeFx.celebrate('correct');
-    notice.value = r.entry.lesson ? `Từ bài học! +${r.entry.points}` : `+${r.entry.points}`;
+    notice.value = '';
+    scored.value = r.entry.lesson ? `Từ bài học! +${r.entry.points}` : `+${r.entry.points}`;
   }
   // a valid move hands the turn over with a fresh clock; an invalid one keeps the clock running
   const patch = { ...statePatch(r.state), ...(r.ok ? { deadline: deadlineFrom(serverNow()) } : {}) };
@@ -261,6 +271,7 @@ async function submit() {
 
 function finish() {
   if (clock) clearInterval(clock);
+  scored.value = '';
   const s = state.value;
   if (!s || recorded) return;
   recorded = true;
@@ -286,6 +297,7 @@ function leave() {
   row.value = null;
   state.value = null;
   notice.value = '';
+  scored.value = '';
   recorded = false;
 }
 
@@ -357,6 +369,7 @@ onBeforeUnmount(() => {
           </div>
           <p class="status-line" role="status">
             <template v-if="notice">{{ notice }}</template>
+            <template v-else-if="scored && !myTurn">{{ scored }}</template>
             <template v-else-if="myTurn">Lượt của em!</template>
             <template v-else>{{ names[me === 'A' ? 'B' : 'A'] }} đang nghĩ<span class="blink">…</span></template>
           </p>

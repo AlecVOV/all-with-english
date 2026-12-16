@@ -1,15 +1,18 @@
 <script setup lang="ts">
 /**
- * End of a word-chain game: every word of the chain with its part of speech,
- * its meaning and who played it, a speaker button and "Tra" (WordInfoDialog),
- * plus "Tải xuống (.txt)". Lesson words keep the lesson's Vietnamese meaning;
- * other words get the English definition from dictionaryapi.dev, looked up 3
- * at a time through the shared cache. No machine translation (it would cost
- * money and need AWS).
+ * End of a word-chain game: one card per word of the chain.
+ *   line 1: the word (big), part of speech, "bài học" tag; 🔊 and "Tra" on the right
+ *   line 2: the meaning: its first sentence (2 lines at most), "Xem thêm" opens the rest
+ *   line 3: who played it (small, muted)
+ * Lesson words keep the lesson's Vietnamese meaning; other words get the
+ * English definition from the dictionaries (utils/chainReview.ts: each word
+ * has a time limit, so the counter never sticks). "Tải xuống (.txt)" writes
+ * the full meanings. No machine translation (it would cost money and need AWS).
  */
-import { computed, onMounted, ref } from 'vue';
-import { chainFileName, chainToText, downloadText, type ChainReviewEntry } from '../utils/chainExport';
-import { lookupWord, mapLimit } from '../utils/dictionary';
+import { computed, onMounted, reactive, ref } from 'vue';
+import { chainFileName, chainToText, downloadText } from '../utils/chainExport';
+import { fillMeanings, type MeaningRow } from '../utils/chainReview';
+import { lookupWord, shortMeaning, SOURCE_LABELS } from '../utils/dictionary';
 import { browserStore } from '../utils/localStore';
 import { normalizeWord, type ChainEntry, type Side } from '../utils/wordChain';
 
@@ -23,76 +26,84 @@ const props = defineProps<{
 const emit = defineEmits<{ pick: [word: string] }>();
 const speech = useSpeech();
 
-interface Row extends ChainReviewEntry {
+interface Row extends MeaningRow {
   by: Side;
   lesson: boolean;
-  /** still being looked up */
-  loading: boolean;
+  points: number;
 }
 
-const rows = ref<Row[]>(
-  props.chain.map((e) => {
-    const lessonMeaning = props.meanings.get(normalizeWord(e.word)) ?? null;
-    return { word: e.word, by: e.by, lesson: e.lesson, pos: null, meaning: lessonMeaning, loading: true };
-  }),
+const rows = reactive<Row[]>(
+  props.chain.map((e) => ({
+    word: e.word,
+    by: e.by,
+    lesson: e.lesson,
+    points: e.points,
+    pos: null,
+    meaning: props.meanings.get(normalizeWord(e.word)) ?? null,
+    source: null,
+    loading: true,
+  })),
 );
-const pending = computed(() => rows.value.filter((r) => r.loading).length);
+const pending = computed(() => rows.filter((r) => r.loading).length);
+const sources = computed(() => [...new Set(rows.map((r) => r.source).filter((s) => s !== null))].map((s) => SOURCE_LABELS[s]));
+/** cards whose full meaning is open */
+const open = ref(new Set<number>());
 
-onMounted(async () => {
+function toggle(i: number) {
+  const next = new Set(open.value);
+  if (next.has(i)) next.delete(i);
+  else next.add(i);
+  open.value = next;
+}
+
+onMounted(() => {
   const store = browserStore();
-  await mapLimit(rows.value, 3, async (row) => {
-    const info = await lookupWord(store, row.word).catch(() => null);
-    row.pos = info?.partOfSpeech ?? null;
-    if (!row.meaning) row.meaning = info?.gloss ?? info?.definition ?? null;
-    row.loading = false;
-  });
+  void fillMeanings(rows, (w) => lookupWord(store, w));
 });
 
 function download() {
-  downloadText(chainToText(rows.value), chainFileName());
+  downloadText(chainToText(rows), chainFileName());
 }
 </script>
 
 <template>
-  <section class="review px-sunken" aria-labelledby="review-title">
+  <section class="review" aria-labelledby="review-title">
     <div class="head">
       <h2 id="review-title" class="title">Các từ trong ván ({{ rows.length }})</h2>
       <PixelButton variant="info" size="sm" :disabled="!rows.length" @click="download">⬇ Tải xuống (.txt)</PixelButton>
     </div>
-    <p v-if="pending" class="muted" role="status">Đang tra nghĩa {{ rows.length - pending }}/{{ rows.length }}…</p>
-    <p class="muted small">Từ trong bài học có nghĩa tiếng Việt của bài; từ khác lấy định nghĩa tiếng Anh từ từ điển (dictionaryapi.dev).</p>
-    <div class="table-wrap">
-      <table class="table">
-        <thead>
-          <tr>
-            <th scope="col">Từ</th>
-            <th scope="col">Loại từ</th>
-            <th scope="col">Nghĩa</th>
-            <th scope="col">Người nối</th>
-            <th scope="col"><span class="sr-only">Nghe, tra</span></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(r, i) in rows" :key="i" :class="{ mine: r.by === me }">
-            <th scope="row" class="word font-arcade">
-              {{ r.word }}<span v-if="r.lesson" class="lesson">bài học</span>
-            </th>
-            <td class="pos">{{ r.loading ? '…' : (r.pos ?? '—') }}</td>
-            <td class="meaning">{{ r.meaning ?? (r.loading ? '…' : '—') }}</td>
-            <td class="by">{{ names[r.by] }}</td>
-            <td class="acts">
-              <button type="button" class="mini px-surface" :title="`Nghe ${r.word}`" @click="speech.speak(r.word, { force: true })">
-                <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" shape-rendering="crispEdges">
-                  <path fill="currentColor" d="M1 6h3v4H1zM4 5h2v6H4zM6 3h2v10H6zM8 1h2v14H8zM12 5h1v6h-1zM14 3h1v10h-1z" />
-                </svg>
-                <span class="sr-only">Nghe {{ r.word }}</span>
-              </button>
-              <button type="button" class="mini px-surface" @click="emit('pick', r.word)">Tra</button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <p class="note" role="status">
+      <template v-if="pending">Đang tra nghĩa {{ rows.length - pending }}/{{ rows.length }}…</template>
+      <template v-else>
+        Từ trong bài học có nghĩa tiếng Việt của bài<template v-if="sources.length">; từ khác lấy định nghĩa tiếng Anh từ {{ sources.join(', ') }}</template>.
+      </template>
+    </p>
+    <ol class="cards">
+      <li v-for="(r, i) in rows" :key="i" class="card px-surface" :class="{ mine: r.by === me }">
+        <div class="top">
+          <p class="word-line">
+            <span class="word font-arcade">{{ r.word }}</span>
+            <span v-if="r.pos" class="pos">{{ r.pos }}</span>
+            <span v-if="r.lesson" class="lesson">bài học</span>
+          </p>
+          <div class="acts">
+            <button type="button" class="mini px-sunken" :title="`Nghe ${r.word}`" @click="speech.speak(r.word, { force: true })">
+              <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" shape-rendering="crispEdges">
+                <path fill="currentColor" d="M1 6h3v4H1zM4 5h2v6H4zM6 3h2v10H6zM8 1h2v14H8zM12 5h1v6h-1zM14 3h1v10h-1z" />
+              </svg>
+              <span class="sr-only">Nghe {{ r.word }}</span>
+            </button>
+            <button type="button" class="mini px-sunken" @click="emit('pick', r.word)">Tra<span class="sr-only"> {{ r.word }}</span></button>
+          </div>
+        </div>
+        <p v-if="r.meaning" class="meaning" :class="{ clamp: !open.has(i) }">{{ open.has(i) ? r.meaning : shortMeaning(r.meaning) }}</p>
+        <p v-else class="meaning none">{{ r.loading ? 'Đang tra…' : '—' }}</p>
+        <button v-if="r.meaning && shortMeaning(r.meaning) !== r.meaning" type="button" class="more" :aria-expanded="open.has(i)" @click="toggle(i)">
+          {{ open.has(i) ? 'Thu gọn' : 'Xem thêm' }}
+        </button>
+        <p class="by"><span class="side" aria-hidden="true">{{ r.by }}</span> {{ names[r.by] }}<template v-if="r.by === me"> (em)</template> · +{{ r.points }}</p>
+      </li>
+    </ol>
   </section>
 </template>
 
@@ -100,11 +111,9 @@ function download() {
 .review {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
+  gap: var(--sp-3);
   width: 100%;
-  padding: var(--sp-3);
-  background: var(--color-surface-sunken);
-  border: var(--border) solid var(--color-border-dim);
+  min-width: 0;
   text-align: left;
 }
 .head {
@@ -117,117 +126,121 @@ function download() {
 .title {
   font-size: var(--fs-lg);
 }
-.muted {
+.note {
   color: var(--color-text-muted);
-}
-.small {
   font-size: var(--fs-sm);
 }
-.table-wrap {
+.cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: var(--sp-3);
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
   min-width: 0;
-  max-width: 100%;
-  overflow-x: auto;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--color-surface);
+  border: 2px solid var(--color-outline);
+  box-shadow: var(--shadow);
 }
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-md);
+.card.mine {
+  border-left: 6px solid var(--color-accent);
 }
-.table th,
-.table td {
-  padding: var(--sp-1) var(--sp-2);
-  border-bottom: 2px solid var(--color-border-dim);
-  text-align: left;
-  vertical-align: top;
+.top {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
 }
-.table thead th {
-  color: var(--color-text-muted);
-  font-size: var(--fs-sm);
-  font-weight: normal;
+.word-line {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-2);
 }
 .word {
   color: var(--color-highlight);
   font-size: var(--fs-arcade-sm);
-  line-height: 1.6;
-  white-space: nowrap;
-}
-.lesson {
-  display: inline-block;
-  margin-left: var(--sp-1);
-  padding: 0 var(--sp-1);
-  background: var(--color-fill-success);
-  color: var(--color-text-on-accent);
-  font-family: var(--font-pixel);
-  font-size: var(--fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .pos {
   color: var(--color-info);
-  white-space: nowrap;
+  font-size: var(--fs-sm);
 }
-.meaning {
-  min-width: 160px;
-  line-height: 1.1;
+.lesson {
+  padding: 0 var(--sp-1);
+  background: var(--color-fill-success);
+  color: var(--color-text-on-accent);
+  font-size: var(--fs-sm);
 }
-.by {
-  white-space: nowrap;
-}
-.mine .by {
-  color: var(--color-accent);
-}
+/* the buttons never shrink or get cut: the word wraps instead */
 .acts {
+  flex: none;
   display: flex;
   gap: var(--sp-1);
 }
 .mini {
   display: inline-grid;
   place-items: center;
-  min-width: 40px;
+  min-width: 44px;
   min-height: 40px;
   padding: 0 var(--sp-2);
-  background: var(--color-surface);
+  background: var(--color-surface-sunken);
   color: var(--color-info);
   border: 2px solid var(--color-outline);
   font: inherit;
   font-size: var(--fs-md);
+  white-space: nowrap;
   cursor: pointer;
 }
-/* phones: each word is a small card (word · part of speech / meaning / who + buttons) */
-@media (max-width: 560px) {
-  .table thead {
-    display: none;
-  }
-  .table tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 2px var(--sp-2);
-    padding: var(--sp-2) 0;
-    border-bottom: 2px solid var(--color-border-dim);
-  }
-  .table th,
-  .table td {
-    padding: 0;
-    border: 0;
-  }
-  .word {
-    grid-column: 1;
-    white-space: normal;
-  }
-  .pos {
-    grid-column: 2;
-    grid-row: 1;
-    text-align: right;
-  }
-  .meaning {
-    grid-column: 1 / -1;
-    min-width: 0;
-  }
-  .by {
-    grid-column: 1;
-    align-self: center;
-    color: var(--color-text-muted);
-  }
-  .acts {
-    grid-column: 2;
-  }
+.meaning {
+  font-size: var(--fs-md);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.meaning.clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.meaning.none {
+  color: var(--color-text-muted);
+}
+.more {
+  align-self: flex-start;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--color-info);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.by {
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+.side {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  padding: 0 2px;
+  background: var(--color-shadow);
+  color: var(--color-on-shadow);
+  font-size: var(--fs-sm);
+}
+.mine .side {
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
 }
 </style>

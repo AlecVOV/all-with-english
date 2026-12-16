@@ -37,6 +37,9 @@ const themeFx = useThemeFx();
 const achievements = useAchievements();
 
 const mode = ref<'cpu' | 'online'>(route.query.room ? 'online' : 'cpu');
+/** online and in a room: the setup panel loses its frame, rules and tabs */
+const onlineRoom = ref(false);
+const inRoom = computed(() => mode.value === 'online' && onlineRoom.value);
 const level = ref<Difficulty>('medium');
 const seconds = ref<number>(DEFAULT_SECONDS);
 const lessonId = ref(typeof route.query.lesson === 'string' ? route.query.lesson : '');
@@ -243,12 +246,12 @@ onBeforeUnmount(() => {
     <h1 class="page-title">Nối từ</h1>
 
     <!-- ===== setup ===== -->
-    <PixelPanel v-if="phase === 'setup' || phase === 'loading'" class="setup">
-      <p class="rule">
+    <PixelPanel v-if="phase === 'setup' || phase === 'loading'" class="setup" :tone="inRoom ? 'plain' : 'default'">
+      <p v-if="!inRoom" class="rule">
         Từ sau bắt đầu bằng <strong>chữ cái cuối</strong> của từ trước: apple → email → lick → kick → knife → egg…
         Mỗi bên 3 tim; mất tim khi hết giờ hoặc nhập từ không hợp lệ.
       </p>
-      <div class="modes" role="tablist" aria-label="Chế độ">
+      <div v-if="!inRoom" class="modes" role="tablist" aria-label="Chế độ">
         <PixelButton role="tab" :aria-selected="mode === 'cpu'" :variant="mode === 'cpu' ? 'info' : 'secondary'" @click="mode = 'cpu'">🤖 Đấu với máy</PixelButton>
         <PixelButton role="tab" :aria-selected="mode === 'online'" :variant="mode === 'online' ? 'info' : 'secondary'" @click="mode = 'online'">⚔ PK online</PixelButton>
       </div>
@@ -271,7 +274,7 @@ onBeforeUnmount(() => {
         </label>
         <PixelButton variant="success" size="lg" :disabled="phase === 'loading'" @click="start">{{ phase === 'loading' ? 'Đang tải từ điển…' : '▶ Bắt đầu' }}</PixelButton>
       </template>
-      <ChainOnline v-else :lesson-id="lessonId" :lessons="lessons" :folders="folders" @update:lesson-id="(v: string) => (lessonId = v)" />
+      <ChainOnline v-else :lesson-id="lessonId" :lessons="lessons" :folders="folders" @update:lesson-id="(v: string) => (lessonId = v)" @room="(v: boolean) => (onlineRoom = v)" />
       <p v-if="error" class="alert" role="alert">{{ error }}</p>
     </PixelPanel>
 
