@@ -50,6 +50,11 @@ function pairs(): Array<[string, string, string, number]> {
   out.push(['danger bar on its track', 'bar-bad', 'shadow', 3]);
   out.push(['count on a danger bar', 'on-fill', 'bar-bad', 4.5]);
   out.push(['chart hover on sunken', 'chart-hi', 'sunken', 3]);
+  // Gõ theo tiles: each kind readable, and a typed tile stands apart from an untyped one by lightness alone
+  out.push(['copy: untyped letter', 'copy-todo-fg', 'copy-todo', 4.5]);
+  out.push(['copy: typed letter', 'copy-done-fg', 'copy-done', 4.5]);
+  out.push(['copy: wrong letter', 'copy-wrong-fg', 'copy-wrong', 4.5]);
+  out.push(['copy: typed tile vs untyped tile', 'copy-done', 'copy-todo', 3]);
   return out;
 }
 

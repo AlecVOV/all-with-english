@@ -99,6 +99,19 @@ export function typedProgress(term: string, typed: string): TypedProgress {
   return { text, states, matched, wrong, complete: matched === text.length && !wrong && text.length > 0 };
 }
 
+/**
+ * Gõ theo: the class of the tile at index i of the target word. 'next' is
+ * the letter to type now (a blinking caret; a space is not a tile, so the
+ * caret skips it); untyped letters after it get nothing (plain todo tiles).
+ */
+export function copyTileState(p: TypedProgress, i: number): 'done' | 'wrong' | 'next' | undefined {
+  const state = p.states[i];
+  if (state === 'done' || state === 'wrong') return state;
+  if (p.wrong || p.complete) return undefined;
+  const next = p.text[p.matched] === ' ' ? p.matched + 1 : p.matched;
+  return i === next ? 'next' : undefined;
+}
+
 /** One "_" per letter of the term; spaces, hyphens and apostrophes stay ("don't" → "___'_"). */
 export function blankMask(term: string): string {
   return normalizeAnswer(term).replace(/[^\s'\-]/g, '_');

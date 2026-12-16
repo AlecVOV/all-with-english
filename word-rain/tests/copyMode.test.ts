@@ -1,10 +1,31 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GAME_STYLES, typedProgress, useGameState, type GameWord } from '../app/composables/useGameState';
+import { copyTileState, GAME_STYLES, typedProgress, useGameState, type GameWord } from '../app/composables/useGameState';
 
 const word = (term: string): GameWord => ({ id: term, term, meaning: `nghĩa của ${term}` });
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
+
+describe('copyTileState (Gõ theo: tile classes, caret on the next letter)', () => {
+  const classes = (term: string, typed: string) => [...typedProgress(term, typed).text].map((_, i) => copyTileState(typedProgress(term, typed), i));
+
+  it('puts the caret on the first letter before anything is typed', () => {
+    expect(classes('cat', '')).toEqual(['next', undefined, undefined]);
+  });
+
+  it('marks typed letters done and moves the caret on', () => {
+    expect(classes('cat', 'ca')).toEqual(['done', 'done', 'next']);
+  });
+
+  it('skips the space of a phrase', () => {
+    expect(classes('ice cream', 'ice')).toEqual(['done', 'done', 'done', undefined, 'next', undefined, undefined, undefined, undefined]);
+  });
+
+  it('shows no caret while a letter is wrong, nor once the word is complete', () => {
+    expect(classes('cat', 'cx')).toEqual(['done', 'wrong', undefined]);
+    expect(classes('cat', 'cat')).toEqual(['done', 'done', 'done']);
+  });
+});
 
 describe('typedProgress (Gõ theo: which letters light up)', () => {
   it('lights the letters typed so far', () => {

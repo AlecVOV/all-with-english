@@ -70,6 +70,13 @@
   --color-text-on-light: var(--color-text-on-accent);
   --color-text-on-danger: var(--t-on-bad);
   --color-text-on-neutral: var(--t-on-neu);
+  /* Gõ theo letter tiles: todo is dark, done is bright (≥ 3:1 apart, tests/themeContrast) */
+  --color-copy-todo-bg: var(--t-copy-todo);
+  --color-copy-todo-fg: var(--t-copy-todo-fg);
+  --color-copy-done-bg: var(--t-copy-done);
+  --color-copy-done-fg: var(--t-copy-done-fg);
+  --color-copy-wrong-bg: var(--t-copy-wrong);
+  --color-copy-wrong-fg: var(--t-copy-wrong-fg);
   /* one-series charts, and decoration (particles, patterns, icons) */
   /* text on the dark chip color (--color-shadow) */
   --color-on-shadow: var(--t-on-shadow);

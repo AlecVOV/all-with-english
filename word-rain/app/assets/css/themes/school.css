@@ -41,4 +41,10 @@
   --t-on-shadow: #f4a261;
   --t-on-shadow-alt: #8fe3d9;
   --t-bar-bad: #e76f51;
+  --t-copy-todo: #13262e;
+  --t-copy-todo-fg: #fffce8;
+  --t-copy-done: #a6f0a0;
+  --t-copy-done-fg: #132a33;
+  --t-copy-wrong: #e76f51;
+  --t-copy-wrong-fg: #132a33;
 }
