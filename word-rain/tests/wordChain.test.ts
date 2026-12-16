@@ -2,9 +2,19 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  afterLookup,
+  chainSeconds,
   checkWord,
   computerMove,
+  DEFAULT_SECONDS,
   HEARTS,
+  loadChainSeconds,
+  saveChainSeconds,
+  SECONDS_CHOICES,
+  skippedText,
+  THINK_MARGIN_MS,
+  type ComputerWords,
+  type Difficulty,
   lessonWordSet,
   longestWord,
   makeDictionary,
@@ -57,7 +67,9 @@ describe('word chain rules', () => {
     expect(checkWord(s, 'eat and drink and sleep', dict)).toBe('long');
     expect(checkWord(s, 'eg', dict)).toBe('short');
     expect(checkWord(s, 'knife', dict)).toBe('start');
-    expect(checkWord(s, 'eqwzz', dict)).toBe('unknown');
+    // round 10: a word outside the list is looked up online first; only a word no dictionary has costs a heart
+    expect(checkWord(s, 'eqwzz', dict)).toBe('unverified');
+    expect(checkWord(s, 'eqwzz', dict, new Set(), new Set(['eqwzz']))).toBe('unknown');
     const t = play(['egg', 'gate', 'eagle'], newGame());
     expect(checkWord(t, 'egg', dict)).toBe('used');
   });
@@ -160,56 +172,179 @@ describe('phrases (round 6)', () => {
 });
 
 describe('the computer', () => {
+  /** the old tests' list doubles as every computer list */
+  const cpu: ComputerWords = { basic: dict, common: dict, full: dict };
+
   it('plays a valid, unused word starting with the right letter', () => {
     const s = play(['apple']);
     for (const level of ['easy', 'medium', 'hard'] as const) {
       for (let seed = 1; seed < 30; seed++) {
-        const m = computerMove(s, dict, level, 15, seeded(seed));
-        if (m.word === null) continue;
-        expect(checkWord(s, m.word, dict)).toBeNull();
-        expect(m.thinkMs).toBeLessThan(15_000);
+        const m = computerMove(s, cpu, level, 20, seeded(seed));
+        expect(m.word).not.toBeNull();
+        expect(checkWord(s, m.word!, dict)).toBeNull();
+        expect(m.thinkMs).toBeLessThan(20_000 - THINK_MARGIN_MS);
       }
     }
   });
 
-  it('easy prefers short words', () => {
+  it('easy prefers short words that are easy to answer', () => {
     const s = play(['apple']);
-    const words = new Set(Array.from({ length: 40 }, (_, i) => computerMove(s, dict, 'easy', 15, seeded(i + 1)).word).filter(Boolean));
-    for (const w of words) expect(w!.length).toBeLessThanOrEqual(5);
+    const words = new Set(Array.from({ length: 40 }, (_, i) => computerMove(s, cpu, 'easy', 30, seeded(i + 1)).word));
+    for (const w of words) expect(w!.length).toBeLessThanOrEqual(6);
   });
 
-  it('easy sometimes thinks too long, hard never does', () => {
-    const s = play(['apple']);
-    const easyFails = Array.from({ length: 200 }, (_, i) => computerMove(s, dict, 'easy', 15, seeded(i + 1))).filter((m) => m.word === null).length;
-    expect(easyFails).toBeGreaterThan(0);
-    expect(easyFails).toBeLessThan(60);
-    for (let i = 1; i < 50; i++) expect(computerMove(s, dict, 'hard', 15, seeded(i)).word).not.toBeNull();
+  it('easy likes the lesson’s words', () => {
+    const s = play(['apple']); // needs "e"
+    const words = Array.from({ length: 100 }, (_, i) => computerMove(s, { ...cpu, lesson: ['eagle', 'give up'] }, 'easy', 30, seeded(i + 1)).word);
+    expect(words.filter((w) => w === 'eagle').length).toBeGreaterThan(40);
+    expect(words).not.toContain('give up'); // the computer plays single words only
+  });
+
+  it('falls back to a bigger list when its own has nothing for the letter', () => {
+    const basic = makeDictionary(['apple', 'egg']);
+    const common = makeDictionary(['apple', 'egg', 'gate']);
+    const s = play(['egg']); // needs "g"
+    expect(computerMove(s, { basic, common, full: dict }, 'easy', 20, seeded(1)).word).toBe('gate');
+    const t = play(['egg', 'gate', 'eagle']); // needs "e": only "email", "elk" left, in the full list
+    const w = computerMove(t, { basic, common, full: dict }, 'medium', 20, seeded(1)).word;
+    expect(['email', 'elk']).toContain(w);
   });
 
   it('hard ends on the letter with the fewest answers left', () => {
     // needs "t": ten → n (nap, net used: nothing left) beats tax → x (xenon) and tree → e (many)
     const s = play(['nap', 'pen', 'net']);
-    expect(computerMove(s, dict, 'hard', 15, seeded(3)).word).toBe('ten');
+    expect(computerMove(s, cpu, 'hard', 30, seeded(3)).word).toBe('ten');
     // once xenon is used, tax leaves nothing to answer
     const w = play(['xenon', 'net']);
-    expect(computerMove(w, dict, 'hard', 15, seeded(2)).word).toBe('tax');
+    expect(computerMove(w, cpu, 'hard', 30, seeded(2)).word).toBe('tax');
   });
 
-  it('gives up when nothing is left', () => {
+  it('only gives up when no list has a word left', () => {
     const s = play(['tax', 'xenon', 'nap', 'pen', 'net', 'ten']); // needs "n", none left
-    expect(computerMove(s, dict, 'medium', 10).word).toBeNull();
+    expect(computerMove(s, cpu, 'medium', 20).word).toBeNull();
+  });
+
+  describe('1 000 random turns per level with the real word lists', () => {
+    const read = (f: string) => readFileSync(join(__dirname, `../public/words/${f}`), 'utf8').trim().split(/\r?\n/);
+    const full = makeDictionary(read('en-full.txt'));
+    const lists: ComputerWords = { basic: makeDictionary(read('en-basic.txt')), common: makeDictionary(read('en-common.txt')), full };
+    const rand = seeded(42);
+    const randomWord = () => {
+      const l = 'abcdefghijklmnoprstuwy'[Math.floor(rand() * 22)]!;
+      const words = full.startingWith(l);
+      return words[Math.floor(rand() * words.length)]!;
+    };
+
+    for (const level of ['easy', 'medium', 'hard'] as Difficulty[]) {
+      it(`${level}: never passes while a word is left, always answers 2 s before the clock`, () => {
+        for (let i = 0; i < 1000; i++) {
+          const seconds = SECONDS_CHOICES[i % SECONDS_CHOICES.length]!;
+          // a random game: 1–12 random words played so far
+          let s = newGame();
+          const n = 1 + Math.floor(rand() * 12);
+          for (let k = 0; k < n; k++) {
+            const r = playWord({ ...s, chain: [] }, randomWord(), full);
+            if (r.ok) s = { ...s, chain: [...s.chain, { ...r.entry, by: s.turn }], turn: s.turn === 'A' ? 'B' : 'A', turnNo: s.turnNo + 1 };
+          }
+          const m = computerMove(s, lists, level, seconds, rand);
+          expect(m.word, `turn ${i}`).not.toBeNull();
+          expect(checkWord(s, m.word!, full), `${m.word} after ${s.chain.at(-1)?.word}`).toBeNull();
+          expect(m.thinkMs).toBeLessThan(seconds * 1000 - 2000);
+          expect(m.thinkMs).toBeGreaterThanOrEqual(0);
+        }
+      });
+    }
   });
 });
 
-describe('the bundled word list', () => {
-  const file = readFileSync(join(__dirname, '../public/words/en-common.txt'), 'utf8').trim().split(/\r?\n/);
+describe('seconds per turn (round 10: 20 / 30 / 40)', () => {
+  it('offers 20, 30, 40 with 30 by default', () => {
+    expect([...SECONDS_CHOICES]).toEqual([20, 30, 40]);
+    expect(DEFAULT_SECONDS).toBe(30);
+  });
 
-  it('is a lowercase a–z list of 20–50 thousand words of 3+ letters', () => {
-    expect(file.length).toBeGreaterThan(20_000);
-    expect(file.length).toBeLessThan(50_000);
-    expect(file.every((w) => /^[a-z]{3,}$/.test(w))).toBe(true);
-    expect(new Set(file).size).toBe(file.length);
-    for (const w of ['apple', 'email', 'knife', 'egg']) expect(file).toContain(w);
+  it('an old choice (10, 15) or junk becomes 30; 20 and 40 stay', () => {
+    expect(chainSeconds('10')).toBe(30);
+    expect(chainSeconds(15)).toBe(30);
+    expect(chainSeconds('abc')).toBe(30);
+    expect(chainSeconds(null)).toBe(30);
+    expect(chainSeconds('20')).toBe(20);
+    expect(chainSeconds(40)).toBe(40);
+  });
+
+  it('is remembered on this device', () => {
+    const data: Record<string, string> = { 'wordrain:chain-seconds': '15' };
+    const store = { getItem: (k: string) => data[k] ?? null, setItem: (k: string, v: string) => void (data[k] = v) };
+    expect(loadChainSeconds(store)).toBe(30);
+    saveChainSeconds(store, 40);
+    expect(loadChainSeconds(store)).toBe(40);
+    expect(loadChainSeconds(null)).toBe(30);
+    const broken = { getItem: () => { throw new Error('denied'); } };
+    expect(loadChainSeconds(broken)).toBe(30);
+  });
+});
+
+describe('looking a word up (round 10)', () => {
+  it('found: playable and marked checked; nobody has a single word: it costs a heart', () => {
+    const s = play(['apple']);
+    const verified = new Set<string>();
+    const missing = new Set<string>();
+    expect(afterLookup('Eclipse', 'found', verified, missing)).toBe('play');
+    const r = playWord(s, 'eclipse', dict, new Set(), verified, missing);
+    expect(r.ok && r.entry).toMatchObject({ word: 'eclipse', checked: true });
+
+    expect(afterLookup('eqwzz', 'missing', verified, missing)).toBe('play');
+    const bad = playWord(s, 'eqwzz', dict, new Set(), verified, missing);
+    expect(bad).toMatchObject({ ok: false, reason: 'unknown' });
+    expect(bad.state.hearts.B).toBe(HEARTS - 1);
+  });
+
+  it('a lookup that failed, or a phrase nobody has, costs nothing', () => {
+    const verified = new Set<string>();
+    const missing = new Set<string>();
+    expect(afterLookup('sightseeing', 'error', verified, missing)).toBe('skip');
+    expect(afterLookup('eat lots', 'missing', verified, missing)).toBe('skip');
+    expect(verified.size + missing.size).toBe(0);
+    expect(skippedText('sightseeing', 'error')).toContain('Không mất tim');
+    expect(skippedText('eat lots', 'missing')).toContain('không thấy trong từ điển');
+  });
+
+  it('a word from the list or the lesson is never marked checked', () => {
+    const s = play(['apple']);
+    const r = playWord(s, 'egg', dict);
+    expect(r.ok && r.entry.checked).toBeUndefined();
+  });
+});
+
+describe('the bundled word lists', () => {
+  const read = (f: string) => readFileSync(join(__dirname, `../public/words/${f}`), 'utf8').trim().split(/\r?\n/);
+  const full = read('en-full.txt');
+  const common = read('en-common.txt');
+  const basic = read('en-basic.txt');
+
+  it('are lowercase a–z lists of 3+ letter words without repeats', () => {
+    for (const [name, list, min, max] of [
+      ['full', full, 70_000, 100_000],
+      ['common', common, 30_000, 50_000],
+      ['basic', basic, 8_000, 15_000],
+    ] as const) {
+      expect(list.length, name).toBeGreaterThan(min);
+      expect(list.length, name).toBeLessThan(max);
+      expect(list.every((w) => /^[a-z]{3,}$/.test(w)), name).toBe(true);
+      expect(new Set(list).size, name).toBe(list.length);
+    }
+    for (const w of ['apple', 'email', 'knife', 'egg']) expect(common).toContain(w);
+  });
+
+  it('the full list has US and GB spellings and inflected forms ("sightseeing" was missing before)', () => {
+    const set = new Set(full);
+    for (const w of ['sightseeing', 'colour', 'color', 'favourite', 'favorite', 'organise', 'organize', 'apples', 'played', 'playing', 'cocktail']) expect(set.has(w), w).toBe(true);
+  });
+
+  it("the computer's lists are inside the player's, so its words are always valid", () => {
+    const set = new Set(full);
+    expect(common.filter((w) => !set.has(w))).toEqual([]);
+    expect(basic.filter((w) => !set.has(w))).toEqual([]);
   });
 
   it('ships with its license notice', () => {

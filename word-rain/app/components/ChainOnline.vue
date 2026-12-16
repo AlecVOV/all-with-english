@@ -9,12 +9,13 @@
 import { ROOM_NOT_KEPT } from '../utils/rooms';
 import { serverNow } from '../utils/serverClock';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { lookupWord } from '../utils/dictionary';
+import { verifyWord } from '../utils/dictionary';
 import { browserStore } from '../utils/localStore';
 import { loadProfile } from '../composables/useGameResults';
 import { loadWordList } from '../composables/useWordList';
 import { makeQr, type QrCode } from '../utils/qr';
 import {
+  afterLookup,
   checkWord,
   DEFAULT_SECONDS,
   INVALID_TEXT,
@@ -26,7 +27,10 @@ import {
   rareFinish,
   reconcile,
   rowToState,
+  loadChainSeconds,
+  saveChainSeconds,
   SECONDS_CHOICES,
+  skippedText,
   statePatch,
   timeOut,
   type ChainState,
@@ -54,7 +58,8 @@ const SESSION_KEY = 'wordrain:chain-match';
 const GRACE_MS = 1500;
 
 const name = ref(loadProfile().name);
-const seconds = ref<number>(DEFAULT_SECONDS);
+const seconds = ref<number>(loadChainSeconds(browserStore()));
+watch(seconds, (s) => saveChainSeconds(browserStore(), s));
 const code = ref(typeof route.query.room === 'string' ? route.query.room : '');
 const busy = ref(false);
 const error = ref('');
@@ -75,8 +80,10 @@ const matchRef = ref<HTMLElement | null>(null);
 const checking = ref(false);
 let dict: Dictionary | null = null;
 let lessonSet = new Set<string>();
-/** phrases the dictionary API found on this device (sent with `checked`) */
+/** words and phrases an online dictionary found on this device (sent with `checked`) */
 const verified = new Set<string>();
+/** single words no dictionary has (playing one costs a heart) */
+const missing = new Set<string>();
 const meanings = new Map<string, string>();
 let stop: (() => void) | null = null;
 let clock: ReturnType<typeof setInterval> | null = null;
@@ -102,6 +109,7 @@ async function loadDictionary(wordSetId: string | null | undefined) {
   }
   dict = makeDictionary(list, lessonSet);
   verified.clear();
+  missing.clear();
 }
 
 // ---------- room ----------
@@ -227,22 +235,22 @@ async function submit() {
   const raw = inputRef.value?.commit() ?? typed.value;
   if (!myTurn.value || !state.value || !dict || !row.value || busy.value || checking.value || !raw.trim()) return;
   const word = normalizeWord(raw);
-  // a phrase outside the lesson: this device looks it up once and marks the
-  // move `checked`; the other device trusts that mark (reconcile)
-  if (checkWord(state.value, word, dict, new Set([...lessonSet, ...verified])) === 'unverified') {
+  // not in the word list or the lesson: this device looks it up once and
+  // marks the move `checked`; the other device trusts that mark (reconcile)
+  if (checkWord(state.value, word, dict, new Set([...lessonSet, ...verified]), missing) === 'unverified') {
     checking.value = true;
     notice.value = `Đang kiểm “${word}” trong từ điển…`;
-    const info = await lookupWord(browserStore(), word).catch(() => null);
+    const verdict = await verifyWord(browserStore(), word).catch(() => 'error' as const);
     checking.value = false;
-    if (!info) {
-      notice.value = `“${word}”: ${INVALID_TEXT.unverified} (không thấy trong từ điển, hoặc mất mạng). Không mất tim, thử từ khác nhé.`;
+    if (afterLookup(word, verdict, verified, missing) === 'skip') {
+      notice.value = skippedText(word, verdict);
       return;
     }
-    verified.add(word);
+    notice.value = '';
     if (!myTurn.value) return;
   }
   const s = state.value!;
-  const r = playWord(s, word, dict, lessonSet, verified);
+  const r = playWord(s, word, dict, lessonSet, verified, missing);
   typed.value = '';
   busy.value = true;
   if (!r.ok) {
