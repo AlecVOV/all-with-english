@@ -1,6 +1,6 @@
 # Round 10 — sửa theo feedback (2026-12-16)
 
-Nhánh `feat/round-10` (từ `main` e9ade1b). Chưa push, chưa mở PR. Có đổi **guard backend** (mục 7) → chờ quyết định dựng sandbox.
+Nhánh `feat/round-10` (từ `main` e9ade1b). Có đổi **guard backend** (mục 7), đã thử trên sandbox (cuối file).
 
 ## Kết quả từng mục
 
@@ -12,7 +12,7 @@ Nhánh `feat/round-10` (từ `main` e9ade1b). Chưa push, chưa mở PR. Có đ�
 | 4 | Máy không còn cố ý bỏ lượt; `thinkMs < seconds·1000 − 2000`. Dễ: từ bài học (60 %) hoặc từ ngắn, thông dụng (SCOWL 10–20), không kết thúc x/z/q; Vừa: SCOWL 35 ngẫu nhiên; Khó: như cũ. Cạn danh sách thì lùi sang danh sách lớn hơn. Test 1 000 lượt × 3 mức với danh sách thật: không lượt nào `null`. | `wordChain.ts`, `useWordList.ts` | 663d277 |
 | 5 | Thanh cuộn pixel 14px (nút vuông viền + bóng cứng, rãnh caro, không mũi tên) cho trang và mọi vùng cuộn, chỉ trên màn có chuột; Firefox đổi màu. | `pixel.css` | 463f895 |
 | 6 | Danh sách lớn + tra online 3 nguồn + cache + CSP (chi tiết dưới). | `public/words/*`, `dictionary.ts`, `customHttp.yml` | af602d7, 338983e, 663d277 |
-| 7 | Tiến độ theo tài khoản: tài liệu v3, `mergeProgress`, tự đồng bộ, guard ≤ 100 KB. | `progressSync.ts`, `useProgressSync.ts`, `modelGuard.js`, `backend.ts`, `profile.vue`, `BadgeToast.vue` | b3cc531 (backend), 81e5eed (app) |
+| 7 | Tiến độ theo tài khoản: tài liệu v3, `mergeProgress`, tự đồng bộ, guard ≤ 100 KB. | `progressSync.ts`, `useProgressSync.ts`, `modelGuard.js`, `backend.ts`, `profile.vue`, `BadgeToast.vue` | b3cc531, 0fd9fd0 (backend), 81e5eed (app) |
 
 Ghi chú: mục 3, 4 và phần kiểm từ của mục 6 nằm chung một commit (663d277) vì cùng sửa `wordChain.ts` và hai trang nối từ.
 
@@ -49,6 +49,21 @@ Mọi file chạy được trên runtime APPSYNC_JS thật: `OK` hoặc câu bá
 - App round 9 còn mở trên máy khác: đọc tài liệu v3 vẫn ra đúng profile (trường profile được lặp lại). Nếu bấm "Cập nhật profile lên tài khoản" ở bản cũ thì tài khoản chỉ còn profile; bản mới ở máy khác đồng bộ lại từ dữ liệu trên máy nên không mất gì trên máy.
 - PK online giữa bản cũ và bản mới: bản cũ không tin `checked` cho từ đơn, nên một từ ngoài SCOWL 35 (vd "sightseeing") có thể bị máy cũ bác. Hết khi cả hai tải lại trang.
 
-## Sandbox (chưa dựng — chờ quyết)
+## Sandbox `r10` (2026-12-16, ~25 phút từ dựng tới xoá)
 
-Kịch bản đề xuất (theo `sandbox-run-prompt.md`, email `+gv/+ad/+ed`): một tài khoản đăng nhập ở 2 browser context, mỗi bên streak/huy hiệu khác → sau đồng bộ cả hai thấy bản gộp; `updateUserProfile` > 100 KB bị từ chối; `createUserProfile` với id `quota#…` bị từ chối.
+Theo `sandbox-run-prompt.md`: sao lưu `amplify_outputs.json` thật ra ngoài repo, kiểm pool sandbox ≠ pool thật, tag `sandbox`, `DeletionProtection = INACTIVE` trước mỗi lệnh ghi Cognito; chỉ tạo tài khoản editor `+ed` (không group, mật khẩu cố định, không gửi mail).
+
+| Phép thử | Kết quả |
+|---|---|
+| 1 tài khoản, 2 browser context, mỗi bên streak/huy hiệu/thống kê/theme khác nhau → A đồng bộ, B đồng bộ, A đồng bộ lại | ✅ hai bên giống hệt: streak `{last: 12-16, count: 2, best: 6}`, huy hiệu hợp kèm ngày sớm nhất, `wordsCleared` = 90 (max), `lessonIds` = l1 + l2, theme thống nhất; /profile hiện "✓ Đã đồng bộ lúc …" |
+| Ghi profile của chính mình (create/update) | ✅ được |
+| `updateUserProfile` ~110 KB UTF-8 | ❌ lần 1 lọt → **sửa** (dưới) → ✅ bị chặn "Dữ liệu đồng bộ quá lớn (tối đa 100 KB)"; ~95 KB vẫn ghi được |
+| `createUserProfile` id `quota#<sub>#<giờ>` | ✅ bị chặn (Unauthorized) |
+| `updateUserProfile` id của người khác | ✅ bị chặn |
+| thêm trường lạ (`expiresAt`) | ✅ schema từ chối |
+
+**Lỗi sandbox tìm ra (commit 0fd9fd0):** trên runtime APPSYNC_JS thật, `json.split('')` rồi so từng ký tự với `'\u007f'` chỉ đếm được 981/5 000 chữ "ă" (Node/Vitest đếm đủ nên test cũ xanh), nên guard đo thiếu kích thước. Đổi sang `util.urlEncode`: độ dài trừ 2 × số `%` = đúng số byte UTF-8 (kiểm bằng `evaluate-code`: 8 023 byte qua, 10 023 byte bị chặn khi hạ ngưỡng còn 9 000), rồi deploy lại sandbox và thử lại.
+
+**Lỗi có từ trước (chưa sửa, chờ quyết):** `itemsBytes` trong các resolver bài học (`amplify/data/lessons/*.js`, audit D1) đếm cùng kiểu nên cũng đo thiếu với tiếng Việt. App đo đúng trong trình duyệt nên học sinh dùng web không vượt được 150 KB; chỉ người gọi API trực tiếp mới lọt, và DynamoDB vẫn chặn cứng ở 400 KB/dòng. Sửa giống hệt (dùng `util.urlEncode`) nếu muốn.
+
+Dọn dẹp: đã xoá user thử, `ampx sandbox delete --identifier r10`, trả `amplify_outputs.json` về bản thật (URL + pool khớp), `list-stacks` lọc `sandbox` → `[]`, xoá file tạm; không có địa chỉ email nào trong các commit (đã grep).
