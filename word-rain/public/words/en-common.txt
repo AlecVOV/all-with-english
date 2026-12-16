@@ -1791,7 +1791,6 @@ assertion
 assertions
 assertive
 asserts
-asses
 assess
 assessed
 assesses
@@ -3498,7 +3497,6 @@ bonus
 bonuses
 bony
 boo
-booby
 booed
 booing
 book
@@ -4090,8 +4088,6 @@ buffoons
 buffs
 bug
 bugged
-bugger
-buggers
 buggier
 buggies
 buggiest
@@ -12377,8 +12373,6 @@ faded
 fades
 fading
 fads
-fagot
-fagots
 fail
 failed
 failing
@@ -16264,7 +16258,6 @@ hodgepodge
 hodgepodges
 hoed
 hoeing
-hoes
 hog
 hogged
 hogging
@@ -26058,7 +26051,6 @@ priced
 priceless
 prices
 pricing
-prick
 pricked
 pricking
 prickle
@@ -26068,7 +26060,6 @@ pricklier
 prickliest
 prickling
 prickly
-pricks
 pride
 prided
 prides
@@ -26824,8 +26815,6 @@ pushy
 puss
 pusses
 pussier
-pussies
-pussiest
 put
 putative
 putrid
@@ -27272,9 +27261,6 @@ rapidest
 rapidity
 rapidly
 rapids
-raping
-rapist
-rapists
 rapped
 rapping
 rapport
@@ -31184,7 +31170,6 @@ slacker
 slackest
 slacking
 slacks
-slag
 slain
 slake
 slaked
