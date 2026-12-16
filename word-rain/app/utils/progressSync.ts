@@ -64,9 +64,9 @@ const PROFILE_KEY = 'wordrain:student';
 /** A key that goes to the account: the backup's keys, minus this device's sync notes. */
 export const isProgressKey = (k: string) => isBackupKey(k) && k !== SYNC_META_KEY;
 
-/** Upper bound of the UTF-8 size of a JSON text: length + 2 per non-ASCII character (the guard counts the same way). */
+/** Upper bound of the UTF-8 size of a JSON text: length + 2 per non-ASCII character (the guard counts the exact UTF-8 size, never more). */
 export function progressBytes(json: string): number {
-  // per UTF-16 unit, exactly like the guard (an emoji counts 6, a little more than its 4 bytes)
+  // per UTF-16 unit: 3 for each (a Vietnamese letter is 2 bytes, an emoji 4 for 6 counted), so never less than the guard
   const wide = json.split('').filter((c) => c > '\u007f').length;
   return json.length + 2 * wide;
 }

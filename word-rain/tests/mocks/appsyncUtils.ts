@@ -18,6 +18,8 @@ export const util = {
     throw new AppSyncError('Unauthorized', 'Unauthorized');
   },
   autoId: () => `rev-${++ids}`,
+  /** like AppSync's: application/x-www-form-urlencoded (each UTF-8 byte outside a–z0–9 and a few marks as %XX) */
+  urlEncode: (s: string) => encodeURIComponent(s).replace(/%20/g, '+'),
   time: {
     nowISO8601: () => NOW_ISO,
     nowEpochSeconds: () => Math.floor(Date.parse(NOW_ISO) / 1000),

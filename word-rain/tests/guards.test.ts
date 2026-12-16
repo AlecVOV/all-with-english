@@ -194,10 +194,11 @@ describe('modelGuard: progress on an account (round 10, UserProfile)', () => {
     expect(run('updateUserProfile', { input: { id: 'u1', profile: null } }, user)).toThrow(/Profile/);
   });
 
-  it('refuses a profile over 100 KB, counting Vietnamese letters as 3 bytes', () => {
+  it('refuses a profile over 100 KB of UTF-8 (a Vietnamese letter is 2 bytes)', () => {
     const big = { ...progress, data: { 'wordrain:history': 'x'.repeat(100_001) } };
     expect(run('updateUserProfile', { input: { id: 'u1', profile: big } }, user)).toThrow(/quá lớn/);
-    const vi = { ...progress, data: { 'wordrain:student': 'ă'.repeat(34_000) } }; // ~34 000 characters, ~102 000 bytes
+    // the round 10 sandbox: 35 000 "ă" (~105 KB) got through the old count
+    const vi = { ...progress, data: { 'wordrain:student': 'ă'.repeat(50_100) } };
     expect(run('updateUserProfile', { input: { id: 'u1', profile: vi } }, user)).toThrow(/quá lớn/);
     const ok = { ...progress, data: { 'wordrain:history': 'x'.repeat(90_000) } };
     expect(run('updateUserProfile', { input: { id: 'u1', profile: ok } }, user)).not.toThrow();

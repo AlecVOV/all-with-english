@@ -30,9 +30,8 @@
  * Round 10, the progress saved on an account (UserProfile, user pool callers):
  * one row per account (id = the caller's sub, so never one of the
  * "quota#<sub>#<hour>" rows the lesson resolvers keep in the same table),
- * only id/profile/owner, and the profile JSON at most PROFILE_MAX_BYTES
- * (as progressBytes in app/utils/progressSync.ts: JSON length + 2 per
- * non-ASCII character, an upper bound of its UTF-8 size).
+ * only id/profile/owner, and the profile JSON at most PROFILE_MAX_BYTES of
+ * UTF-8 (the app's progressBytes counts a little more, so it trims first).
  */
 import { util } from '@aws-appsync/utils';
 
@@ -230,12 +229,18 @@ function isAdmin(ctx) {
   return groups.indexOf('admins') >= 0;
 }
 
-/** Upper bound of the profile's UTF-8 size (AppSync hands AWSJSON over parsed; a string is measured as it is). */
+/**
+ * The profile's UTF-8 size (AppSync hands AWSJSON over parsed; a string is
+ * measured as it is). URL-encoding writes each byte outside a few ASCII
+ * characters as %XX: the length minus 2 per % is the byte count. (Comparing
+ * characters with '\u007f' after split('') undercounts in APPSYNC_JS: the
+ * round 10 sandbox let ~108 KB through; charCodeAt and regex literals are
+ * not allowed.)
+ */
 function profileBytes(p) {
   const json = typeof p === 'string' ? p : JSON.stringify(p);
-  // APPSYNC_JS has no regex literals: count the non-ASCII characters by comparison
-  const wide = json.split('').filter((c) => c > '\u007f').length;
-  return json.length + 2 * wide;
+  const encoded = util.urlEncode(json);
+  return encoded.length - 2 * (encoded.split('%').length - 1);
 }
 
 /** (round 10) the account's own progress row: its id is the caller's sub, a bounded profile */
