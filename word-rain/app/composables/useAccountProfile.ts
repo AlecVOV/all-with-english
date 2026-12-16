@@ -5,10 +5,11 @@ import { graphqlErrorMessage } from './useWordSets';
 import { parseProfile, type StudentProfile } from '../utils/profile';
 
 /**
- * Profile on an account (round 8, note Ω in resource.ts): the device profile
- * (version 2, utils/profile.ts) saved for the signed-in user, to pull it on
- * another device; and one ClassMember row per class, so each class's teacher
- * sees which students have an account. Only the owner reads their profile.
+ * Progress on an account (round 8, note Ω in resource.ts; round 10: the
+ * whole progress, utils/progressSync.ts): one UserProfile row per user
+ * (id = sub), read and written only by its owner, plus one ClassMember row
+ * per class, so each class's teacher sees which students have an account.
+ * The sync itself (when, merging, retries) is useProgressSync.
  */
 const client = generateClient<Schema>();
 
@@ -44,8 +45,9 @@ export interface ClassMemberRow {
   owner?: string | null;
 }
 
-export interface RemoteProfile {
-  profile: StudentProfile;
+/** The account's row as stored: `raw` is the profile JSON (any version, utils/progressSync parseProgress). */
+export interface RemoteRow {
+  raw: unknown;
   updatedAt: string | null;
 }
 
@@ -56,11 +58,6 @@ async function call<T>(query: string, variables: object, auth: object): Promise<
   } catch (e) {
     throw new Error(graphqlErrorMessage(e));
   }
-}
-
-/** Two profiles hold the same things (key order and parsing quirks aside). */
-export function sameProfile(a: StudentProfile, b: StudentProfile): boolean {
-  return JSON.stringify(parseProfile(a)) === JSON.stringify(parseProfile(b));
 }
 
 /** The member rows a profile should have: one per class (id = class + user, so saving twice updates it). */
@@ -77,8 +74,8 @@ export function useAccountProfile() {
     return { auth, sub };
   }
 
-  /** The profile saved on the account, or null. */
-  async function load(): Promise<RemoteProfile | null> {
+  /** The row saved on the account (raw JSON, parsed if AppSync sent a string), or null. */
+  async function loadRow(): Promise<RemoteRow | null> {
     const { auth, sub } = await account();
     const data = await call<{ getUserProfile: { profile: unknown; updatedAt?: string | null } | null }>(GET, { id: sub }, auth);
     const row = data.getUserProfile;
@@ -88,18 +85,24 @@ export function useAccountProfile() {
       try {
         raw = JSON.parse(raw);
       } catch {
-        raw = null;
+        // left as text: parseProgress calls it broken
       }
     }
-    return { profile: parseProfile(raw), updatedAt: row.updatedAt ?? null };
+    return { raw, updatedAt: row.updatedAt ?? null };
   }
 
-  /** Save the device profile on the account, and the "has an account" rows of its classes. */
-  async function save(profile: StudentProfile, exists: boolean) {
+  /** Write the account's document (create the row the first time). Returns the row's updatedAt. */
+  async function saveRow(doc: unknown, exists: boolean): Promise<string | null> {
     const { auth, sub } = await account();
-    const input = { id: sub, profile: JSON.stringify(profile) };
-    await call(exists ? UPDATE : CREATE, { input }, auth);
-    await syncMembers(profile, sub, auth);
+    const input = { id: sub, profile: JSON.stringify(doc) };
+    const data = await call<Record<string, { updatedAt?: string | null } | null>>(exists ? UPDATE : CREATE, { input }, auth);
+    return data[exists ? 'updateUserProfile' : 'createUserProfile']?.updatedAt ?? null;
+  }
+
+  /** The "has an account" rows of the profile's classes (after they changed). */
+  async function saveMembers(profile: StudentProfile) {
+    const { auth, sub } = await account();
+    await syncMembers(parseProfile(profile), sub, auth);
   }
 
   async function syncMembers(profile: StudentProfile, sub: string, auth: object) {
@@ -130,5 +133,5 @@ export function useAccountProfile() {
     return out;
   }
 
-  return { load, save, listMembers };
+  return { loadRow, saveRow, saveMembers, listMembers };
 }

@@ -82,3 +82,13 @@ if (hasWindow) {
 export function useSettings() {
   return { soundOn, fxOn, speakOn, musicOn, volume };
 }
+
+/** Read the settings again (the account sync just wrote other values on this device). */
+export function reloadSettings() {
+  if (!hasWindow) return;
+  soundOn.value = load(SOUND_KEY, true);
+  fxOn.value = load(FX_KEY, true);
+  speakOn.value = load(SPEAK_KEY, true);
+  musicOn.value = load(MUSIC_KEY, true);
+  volume.value = loadVolume();
+}

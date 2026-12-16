@@ -15,7 +15,8 @@ export const BACKUP_VERSION = 1;
 export const BACKUP_MAX_BYTES = 2_000_000;
 
 const PREFIX = 'wordrain:';
-const SKIP = ['wordrain:offline:', 'wordrain:dict', 'wordrain:folders'];
+/** caches, and this device's account-sync notes (utils/progressSync.ts) */
+const SKIP = ['wordrain:offline:', 'wordrain:dict', 'wordrain:folders', 'wordrain:sync'];
 
 export interface KeyStore {
   readonly length: number;
