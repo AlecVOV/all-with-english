@@ -41,7 +41,7 @@ describe('dictionary: part of speech for the review table', () => {
   });
 
   it('looks again for a word cached before parts of speech were kept', async () => {
-    const data: Record<string, string> = { 'wordrain:dict': JSON.stringify({ 'give up': { ipa: null, audio: null, definition: 'x', example: null } }) };
+    const data: Record<string, string> = { 'wordrain:dict:v2': JSON.stringify({ 'give up': { ipa: null, audio: null, definition: 'x', example: null } }) };
     const store = { getItem: (k: string) => data[k] ?? null, setItem: (k: string, v: string) => void (data[k] = v), removeItem: (k: string) => void delete data[k] };
     let calls = 0;
     const fetcher = (async () => {

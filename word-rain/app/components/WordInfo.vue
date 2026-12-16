@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** IPA, recorded pronunciation and an example for a word (dictionaryapi.dev, cached). */
+/** IPA, recorded pronunciation and an example for a word (dictionaryapi.dev, then Wiktionary / Datamuse for a definition; cached). */
 import { onBeforeUnmount, ref, watch } from 'vue';
 import { lookupWord, type WordInfo } from '../utils/dictionary';
 import { browserStore } from '../utils/localStore';
