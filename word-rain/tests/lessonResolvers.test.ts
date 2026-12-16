@@ -203,7 +203,7 @@ describe('lesson size (audit D1): refused with a clear message, before DynamoDB 
     expect(() => save.request(c)).toThrow(/quá dài để lưu/);
   });
 
-  it('counts non-ASCII characters exactly like the app (itemsBytes), without regex (APPSYNC_JS has none)', async () => {
+  it('counts a list of 3-byte Vietnamese letters like the app (itemsBytes), without regex (APPSYNC_JS has none)', async () => {
     const { itemsBytes } = await import('../app/utils/lessonDiff');
     // ~100 KB of JSON characters: under the limit as plain length, over it once each "ệ" counts 3 bytes
     const viet = Array.from({ length: 500 }, (_, i) => ({ id: `w${i}`, term: `w${i}`, meaning: 'ệ'.repeat(180) }));
@@ -211,6 +211,19 @@ describe('lesson size (audit D1): refused with a clear message, before DynamoDB 
     expect(JSON.stringify(viet).length).toBeLessThan(150_000);
     expect(bytes).toBeGreaterThan(150_000);
     expect(() => create.request(ctx({ id: 'L9', title: 'T', items: viet }, editor))).toThrow(`khoảng ${Math.ceil(bytes / 1000)} KB`);
+  });
+
+  it('measures the real UTF-8 size: "ệ" is 3 bytes, "ă" 2 (round 10: comparing characters undercounted on AppSync)', () => {
+    const list = (ch: string, words: number, n: number) => Array.from({ length: words }, (_, i) => ({ id: `w${i}`, term: `w${i}`, meaning: ch.repeat(n) }));
+    const utf8 = (items: unknown) => Buffer.byteLength(JSON.stringify(items));
+    // 2-byte letters: about 145 KB real, the app's estimate (3 per letter) says ~217 KB, so the app refuses first; the server lets it through
+    const twoByte = list('ă', 460, 140);
+    expect(utf8(twoByte)).toBeLessThan(150_000);
+    expect(create.request(ctx({ id: 'L9', title: 'T', items: twoByte }, editor)).operation).toBe('TransactWriteItems');
+    // 3-byte letters, 155 KB real: refused, with the real size in the message
+    const threeByte = list('ệ', 380, 130);
+    expect(utf8(threeByte)).toBeGreaterThan(150_000);
+    expect(() => create.request(ctx({ id: 'L9', title: 'T', items: threeByte }, editor))).toThrow(`khoảng ${Math.ceil(utf8(threeByte) / 1000)} KB`);
   });
 
   it('saveLesson refuses when the old and new lists together would not fit the revision', () => {

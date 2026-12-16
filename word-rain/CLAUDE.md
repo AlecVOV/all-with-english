@@ -142,7 +142,7 @@ Luồng sử dụng chính:
 > - **Phòng chơi hết hạn**: `Battle`, `BattlePlayer`, `ChainMatch` có `expiresAt` (giây epoch, `utils/rooms.ts`, +2 ngày) + DynamoDB TTL (`backend.ts`). Model phòng mới thì làm giống vậy.
 > - **Watcher dừng khi `ended`**: `watchBattle`/`watchMatch` tự dừng; `watchPlayers(...).settle()` đọc lần cuối sau `SETTLE_MS` rồi dừng.
 > - **Xoá bài = xoá mềm** (`deleteLesson`, `status: "deleted"`, revision "delete"); khôi phục bằng `restoreLesson`. `lessonStatus()` có `deleted`; danh sách chờ duyệt dùng `isInReview`, không dùng `!isApproved`. `getWordSetWithWords` coi bài đã xoá là không tìm thấy, trừ `{ withDeleted: true }` (lịch sử, tiến độ).
-> - **Kích thước bài**: danh sách từ ≤ 150 KB (`LESSON_MAX_BYTES`, `itemsBytes` ở app; `MAX_ITEMS_BYTES` lặp lại trong từng resolver), revision ≤ 360 KB.
+> - **Kích thước bài**: danh sách từ ≤ 150 KB (`LESSON_MAX_BYTES`, `itemsBytes` ở app ước lượng dư; `MAX_ITEMS_BYTES` lặp lại trong từng resolver, đo đúng byte UTF-8 bằng `util.urlEncode` từ round 10), revision ≤ 360 KB.
 > - `readJson(store, key, fallback)` trả `fallback` khi giá trị lưu sai kiểu so với `fallback` (mảng/đối tượng/kiểu nguyên thuỷ); `fallback` null thì nhận mọi giá trị.
 
 > **Cập nhật audit đợt 2 (2026-12):**
