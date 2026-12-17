@@ -320,7 +320,7 @@ defineExpose({ setSubmitting: (v: boolean) => (submitting.value = v), setError: 
   border-bottom: 1px solid var(--color-border-dim);
   text-align: left;
   vertical-align: top;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .preview-table th {
   color: var(--color-text-muted);

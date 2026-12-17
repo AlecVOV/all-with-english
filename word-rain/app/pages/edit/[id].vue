@@ -239,7 +239,7 @@ async function handleSubmit(title: string, words: WordInput[], folderId: string 
   border-bottom: 1px solid var(--color-border-dim);
   text-align: left;
   vertical-align: top;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .split-table th {
   color: var(--color-text-muted);
