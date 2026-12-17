@@ -141,3 +141,30 @@ describe('splitPosFromMeaning ("Tách loại từ")', () => {
     expect(splitPosFromMeaning('(n)')).toBeNull(); // nothing would be left of the meaning
   });
 });
+
+describe('files: .csv from Excel, file names', async () => {
+  const { parseCsvWords, parseWordFile, wordFileName } = await import('../app/utils/wordLine');
+
+  it('reads term, part of speech, meaning with a header, quotes and either separator', () => {
+    const csv = 'Term,Type,Meaning\r\nbeauty,noun,vẻ đẹp\r\n"give up",phr v,"từ bỏ, bỏ cuộc"\r\nrun,,chạy\r\n';
+    expect(parseCsvWords(csv)).toEqual([
+      { term: 'beauty', pos: 'noun', meaning: 'vẻ đẹp' },
+      { term: 'give up', pos: 'phrasal verb', meaning: 'từ bỏ, bỏ cuộc' },
+      { term: 'run', pos: null, meaning: 'chạy' },
+    ]);
+    expect(parseCsvWords('apple;(n) quả táo\nhappy;vui')).toEqual([
+      { term: 'apple', pos: 'noun', meaning: 'quả táo' },
+      { term: 'happy', pos: null, meaning: 'vui' },
+    ]);
+  });
+
+  it('a .txt goes through the line parser, a .csv through the CSV one', () => {
+    expect(parseWordFile('Unit1.TXT', 'beauty - noun - vẻ đẹp')).toEqual([{ term: 'beauty', pos: 'noun', meaning: 'vẻ đẹp' }]);
+    expect(parseWordFile('list.csv', 'beauty,noun,vẻ đẹp')).toEqual([{ term: 'beauty', pos: 'noun', meaning: 'vẻ đẹp' }]);
+  });
+
+  it('names the download after the lesson, ASCII only', () => {
+    expect(wordFileName('Unit 1 – Gia đình & Bạn bè')).toBe('unit-1-gia-dinh-ban-be.txt');
+    expect(wordFileName('!!!')).toBe('bai-hoc.txt');
+  });
+});

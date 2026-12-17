@@ -252,7 +252,7 @@ describe('the computer', () => {
           expect(m.thinkMs).toBeLessThan(seconds * 1000 - 2000);
           expect(m.thinkMs).toBeGreaterThanOrEqual(0);
         }
-      });
+      }, 20_000); // ~3 s alone, slower when every test file runs at once
     }
   });
 });

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { posShort } from '../utils/wordLine';
 /**
  * A lesson's words, marked against an earlier version: new words, removed
  * words (struck through) and changed ones (old → new). Without `before`,
@@ -51,6 +52,8 @@ const counts = computed(() => ({
         <span class="term">
           <s v-if="r.before && r.before.term !== r.after.term" class="old">{{ r.before.term }}</s>
           {{ r.after.term }}
+          <s v-if="r.before && posShort(r.before.pos) && posShort(r.before.pos) !== posShort(r.after.pos)" class="old pos-tag">{{ posShort(r.before.pos) }}</s>
+          <span v-if="r.after.pos" class="pos-tag">{{ posShort(r.after.pos) }}</span>
         </span>
         <span class="meaning">
           <s v-if="r.before && r.before.meaning !== r.after.meaning" class="old">{{ r.before.meaning }}</s>
@@ -123,5 +126,16 @@ const counts = computed(() => ({
 .mark {
   text-align: center;
   color: var(--color-text-muted);
+}
+/* part of speech, round 11 */
+.pos-tag {
+  display: inline-block;
+  margin-left: var(--sp-1);
+  color: var(--color-info);
+  font-family: var(--font-pixel);
+  font-size: var(--fs-sm);
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
 }
 </style>

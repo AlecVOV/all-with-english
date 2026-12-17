@@ -2,7 +2,7 @@
 /** A word from the chain: its lesson meaning (if any), pronunciation and an example. */
 import { nextTick, ref, watch } from 'vue';
 
-const props = defineProps<{ word: string | null; meaning?: string | null }>();
+const props = defineProps<{ word: string | null; meaning?: string | null; pos?: string | null }>();
 const emit = defineEmits<{ close: [] }>();
 const dialog = ref<HTMLDialogElement | null>(null);
 
@@ -21,7 +21,7 @@ watch(
     <template v-if="word">
       <h2 id="wd-title" v-fit-text="{ min: 12 }" class="title font-arcade">{{ word }}</h2>
       <p v-if="meaning" class="meaning">{{ meaning }}</p>
-      <WordInfo :term="word" />
+      <WordInfo :term="word" :pos="pos" />
       <PixelButton class="close" @click="emit('close')">Đóng</PixelButton>
     </template>
   </dialog>

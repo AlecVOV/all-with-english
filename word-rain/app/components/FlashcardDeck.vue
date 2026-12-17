@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { posShort } from '../utils/wordLine';
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 
 interface Card {
   id: string;
   term: string;
   meaning: string;
+  pos?: string | null;
 }
 
 const props = defineProps<{
@@ -123,6 +125,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
         <div class="card-face front" :aria-hidden="flipped">
           <span class="corner font-arcade" aria-hidden="true">EN</span>
           <span v-fit-text="{ min: 20 }" class="card-text">{{ current?.term }}</span>
+          <span v-if="current?.pos" class="pos-tag card-pos">{{ posShort(current.pos) }}</span>
           <span class="corner bottom font-arcade" aria-hidden="true">EN</span>
         </div>
         <div class="card-face back" :aria-hidden="!flipped">
@@ -132,7 +135,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
         </div>
       </div>
     </div>
-    <WordInfo v-if="current" :term="current.term" />
+    <WordInfo v-if="current" :term="current.term" :pos="current.pos" />
 
     <template v-if="grading">
       <div v-if="flipped" class="controls grade" role="group" aria-label="Tự chấm">
@@ -260,5 +263,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
   .keys {
     display: none;
   }
+}
+/* part of speech, round 11 */
+.pos-tag {
+  display: inline-block;
+  margin-left: var(--sp-1);
+  color: var(--color-info);
+  font-family: var(--font-pixel);
+  font-size: var(--fs-sm);
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+}
+.card-pos {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-md);
 }
 </style>

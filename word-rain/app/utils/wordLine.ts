@@ -171,3 +171,71 @@ export function splitPosFromMeaning(meaning: string): { pos: Pos; meaning: strin
   const lead = leadingPos(meaning.trim());
   return lead && lead.rest ? { pos: lead.pos, meaning: lead.rest } : null;
 }
+
+/** One CSV row → its fields (commas or semicolons; double quotes may wrap a field, "" is a quote). */
+function csvFields(row: string, sep: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let quoted = false;
+  for (let i = 0; i < row.length; i += 1) {
+    const c = row[i]!;
+    if (quoted) {
+      if (c === '"' && row[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else if (c === '"') quoted = false;
+      else cur += c;
+    } else if (c === '"' && !cur.trim()) quoted = true;
+    else if (c === sep) {
+      out.push(cur.trim());
+      cur = '';
+    } else cur += c;
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+/**
+ * A .csv saved from Excel or Google Sheets: term, part of speech, meaning
+ * (or term, meaning). The separator is whichever of ; and , the first row
+ * has more of. A header row ("term", "từ"…) is skipped.
+ */
+export function parseCsvWords(text: string): WordLine[] {
+  const rows = text.replace(/^﻿/, '').split(/\r?\n/).filter((r) => r.trim());
+  if (!rows.length) return [];
+  const first = rows[0]!;
+  const sep = (first.match(/;/g)?.length ?? 0) > (first.match(/,/g)?.length ?? 0) ? ';' : ',';
+  const out: WordLine[] = [];
+  rows.forEach((row, i) => {
+    const f = csvFields(row, sep).map((x) => x.normalize('NFC'));
+    if (i === 0 && /^(term|word|từ|tu|từ vựng|vocabulary)$/i.test(f[0] ?? '')) return;
+    if (!f[0]) return;
+    if (f.length >= 3) {
+      const pos = normalizePos(f[1]) ?? (f[1] ? f[1] : null);
+      out.push({ term: f[0], pos: pos && pos !== '-' ? pos : null, meaning: f.slice(2).join(sep === ',' ? ', ' : '; ').trim() });
+    } else {
+      const parsed = parseWordLine(`${f[0]} - ${f[1] ?? ''}`);
+      out.push(parsed ?? { term: f[0], pos: null, meaning: f[1] ?? '' });
+    }
+  });
+  return out;
+}
+
+/** A file's words: .csv by its name, anything else as lines. */
+export function parseWordFile(name: string, text: string): WordLine[] {
+  return /\.csv$/i.test(name) ? parseCsvWords(text) : parseWordLines(text);
+}
+
+/** "Unit 1 – Family" → "unit-1-family.txt" (ASCII only, for every phone's file app). */
+export function wordFileName(title: string): string {
+  const slug = title
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return `${slug || 'bai-hoc'}.txt`;
+}

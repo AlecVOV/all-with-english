@@ -135,7 +135,7 @@ async function create() {
     const { wordSet, words } = await getWordSetWithWords(form.value.wordSetId);
     if (!words.length) throw new Error('Bài này chưa có từ nào.');
     const id = newRecordId();
-    const plain = words.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning }));
+    const plain = words.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning, pos: w.pos ?? null }));
     const kinds = form.value.mix ? usableKinds.value : form.value.kinds.filter((k) => usableKinds.value.includes(k));
     if (!kinds.length) throw new Error('Chọn ít nhất một kiểu câu hỏi.');
     const made = await makeQuestions(plain, form.value.count, id, { kinds });

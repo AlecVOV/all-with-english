@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue';
 import type { WordInput } from '../composables/useWordSets';
 import { sortFolders, UNFILED_LABEL, type FolderLike } from '../utils/folders';
+import { normalizePos, parseWordFile, parseWordLines, POS_LIST, POS_MAX, posShort } from '../utils/wordLine';
 
 const props = withDefaults(
   defineProps<{
@@ -30,17 +31,23 @@ const sortedFolders = computed(() => sortFolders(props.folders));
 const folderId = ref(props.initialFolderId ?? '');
 
 const title = ref(props.initialTitle);
-const bulkText = ref(
-  props.initialWords.map((w) => `${w.term} - ${w.meaning}`).join('\n')
-);
+/**
+ * A word as a line of the quick entry: "term - pos - meaning"; without a
+ * part of speech "term - - meaning", so an old meaning such as "(n) quả táo"
+ * stays as it is (only "Tách loại từ" moves it, on purpose).
+ */
+const toLine = (w: WordInput) => (w.pos ? `${w.term} - ${w.pos} - ${w.meaning}` : `${w.term} - - ${w.meaning}`);
+const bulkText = ref(props.initialWords.map(toLine).join('\n'));
 // Each manual row carries its own key so v-for keeps inputs attached to the
 // right row when one in the middle is removed (an index key would shift them).
-interface ManualRow extends WordInput {
+interface ManualRow extends Omit<WordInput, 'pos'> {
   key: number;
+  /** typed or picked (a datalist of the standard names); '' = none */
+  pos: string;
 }
 let nextRowKey = 0;
-function makeRow(w: WordInput = { term: '', meaning: '' }): ManualRow {
-  return { key: nextRowKey++, term: w.term, meaning: w.meaning };
+function makeRow(w: WordInput = { term: '', meaning: '', pos: null }): ManualRow {
+  return { key: nextRowKey++, term: w.term, meaning: w.meaning, pos: w.pos ?? '' };
 }
 
 const manualWords = ref<ManualRow[]>(
@@ -50,29 +57,33 @@ const mode = ref<'bulk' | 'manual'>('bulk');
 const error = ref('');
 const submitting = ref(false);
 
-// Only treat "-"/"|" as the term/meaning separator when it has whitespace on
-// both sides ("term - meaning"), so a hyphenated word like "hand-craft" (no
-// surrounding spaces) stays intact instead of being split mid-word. Splits at
-// just the first such separator so the meaning can itself contain " - ".
-const SEPARATOR = /\s+[-|]\s+/;
+// one format everywhere (utils/wordLine.ts): "term - pos - meaning", older "term - meaning" too
+const bulkPreview = computed<WordInput[]>(() => parseWordLines(bulkText.value));
+/** a part of speech we do not recognise (still saved as written) */
+const unknownPos = (pos: string | null | undefined) => !!pos && !normalizePos(pos);
+const missingPos = computed(() => bulkPreview.value.filter((w) => w.term && (!w.pos || unknownPos(w.pos))).length);
 
-function parseBulkText(text: string): WordInput[] {
-  return text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const match = line.match(SEPARATOR);
-      if (!match || match.index === undefined) {
-        return { term: line, meaning: '' };
-      }
-      const term = line.slice(0, match.index).trim();
-      const meaning = line.slice(match.index + match[0].length).trim();
-      return { term, meaning };
-    });
+// ---------- import a .txt / .csv file (same parser) ----------
+const fileMsg = ref('');
+async function importFile(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  if (file.size > 1_000_000) {
+    fileMsg.value = 'File quá lớn (tối đa 1 MB).';
+    return;
+  }
+  const words = parseWordFile(file.name, await file.text());
+  if (!words.length) {
+    fileMsg.value = `Không đọc được từ nào trong “${file.name}”.`;
+    return;
+  }
+  const lines = words.map((w) => toLine({ term: w.term, meaning: w.meaning, pos: w.pos }));
+  bulkText.value = [bulkText.value.trim(), ...lines].filter(Boolean).join('\n');
+  mode.value = 'bulk';
+  fileMsg.value = `Đã thêm ${words.length} từ từ “${file.name}”. Xem lại bảng bên dưới rồi lưu.`;
 }
-
-const bulkPreview = computed(() => parseBulkText(bulkText.value));
 
 function addManualRow() {
   manualWords.value.push(makeRow());
@@ -97,10 +108,15 @@ function validate(words: WordInput[]): string | null {
 
 function handleSubmit() {
   error.value = '';
-  const words = (mode.value === 'bulk' ? bulkPreview.value : manualWords.value).map((w) => ({
-    term: w.term.trim(),
-    meaning: w.meaning.trim(),
-  }));
+  const words = (mode.value === 'bulk' ? bulkPreview.value : manualWords.value).map((w) => {
+    const raw = (w.pos ?? '').trim();
+    return { term: w.term.trim(), meaning: w.meaning.trim(), pos: raw ? (normalizePos(raw) ?? raw) : null };
+  });
+  const longPos = words.find((w) => w.pos && w.pos.length > POS_MAX);
+  if (longPos) {
+    error.value = `Loại từ của “${longPos.term}” quá dài (tối đa ${POS_MAX} ký tự).`;
+    return;
+  }
 
   const validationError = validate(words);
   if (validationError) {
@@ -140,24 +156,55 @@ defineExpose({ setSubmitting: (v: boolean) => (submitting.value = v), setError: 
           multiline
           readable
           :rows="10"
-          label="Mỗi dòng 1 từ: “từ - nghĩa” hoặc “từ | nghĩa”"
-          placeholder="apple - quả táo&#10;banana - quả chuối"
+          label="Mỗi dòng 1 từ: “từ - loại từ - nghĩa” (loại từ có thể bỏ trống)"
+          placeholder="beauty - noun - vẻ đẹp&#10;beautiful - adjective - đẹp&#10;give up - phrasal verb - từ bỏ&#10;apple - - quả táo"
           spellcheck="false"
           autocapitalize="off"
         />
+        <p class="hint">
+          Loại từ: noun, verb, adjective, adverb, phrasal verb, phrase… (viết tắt n, v, adj, adv hoặc “danh từ”, “tính từ” cũng được).
+          Dòng cũ “từ - nghĩa” vẫn dùng được; “apple - (n) quả táo” sẽ được tách loại từ. Dán từ Excel (3 cột) cũng được.
+        </p>
         <p class="preview" aria-live="polite">
           Xem trước: <span class="font-arcade count">{{ bulkPreview.filter((w) => w.term).length }}</span> từ
+          <template v-if="missingPos"> · <span class="warn-text">{{ missingPos }} dòng chưa có loại từ (hoặc không nhận ra), vẫn lưu được</span></template>
         </p>
+        <div v-if="bulkPreview.length" class="preview-wrap">
+          <table class="preview-table">
+            <thead>
+              <tr><th scope="col">Từ</th><th scope="col">Loại</th><th scope="col">Nghĩa</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="(w, i) in bulkPreview" :key="i" :class="{ warn: w.term && (!w.pos || unknownPos(w.pos)) }">
+                <td class="t">{{ w.term }}</td>
+                <td class="p">{{ w.pos ? (normalizePos(w.pos) ? `${w.pos} ${posShort(w.pos)}` : `${w.pos} ?`) : '—' }}</td>
+                <td>{{ w.meaning || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div v-else class="manual-mode">
         <div v-for="(w, i) in manualWords" :key="w.key" class="manual-row">
           <span class="row-no font-arcade" aria-hidden="true">{{ String(i + 1).padStart(2, '0') }}</span>
           <PixelInput v-model="w.term" readable placeholder="Từ" :aria-label="`Từ số ${i + 1}`" autocapitalize="off" />
+          <PixelInput v-model="w.pos" readable placeholder="Loại từ" list="pos-options" :aria-label="`Loại từ số ${i + 1}`" autocapitalize="off" autocomplete="off" />
           <PixelInput v-model="w.meaning" readable placeholder="Nghĩa" :aria-label="`Nghĩa số ${i + 1}`" />
           <button type="button" class="remove-btn" :aria-label="`Xoá dòng ${i + 1}`" @click="removeManualRow(i)">✕</button>
         </div>
         <PixelButton size="sm" @click="addManualRow">+ Thêm dòng</PixelButton>
+        <datalist id="pos-options">
+          <option v-for="p in POS_LIST" :key="p" :value="p" />
+        </datalist>
+      </div>
+
+      <div class="file-row">
+        <label class="file-btn px-sunken">
+          📄 Nhập từ file .txt/.csv
+          <input type="file" accept=".txt,.csv,text/plain,text/csv" class="sr-only" @change="importFile" />
+        </label>
+        <p v-if="fileMsg" class="hint" role="status">{{ fileMsg }}</p>
       </div>
     </PixelPanel>
 
@@ -213,7 +260,7 @@ defineExpose({ setSubmitting: (v: boolean) => (submitting.value = v), setError: 
 }
 .manual-row {
   display: grid;
-  grid-template-columns: auto 1fr 1fr 48px;
+  grid-template-columns: auto 1fr minmax(90px, 0.6fr) 1fr 48px;
   align-items: center;
   gap: var(--sp-2);
   width: 100%;
@@ -238,14 +285,76 @@ defineExpose({ setSubmitting: (v: boolean) => (submitting.value = v), setError: 
   .row-no {
     grid-column: 1 / -1;
   }
-  .manual-row > :nth-child(3) {
+  .manual-row > :nth-child(3),
+  .manual-row > :nth-child(4) {
     grid-column: 1;
   }
   .remove-btn {
     grid-column: 2;
-    grid-row: 2 / span 2;
+    grid-row: 2 / span 3;
     height: 100%;
   }
+}
+.hint {
+  margin-top: var(--sp-2);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+.warn-text {
+  color: var(--color-warm);
+}
+.preview-wrap {
+  max-height: 320px;
+  margin-top: var(--sp-2);
+  overflow: auto;
+  border: 2px solid var(--color-border-dim);
+}
+.preview-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+.preview-table th,
+.preview-table td {
+  padding: 2px var(--sp-2);
+  border-bottom: 1px solid var(--color-border-dim);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.preview-table th {
+  color: var(--color-text-muted);
+  font-weight: normal;
+}
+.preview-table .t {
+  color: var(--color-highlight);
+}
+.preview-table .p {
+  color: var(--color-info);
+  white-space: nowrap;
+}
+/* no part of speech, or one we do not recognise: still saved */
+.preview-table tr.warn td {
+  background: var(--color-surface-sunken);
+  box-shadow: inset 4px 0 0 var(--color-warm);
+}
+.preview-table tr.warn .p {
+  color: var(--color-warm);
+}
+.file-row {
+  margin-top: var(--sp-4);
+}
+.file-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--sp-3);
+  background: var(--color-surface-sunken);
+  border: var(--border) solid var(--color-border-dim);
+  cursor: pointer;
+}
+.file-btn:focus-within {
+  outline: var(--border) solid var(--color-focus);
 }
 .folder-field {
   display: flex;

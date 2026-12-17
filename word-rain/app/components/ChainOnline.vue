@@ -85,6 +85,8 @@ const verified = new Set<string>();
 /** single words no dictionary has (playing one costs a heart) */
 const missing = new Set<string>();
 const meanings = new Map<string, string>();
+/** the lesson's parts of speech (round 11) */
+const kinds = new Map<string, string>();
 let stop: (() => void) | null = null;
 let clock: ReturnType<typeof setInterval> | null = null;
 let recorded = false;
@@ -98,11 +100,15 @@ async function loadDictionary(wordSetId: string | null | undefined) {
   const list = await loadWordList();
   lessonSet = new Set();
   meanings.clear();
+    kinds.clear();
   if (wordSetId) {
     try {
       const { words } = await getWordSetWithWords(wordSetId, { offlineCopy: true });
       lessonSet = lessonWordSet(words.map((w) => w.term));
-      for (const w of words) meanings.set(normalizeWord(w.term), w.meaning);
+      for (const w of words) {
+        meanings.set(normalizeWord(w.term), w.meaning);
+        if (w.pos) kinds.set(normalizeWord(w.term), w.pos);
+      }
     } catch {
       // the lesson is gone: play on without its bonus
     }
@@ -409,12 +415,12 @@ onBeforeUnmount(() => {
           <PixelButton variant="primary" @click="leave">Ván mới</PixelButton>
         </PixelPanel>
         <p v-if="notice" class="notice" role="status">{{ notice }}</p>
-        <ChainReview :key="state.turnNo" :chain="state.chain" :names="names" :me="me" :meanings="meanings" @pick="(w) => (picked = w)" />
+        <ChainReview :key="state.turnNo" :chain="state.chain" :names="names" :me="me" :meanings="meanings" :kinds="kinds" @pick="(w) => (picked = w)" />
       </template>
     </template>
 
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
-    <WordInfoDialog :word="picked" :meaning="picked ? meanings.get(normalizeWord(picked)) : null" @close="picked = null" />
+    <WordInfoDialog :word="picked" :meaning="picked ? meanings.get(normalizeWord(picked)) : null" :pos="picked ? kinds.get(normalizeWord(picked)) : null" @close="picked = null" />
   </div>
 </template>
 

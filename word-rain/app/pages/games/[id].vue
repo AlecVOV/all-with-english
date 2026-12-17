@@ -3,6 +3,8 @@
 import { computed, onMounted, ref } from 'vue';
 import { dueWords, loadSrs } from '../../utils/srs';
 import { browserStore, dayKey } from '../../utils/localStore';
+import { downloadText } from '../../utils/chainExport';
+import { formatWordLines, wordFileName } from '../../utils/wordLine';
 
 const route = useRoute();
 const wordSetId = computed(() => String(route.params.id));
@@ -24,6 +26,11 @@ const GAMES = computed(() => [
   },
 ]);
 
+/** the lesson as "term - pos - meaning" lines, the same format the lesson form and its file import read */
+function downloadWords() {
+  downloadText(formatWordLines(words.value), wordFileName(title.value));
+}
+
 const due = ref(0);
 onMounted(async () => {
   await load();
@@ -39,6 +46,7 @@ onMounted(async () => {
     <template v-else>
       <h1 class="page-title">{{ title }}</h1>
       <p class="lead"><span class="font-arcade num">{{ words.length }}</span> từ · chọn một trò để luyện</p>
+      <PixelButton v-if="words.length" size="sm" variant="info" class="download" @click="downloadWords">⬇ Tải danh sách từ (.txt)</PixelButton>
       <ul class="games">
         <li v-for="g in GAMES" :key="g.to">
           <NuxtLink :to="g.to" class="game px-surface" :class="g.tone">
@@ -56,6 +64,9 @@ onMounted(async () => {
 .lead {
   margin-bottom: var(--sp-6);
   color: var(--color-text-muted);
+}
+.download {
+  margin: calc(-1 * var(--sp-4)) 0 var(--sp-6);
 }
 .num {
   color: var(--color-info);
