@@ -53,6 +53,8 @@ export interface LessonWord {
   wordSetId: string;
   term: string;
   meaning: string;
+  /** part of speech (round 11), null when the lesson has none */
+  pos?: string | null;
   order: number;
 }
 
@@ -79,7 +81,7 @@ const WORDS_OF_SET = /* GraphQL */ `
     getWordSet(id: $id) {
       id
       words(limit: $limit, nextToken: $nextToken) {
-        items { id wordSetId term meaning order }
+        items { id wordSetId term meaning pos order }
         nextToken
       }
     }
@@ -227,7 +229,7 @@ export function useWordSets() {
     const { items: raw, ...wordSet } = ws;
     const items = parseItems(raw);
     if (items) {
-      const words = items.map((w, order) => ({ id: w.id, wordSetId, term: w.term, meaning: w.meaning, order }));
+      const words = items.map((w, order) => ({ id: w.id, wordSetId, term: w.term, meaning: w.meaning, pos: w.pos ?? null, order }));
       return { wordSet: { ...wordSet, legacy: false }, words };
     }
     return { wordSet: { ...wordSet, legacy: true }, words: await legacyWords(wordSetId) };
@@ -294,4 +296,6 @@ export type { LessonItem, LessonStatus };
 export interface WordInput {
   term: string;
   meaning: string;
+  /** part of speech, null when none (utils/wordLine.ts) */
+  pos?: string | null;
 }

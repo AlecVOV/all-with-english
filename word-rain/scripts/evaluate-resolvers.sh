@@ -34,7 +34,7 @@ cat > "$CTX_DIR/guest.json" <<JSON
 JSON
 # a teacher's lesson call (AppSync hands AWSJSON arguments over parsed): 150 words (evaluate-code takes at most 28 000 characters of context) with Vietnamese meanings, so the size check (non-ASCII count) really runs
 node -e '
-const items = Array.from({ length: 150 }, (_, i) => ({ id: "w" + i, term: "word" + i, meaning: "nghĩa tiếng Việt số " + i }));
+const items = Array.from({ length: 150 }, (_, i) => ({ id: "w" + i, term: "word" + i, meaning: "nghĩa tiếng Việt số " + i, pos: i % 2 ? "noun" : null }));
 const ctx = {
   arguments: { id: "w1", title: "Thử", items: items, expectedVersion: 1, folderId: null, classIds: [], decision: "approve", revisionId: "r1", creatorName: "GV", editorName: "GV", reviewerName: "GV" },
   identity: { sub: "t1", username: "t1", groups: ["teachers"], claims: { sub: "t1", email: "gv@test.invalid", "cognito:groups": ["teachers"] } },

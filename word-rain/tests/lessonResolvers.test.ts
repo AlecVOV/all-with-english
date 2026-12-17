@@ -4,6 +4,7 @@
  * lesson + revision. @aws-appsync/utils is replaced by tests/mocks/appsyncUtils.
  */
 import { describe, expect, it } from 'vitest';
+import type { AppSyncError } from './mocks/appsyncUtils';
 import * as create from '../amplify/data/lessons/createLesson.js';
 import * as load from '../amplify/data/lessons/loadLesson.js';
 import * as save from '../amplify/data/lessons/saveLesson.js';
@@ -16,8 +17,8 @@ import * as loadFolders from '../amplify/data/lessons/loadFolders.js';
 
 const API = 'api123';
 const items = [
-  { id: 'w1', term: 'apple', meaning: 'quả táo' },
-  { id: 'w2', term: 'family', meaning: 'gia đình' },
+  { id: 'w1', term: 'apple', meaning: 'quả táo', pos: null },
+  { id: 'w2', term: 'family', meaning: 'gia đình', pos: null },
 ];
 const editor = { sub: 'sub-ed', claims: { sub: 'sub-ed', email: 'ed@x.vn' }, groups: null };
 const teacher = { sub: 'sub-t', claims: { sub: 'sub-t', email: 't@x.vn', 'cognito:groups': ['teachers'] }, groups: ['teachers'] };
@@ -56,8 +57,8 @@ describe('createLesson', () => {
     expect(() => create.request(ctx({ id: 'L', title: 'T', items }, guest))).toThrow(/đăng nhập/);
     expect(() => create.request(ctx({ id: 'L', title: 'T', items: [] }, editor))).toThrow(/ít nhất 1 từ/);
     expect(() => create.request(ctx({ id: 'L', title: '  ', items }, editor))).toThrow(/tên/);
-    expect(() => create.request(ctx({ id: 'L', title: 'T', items: [...items, { id: 'w3', term: 'Apple', meaning: 'x' }] }, editor))).toThrow(/trùng/);
-    expect(() => create.request(ctx({ id: 'L', title: 'T', items: [{ id: 'w', term: 'a', meaning: '' }] }, editor))).toThrow(/thiếu/);
+    expect(() => create.request(ctx({ id: 'L', title: 'T', items: [...items, { id: 'w3', term: 'Apple', meaning: 'x', pos: null }] }, editor))).toThrow(/trùng/);
+    expect(() => create.request(ctx({ id: 'L', title: 'T', items: [{ id: 'w', term: 'a', meaning: '', pos: null }] }, editor))).toThrow(/thiếu/);
   });
 
   it('a retried create (same id) reports that it was already saved', () => {
@@ -78,7 +79,7 @@ describe('saveLesson', () => {
   };
 
   it('writes the lesson and a revision with before/after, conditional on the version', () => {
-    const next = [items[0], { id: 'w2', term: 'family', meaning: 'gia đình, họ hàng' }, { id: 'w3', term: 'school', meaning: 'trường' }];
+    const next = [items[0], { id: 'w2', term: 'family', meaning: 'gia đình, họ hàng', pos: null }, { id: 'w3', term: 'school', meaning: 'trường', pos: null }];
     // (audit 1.7) a direct edit of an approved lesson: a teacher's (an editor's is a suggestion, tested below)
     const { c, req } = run({ title: 'Unit 1', items: next, expectedVersion: 3, editorName: 'Lan' }, teacher);
     const [up, rev] = req.transactItems;
@@ -188,13 +189,49 @@ describe('setLessonFolder', () => {
   });
 });
 
+describe('parts of speech (round 11)', () => {
+  it('createLesson and saveLesson keep each item’s pos, and the revision carries it', () => {
+    const withPos = [{ id: 'w1', term: 'beauty', meaning: 'vẻ đẹp', pos: 'noun' }, { id: 'w2', term: 'run', meaning: 'chạy', pos: null }];
+    const req = create.request(ctx({ id: 'L9', title: 'T', items: withPos }, editor));
+    expect(JSON.stringify(req)).toContain('"pos":"noun"');
+    const c = ctx({ id: 'L1', title: 'Unit 1', items: withPos, expectedVersion: 3 }, editor, { before: lesson() });
+    expect(JSON.stringify(save.request(c))).toContain('"pos":"noun"');
+  });
+
+  it('an app from before round 11 (items without a pos key) is told to reload, and nothing is written', async () => {
+    const { APP_OUTDATED_TEXT } = await import('../app/utils/apiGuard');
+    const old = [{ id: 'w1', term: 'apple', meaning: 'quả táo' }];
+    expect(() => create.request(ctx({ id: 'L9', title: 'T', items: old }, editor))).toThrow(APP_OUTDATED_TEXT);
+    const c = ctx({ id: 'L1', title: 'Unit 1', items: old, expectedVersion: 3 }, editor, { before: lesson() });
+    try {
+      save.request(c);
+      expect.unreachable();
+    } catch (e) {
+      expect((e as AppSyncError).type).toBe('AppOutdated');
+    }
+  });
+
+  it('refuses a part of speech that is not text, or longer than 30 characters', () => {
+    const bad = (pos: unknown) => () => create.request(ctx({ id: 'L9', title: 'T', items: [{ id: 'w1', term: 'a1', meaning: 'b', pos }] }, editor));
+    expect(bad(5)).toThrow(/Loại từ/);
+    expect(bad('x'.repeat(31))).toThrow(/tối đa 30/);
+    expect(bad('  ')).not.toThrow(); // blank = none
+  });
+
+  it('the summary counts changed parts of speech, like the app', () => {
+    const before = lesson({ items: [{ id: 'w1', term: 'apple', meaning: '(n) quả táo' }] });
+    const c = ctx({ id: 'L1', title: 'Unit 1', items: [{ id: 'w1', term: 'apple', meaning: 'quả táo', pos: 'noun' }], expectedVersion: 3 }, editor, { before });
+    expect(JSON.stringify(save.request(c))).toContain('sửa 1 nghĩa, sửa 1 loại từ');
+  });
+});
+
 describe('lesson size (audit D1): refused with a clear message, before DynamoDB fails', () => {
   // 1000 words of the longest allowed term + meaning, Vietnamese: about 1.2 MB, far over 400 KB
-  const huge = Array.from({ length: 1000 }, (_, i) => ({ id: `w${i}`, term: `từ ${i} `.padEnd(120, 'ạ'), meaning: 'nghĩa '.padEnd(300, 'ệ') }));
+  const huge = Array.from({ length: 1000 }, (_, i) => ({ id: `w${i}`, term: `từ ${i} `.padEnd(120, 'ạ'), meaning: 'nghĩa '.padEnd(300, 'ệ'), pos: null }));
   // about 120 KB: under the list limit, but two of them do not fit one revision
-  const big = Array.from({ length: 400 }, (_, i) => ({ id: `w${i}`, term: `word ${i}`, meaning: 'nghĩa '.padEnd(90, 'ệ') }));
+  const big = Array.from({ length: 400 }, (_, i) => ({ id: `w${i}`, term: `word ${i}`, meaning: 'nghĩa '.padEnd(90, 'ệ'), pos: null }));
   // the 300-word lesson a teacher might really make
-  const normal = Array.from({ length: 300 }, (_, i) => ({ id: `w${i}`, term: `word number ${i}`, meaning: `nghĩa tiếng Việt của từ số ${i}` }));
+  const normal = Array.from({ length: 300 }, (_, i) => ({ id: `w${i}`, term: `word number ${i}`, meaning: `nghĩa tiếng Việt của từ số ${i}`, pos: null }));
 
   it('createLesson and saveLesson refuse a list over the limit, and take a normal big one', () => {
     expect(() => create.request(ctx({ id: 'L9', title: 'T', items: huge }, editor))).toThrow(/quá dài để lưu.*tối đa 150 KB/);
@@ -206,7 +243,7 @@ describe('lesson size (audit D1): refused with a clear message, before DynamoDB 
   it('counts a list of 3-byte Vietnamese letters like the app (itemsBytes), without regex (APPSYNC_JS has none)', async () => {
     const { itemsBytes } = await import('../app/utils/lessonDiff');
     // ~100 KB of JSON characters: under the limit as plain length, over it once each "ệ" counts 3 bytes
-    const viet = Array.from({ length: 500 }, (_, i) => ({ id: `w${i}`, term: `w${i}`, meaning: 'ệ'.repeat(180) }));
+    const viet = Array.from({ length: 500 }, (_, i) => ({ id: `w${i}`, term: `w${i}`, meaning: 'ệ'.repeat(180), pos: null }));
     const bytes = itemsBytes(viet);
     expect(JSON.stringify(viet).length).toBeLessThan(150_000);
     expect(bytes).toBeGreaterThan(150_000);
@@ -214,10 +251,10 @@ describe('lesson size (audit D1): refused with a clear message, before DynamoDB 
   });
 
   it('measures the real UTF-8 size: "ệ" is 3 bytes, "ă" 2 (round 10: comparing characters undercounted on AppSync)', () => {
-    const list = (ch: string, words: number, n: number) => Array.from({ length: words }, (_, i) => ({ id: `w${i}`, term: `w${i}`, meaning: ch.repeat(n) }));
+    const list = (ch: string, words: number, n: number) => Array.from({ length: words }, (_, i) => ({ id: `w${i}`, term: `w${i}`, meaning: ch.repeat(n), pos: null }));
     const utf8 = (items: unknown) => Buffer.byteLength(JSON.stringify(items));
     // 2-byte letters: about 145 KB real, the app's estimate (3 per letter) says ~217 KB, so the app refuses first; the server lets it through
-    const twoByte = list('ă', 460, 140);
+    const twoByte = list('ă', 440, 140);
     expect(utf8(twoByte)).toBeLessThan(150_000);
     expect(create.request(ctx({ id: 'L9', title: 'T', items: twoByte }, editor)).operation).toBe('TransactWriteItems');
     // 3-byte letters, 155 KB real: refused, with the real size in the message
@@ -228,7 +265,7 @@ describe('lesson size (audit D1): refused with a clear message, before DynamoDB 
 
   it('saveLesson refuses when the old and new lists together would not fit the revision', () => {
     // a lesson saved before the limit existed, about 250 KB
-    const old = Array.from({ length: 800 }, (_, i) => ({ id: `o${i}`, term: `old ${i}`, meaning: 'nghĩa '.padEnd(90, 'ệ') }));
+    const old = Array.from({ length: 800 }, (_, i) => ({ id: `o${i}`, term: `old ${i}`, meaning: 'nghĩa '.padEnd(90, 'ệ'), pos: null }));
     const c = ctx({ id: 'L1', title: 'T', items: big, expectedVersion: 3 }, editor, { before: lesson({ items: old }) });
     expect(() => save.request(c)).toThrow(/lịch sử/);
     // the same new list over a small old one is fine
@@ -397,7 +434,7 @@ describe('limits for self-registered editors (audit 1.6)', () => {
 });
 
 describe('an editor\u2019s change to a live lesson is a suggestion (audit 1.7)', () => {
-  const edited = [{ id: 'w1', term: 'apple', meaning: 'trái táo' }];
+  const edited = [{ id: 'w1', term: 'apple', meaning: 'trái táo', pos: null }];
   const saveAs = (identity: unknown, before: Record<string, unknown>) => save.request(ctx({ id: 'L1', title: 'Unit 1', items: edited, expectedVersion: 3 }, identity, { before }));
 
   it('an approved lesson stays as it is: only a "suggest" revision and a mark on the lesson', () => {
