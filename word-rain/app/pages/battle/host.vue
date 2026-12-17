@@ -12,9 +12,17 @@ import type { Classroom } from '../../composables/useClassrooms';
 import { newRecordId } from '../../utils/mutationBatch';
 import { makeQr, type QrCode } from '../../utils/qr';
 import { bossKindFor } from '../../composables/useBoss';
+import { serverNow } from '../../utils/serverClock';
 import {
+  activePlayers,
   answeredCount,
+  AUTO_NEXT_CHOICES,
   AUTO_NEXT_SECONDS,
+  DEFAULT_QUESTIONS,
+  maxQuestions,
+  SPEAK_AT_LABELS,
+  speaksOnHost,
+  type SpeakAt,
   bossHpFor,
   createAutoAdvance,
   KIND_LABELS,
@@ -47,8 +55,33 @@ const lessons = ref<Array<{ id: string; title: string; folderId?: string | null 
 const { listFolders } = useFolders();
 const folders = ref<Array<{ id: string; title: string; order?: number | null }>>([]);
 const classes = ref<Classroom[]>([]);
-const form = ref({ wordSetId: '', classId: String(route.query.class ?? ''), count: 10, seconds: 20, mix: true, kinds: ['type'] as QuestionKind[] });
-const usableKinds = computed(() => QUESTION_KINDS.filter((k) => k !== 'listen' || canSpeak));
+const form = ref({
+  wordSetId: '',
+  classId: String(route.query.class ?? ''),
+  count: DEFAULT_QUESTIONS as number,
+  seconds: 20,
+  mix: true,
+  kinds: ['type'] as QuestionKind[],
+  /** (round 11) who reads "listen" questions; phones by default (online classes, projectors without speakers) */
+  say: 'phone' as SpeakAt,
+  /** (round 11) seconds from the answer to the next question */
+  auto: AUTO_NEXT_SECONDS as number,
+});
+/** "listen" needs a voice where it is read: the projector's only matters when it reads */
+const usableKinds = computed(() => QUESTION_KINDS.filter((k) => k !== 'listen' || form.value.say !== 'host' || canSpeak));
+/** words in the chosen lesson: the question counts above 2 × that are greyed out */
+const lessonWordCount = ref<number | null>(null);
+const kindCount = computed(() => (form.value.mix ? usableKinds.value.length : form.value.kinds.filter((k) => usableKinds.value.includes(k)).length));
+const maxCount = computed(() => (lessonWordCount.value === null ? Infinity : maxQuestions(lessonWordCount.value, kindCount.value)));
+watch(
+  () => form.value.wordSetId,
+  async (id) => {
+    lessonWordCount.value = null;
+    if (!id) return;
+    const { words } = await getWordSetWithWords(id).catch(() => ({ words: null }));
+    if (form.value.wordSetId === id) lessonWordCount.value = words?.length ?? null;
+  },
+);
 const busy = ref(false);
 const error = ref('');
 
@@ -82,6 +115,10 @@ const hpMax = computed(() => battle.value?.bossHp ?? 1);
 const hpLeft = computed(() => Math.max(0, hpMax.value - hits.value));
 const bossDown = computed(() => hpLeft.value === 0);
 const answered = computed(() => answeredCount(players.value, index.value));
+/** (round 11) server time each question began on this screen; who still plays is judged from it */
+const startedAt = ref<number[]>([]);
+const active = computed(() => activePlayers(players.value, index.value, startedAt.value));
+const autoSeconds = computed(() => questions.value[0]?.auto ?? AUTO_NEXT_SECONDS);
 const rightNow = computed(() => players.value.filter((p) => p.answeredIndex === index.value && p.lastCorrect));
 const joinLink = computed(() => (battle.value && typeof location !== 'undefined' ? `${location.origin}/battle?code=${battle.value.code}` : ''));
 /** chosen from the lesson id, so a reload shows the same boss */
@@ -108,9 +145,13 @@ function stopClock() {
 }
 
 // everyone answered: no need to wait for the clock
-watch(answered, (n) => {
-  if (status.value === 'question' && players.value.length > 0 && n >= players.value.length) void reveal();
-});
+// (round 11) only players still playing count: someone who left or dropped out stops holding the class up after two questions
+watch(
+  () => answeredCount(active.value, index.value),
+  (n) => {
+    if (status.value === 'question' && active.value.length > 0 && n >= active.value.length) void reveal();
+  },
+);
 const hurt = ref(false);
 watch(hits, (now, before) => {
   if (now > before && status.value === 'question') {
@@ -138,7 +179,7 @@ async function create() {
     const plain = words.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning, pos: w.pos ?? null }));
     const kinds = form.value.mix ? usableKinds.value : form.value.kinds.filter((k) => usableKinds.value.includes(k));
     if (!kinds.length) throw new Error('Chọn ít nhất một kiểu câu hỏi.');
-    const made = await makeQuestions(plain, form.value.count, id, { kinds });
+    const made = await makeQuestions(plain, Math.min(form.value.count, maxQuestions(plain.length, kinds.length)), id, { kinds, say: form.value.say, auto: form.value.auto });
     const b = await battleApi.createBattle({
       id,
       wordSetId: wordSet.id,
@@ -197,6 +238,7 @@ function onVisibility() {
 const autoLeft = ref(0);
 const autoPaused = ref(false);
 const auto = createAutoAdvance(AUTO_NEXT_SECONDS, (left) => (autoLeft.value = left), () => void next());
+const startAuto = () => auto.start(autoSeconds.value);
 function toggleAuto() {
   if (auto.paused) auto.resume();
   else auto.pause();
@@ -207,7 +249,8 @@ function toggleAuto() {
 
 function sayCurrent() {
   const k = keys.value[index.value];
-  if (current.value?.kind === 'listen' && k) speech.speak(k.term, { force: true });
+  // (round 11) only when this screen is one of the readers
+  if (current.value?.kind === 'listen' && speaksOnHost(current.value) && k) speech.speak(k.term, { force: true });
 }
 watch([status, index], ([s]) => {
   if (s === 'question') setTimeout(sayCurrent, 600);
@@ -224,11 +267,24 @@ const answerText = computed(() => {
 
 // ---------- running the battle ----------
 
+// ?debug=battle: when this screen asked for each change and when the server wrote it
+const debugBattle = route.query.debug === 'battle';
+const hostLog = ref<Array<{ status: string; index: number; sentAt: number; wroteAt: number; rttMs: number }>>([]);
+
 async function setStatus(patch: Partial<Pick<Battle, 'status' | 'questionIndex' | 'bossHp'>>) {
   if (!battle.value) return;
   error.value = '';
   try {
+    const sentAt = serverNow();
+    const started = performance.now();
     battle.value = await battleApi.updateBattle(battle.value.id, patch);
+    if (debugBattle && battle.value.updatedAt) {
+      hostLog.value = [
+        ...hostLog.value.slice(-59),
+        { status: battle.value.status, index: battle.value.questionIndex, sentAt, wroteAt: Date.parse(battle.value.updatedAt), rttMs: Math.round(performance.now() - started) },
+      ];
+      (window as unknown as { __battleHostLog?: unknown }).__battleHostLog = hostLog.value;
+    }
   } catch (e) {
     error.value = (e as Error).message;
   }
@@ -238,6 +294,7 @@ async function start() {
   if (!battle.value || busy.value) return;
   busy.value = true;
   sound.bossAppear();
+  startedAt.value = [serverNow()];
   await setStatus({ status: 'question', questionIndex: 0, bossHp: bossHpFor(players.value.length, battle.value.questionCount) });
   startClock();
   busy.value = false;
@@ -251,7 +308,7 @@ async function reveal() {
   await setStatus({ status: 'reveal' });
   revealing = false;
   autoPaused.value = false;
-  auto.start();
+  startAuto();
 }
 
 async function next() {
@@ -262,7 +319,9 @@ async function next() {
   if (last) {
     await setStatus({ status: 'ended' });
   } else {
-    await setStatus({ status: 'question', questionIndex: index.value + 1 });
+    const nextIndex = index.value + 1;
+    startedAt.value = [...startedAt.value.slice(0, nextIndex), serverNow()];
+    await setStatus({ status: 'question', questionIndex: nextIndex });
     startClock();
   }
   busy.value = false;
@@ -306,7 +365,7 @@ onMounted(async () => {
       keys.value = loadKeys(id);
       attach(b);
       if (b.status === 'question') startClock();
-      if (b.status === 'reveal') auto.start();
+      if (b.status === 'reveal') startAuto();
     }
   }
 });
@@ -355,7 +414,25 @@ onBeforeUnmount(() => {
           <fieldset class="field">
             <legend>Số câu</legend>
             <div class="seg">
-              <PixelButton v-for="n in QUESTION_CHOICES" :key="n" :variant="form.count === n ? 'info' : 'secondary'" :aria-pressed="form.count === n" @click="form.count = n">{{ n }}</PixelButton>
+              <PixelButton
+                v-for="n in QUESTION_CHOICES"
+                :key="n"
+                :variant="form.count === n ? 'info' : 'secondary'"
+                :aria-pressed="form.count === n"
+                :disabled="n > maxCount"
+                @click="form.count = n"
+                >{{ n }}</PixelButton
+              >
+            </div>
+            <p v-if="lessonWordCount !== null && QUESTION_CHOICES.some((n) => n > maxCount)" class="muted small">
+              Bài chỉ có {{ lessonWordCount }} từ: tối đa {{ maxCount }} câu (mỗi từ hỏi tối đa 2 lần, lần sau đổi kiểu câu).
+              <template v-if="form.count > maxCount"> Trận sẽ có {{ maxCount }} câu.</template>
+            </p>
+          </fieldset>
+          <fieldset class="field">
+            <legend>Câu tiếp theo sau</legend>
+            <div class="seg">
+              <PixelButton v-for="s in AUTO_NEXT_CHOICES" :key="s" :variant="form.auto === s ? 'info' : 'secondary'" :aria-pressed="form.auto === s" @click="form.auto = s">{{ s }} giây</PixelButton>
             </div>
           </fieldset>
           <fieldset class="field">
@@ -374,7 +451,14 @@ onBeforeUnmount(() => {
                 {{ KIND_LABELS[k] }}
               </label>
             </div>
-            <p v-if="!canSpeak" class="muted small">Trình duyệt này không đọc được tiếng Anh nên bỏ kiểu "Nghe gõ".</p>
+            <p v-if="!canSpeak && form.say === 'host'" class="muted small">Trình duyệt này không đọc được tiếng Anh nên bỏ kiểu "Nghe gõ".</p>
+          </fieldset>
+          <fieldset class="field">
+            <legend>Câu "Nghe gõ": phát âm ở</legend>
+            <div class="seg">
+              <PixelButton v-for="(label, at) in SPEAK_AT_LABELS" :key="at" :variant="form.say === at ? 'info' : 'secondary'" :aria-pressed="form.say === at" @click="form.say = at as SpeakAt">{{ label }}</PixelButton>
+            </div>
+            <p class="muted small">Điện thoại: mỗi em tự nghe (tai nghe, lớp học trực tuyến, máy chiếu không có loa). Máy chiếu: cả lớp nghe chung.</p>
           </fieldset>
           <PixelButton type="submit" variant="success" size="lg" :disabled="busy || !form.wordSetId">{{ busy ? 'Đang tạo…' : '⚔ Tạo phòng' }}</PixelButton>
         </form>
@@ -436,9 +520,12 @@ onBeforeUnmount(() => {
           </ul>
           <template v-if="status === 'question'">
             <p class="q-time font-arcade" :class="{ urgent: timeLeft <= 5 }" role="timer">{{ timeLeft }}</p>
-            <p class="q-answered"><span class="font-arcade">{{ answered }}</span>/{{ players.length }} em đã trả lời</p>
+            <p class="q-answered">
+              <span class="font-arcade">{{ answered }}</span>/{{ active.length }} em đã trả lời
+              <template v-if="active.length < players.length"> ({{ players.length - active.length }} em đã rời hoặc mất mạng, không chờ)</template>
+            </p>
             <div class="row">
-              <PixelButton v-if="current.kind === 'listen'" variant="info" @click="sayCurrent">🔊 Đọc lại</PixelButton>
+              <PixelButton v-if="current.kind === 'listen' && speaksOnHost(current)" variant="info" @click="sayCurrent">🔊 Đọc lại</PixelButton>
               <PixelButton @click="reveal">Hiện đáp án</PixelButton>
             </div>
           </template>
@@ -469,6 +556,23 @@ onBeforeUnmount(() => {
     </template>
 
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
+    <details v-if="debugBattle && hostLog.length" class="debug px-sunken" open>
+      <summary>debug=battle (máy chiếu)</summary>
+      <table>
+        <thead>
+          <tr><th>Q</th><th>status</th><th>sent (server)</th><th>written</th><th>round trip</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="(h, i) in hostLog" :key="i">
+            <td>{{ h.index + 1 }}</td>
+            <td>{{ h.status }}</td>
+            <td>{{ new Date(h.sentAt).toISOString().slice(11, 23) }}</td>
+            <td>{{ new Date(h.wroteAt).toISOString().slice(11, 23) }}</td>
+            <td>{{ h.rttMs }} ms</td>
+          </tr>
+        </tbody>
+      </table>
+    </details>
   </main>
 </template>
 
@@ -762,5 +866,18 @@ onBeforeUnmount(() => {
 .s {
   color: var(--color-highlight);
   font-size: var(--fs-arcade-sm);
+}
+.debug {
+  margin-top: var(--sp-4);
+  padding: var(--sp-2);
+  background: var(--color-surface-sunken);
+  font-size: var(--fs-sm);
+  overflow-x: auto;
+}
+.debug th,
+.debug td {
+  padding: 0 var(--sp-2);
+  text-align: left;
+  white-space: nowrap;
 }
 </style>

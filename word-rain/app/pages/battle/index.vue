@@ -4,13 +4,40 @@
  * then answer each question (one try) while the class's shared boss loses
  * health. The answer is checked against a hash; the English word is never
  * sent to this device. At the end: the winner, the podium and the boss's fate.
+ *
+ * Round 11:
+ * - the question clock runs on the server's time (when the host changed the
+ *   question), so every phone runs out together, however late it heard;
+ * - a phone reads the battle itself when a change is due and has not come
+ *   (expectedReads, at most 3 a question), and again when the screen comes
+ *   back on or the network returns (and subscribes again);
+ * - "listen" questions are spoken on the phone when the teacher chose so:
+ *   once by themselves, then "Nghe lại" / "Đọc chậm" up to 3 times;
+ * - ?debug=battle lists, for every change, the server time it was made, when
+ *   this phone got it, how (subscription / poll / check), and the delay.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { revealReadDelay, type Battle, type BattlePlayer } from '../../composables/useBattle';
+import { revealReadDelay, type Battle, type BattlePlayer, type BattleVia, type WatchedBattle } from '../../composables/useBattle';
+import { serverNow } from '../../utils/serverClock';
 import { loadProfile } from '../../composables/useGameResults';
 import { bossKindFor } from '../../composables/useBoss';
 import { reloadFresh } from '../../utils/reloadApp';
-import { answerPoints, battleNeedsUpdate, checkAnswer, parseQuestions, rankOf, rankPlayers, totalHits } from '../../utils/battle';
+import {
+  answerPoints,
+  AUTO_NEXT_SECONDS,
+  battleNeedsUpdate,
+  checkAnswer,
+  expectedReads,
+  LISTEN_REPLAYS,
+  MAX_EXPECTED_READS,
+  parseQuestions,
+  rankOf,
+  rankPlayers,
+  secondsLeft,
+  showWord,
+  speaksOnPhone,
+  totalHits,
+} from '../../utils/battle';
 
 const route = useRoute();
 const api = useBattle();
@@ -18,6 +45,8 @@ const sound = useSound();
 const music = useMusic();
 const themeFx = useThemeFx();
 const achievements = useAchievements();
+const speech = useSpeech();
+const { voiceStatus } = speech;
 
 const SESSION_KEY = 'wordrain:battle';
 const code = ref(typeof route.query.code === 'string' ? route.query.code : '');
@@ -35,7 +64,7 @@ const sending = ref(false);
 const hurt = ref(false);
 /** my correct answer took the boss's last health */
 const finalBlow = ref(false);
-let stopBattle: (() => void) | null = null;
+let stopBattle: WatchedBattle | null = null;
 let playersTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
@@ -82,23 +111,110 @@ const hpLeft = computed(() => Math.max(0, hpMax.value - hits.value));
 const ranked = computed(() => rankPlayers(allPlayers.value));
 const myRank = computed(() => (me.value ? rankOf(allPlayers.value, me.value.id) : 0));
 
-// ---------- local countdown, from when this device saw the question ----------
+// ---------- the question clock, on the server's time (round 11) ----------
 
 const timeLeft = ref(0);
 let clock: ReturnType<typeof setInterval> | null = null;
-let clockFor = -1;
+/** server time each question began (the first copy of the row showing it) */
+const questionStart = new Map<number, number>();
 function startClock() {
-  if (clockFor === index.value) return;
-  clockFor = index.value;
   if (clock) clearInterval(clock);
   const seconds = battle.value?.seconds ?? 20;
-  const end = Date.now() + seconds * 1000;
-  timeLeft.value = seconds;
-  clock = setInterval(() => {
-    timeLeft.value = Math.max(0, (end - Date.now()) / 1000);
+  const begun = questionStart.get(index.value) ?? serverNow();
+  const tick = () => {
+    timeLeft.value = secondsLeft(begun, seconds, serverNow());
     if (timeLeft.value === 0 && clock) clearInterval(clock);
-  }, 200);
+  };
+  tick();
+  clock = setInterval(tick, 200);
 }
+
+// ---------- reading when a change is due (round 11) ----------
+
+const autoSeconds = computed(() => questions.value[0]?.auto ?? AUTO_NEXT_SECONDS);
+let expectTimers: Array<ReturnType<typeof setTimeout>> = [];
+const expectedUsed = new Map<number, number>();
+function clearExpected() {
+  expectTimers.forEach(clearTimeout);
+  expectTimers = [];
+}
+/** after each change: read again when the next one is due, if it has not come by then */
+function planExpected(b: Battle) {
+  clearExpected();
+  const changedAt = b.updatedAt ? Date.parse(b.updatedAt) : serverNow();
+  for (const at of expectedReads(b.status, changedAt, b.seconds, autoSeconds.value)) {
+    const wait = Math.max(0, at - serverNow());
+    expectTimers.push(
+      setTimeout(() => {
+        const i = battle.value?.questionIndex ?? 0;
+        const used = expectedUsed.get(i) ?? 0;
+        if (used >= MAX_EXPECTED_READS || battle.value?.id !== b.id) return;
+        expectedUsed.set(i, used + 1);
+        stopBattle?.check();
+      }, wait),
+    );
+  }
+}
+
+// ---------- ?debug=battle: how fast each change arrived ----------
+
+const debugBattle = route.query.debug === 'battle';
+interface ArrivalLog {
+  status: string;
+  index: number;
+  via: BattleVia | 'join';
+  /** server time of the host's write */
+  wroteAt: number;
+  /** server time this phone got it */
+  gotAt: number;
+  delayMs: number;
+}
+const arrivals = ref<ArrivalLog[]>([]);
+function logArrival(b: Battle, via: ArrivalLog['via']) {
+  if (!debugBattle || !b.updatedAt) return;
+  const wroteAt = Date.parse(b.updatedAt);
+  const gotAt = serverNow();
+  arrivals.value = [...arrivals.value.slice(-59), { status: b.status, index: b.questionIndex, via, wroteAt, gotAt, delayMs: gotAt - wroteAt }];
+  (window as unknown as { __battleLog?: ArrivalLog[] }).__battleLog = arrivals.value;
+}
+
+/** a newer copy of the battle, from wherever */
+function onBattle(b: Battle, via: ArrivalLog['via']) {
+  logArrival(b, via);
+  if (b.status === 'question' && !questionStart.has(b.questionIndex)) questionStart.set(b.questionIndex, b.updatedAt ? Date.parse(b.updatedAt) : serverNow());
+  battle.value = b;
+  planExpected(b);
+}
+
+// the screen comes back on, the page comes back from the cache, the network returns: read now, subscribe again
+function wake() {
+  if (document.visibilityState === 'visible') stopBattle?.reconnect();
+}
+
+// ---------- "listen" on the phone (round 11) ----------
+
+const listenWord = computed(() => {
+  const q = current.value;
+  if (!q || q.kind !== 'listen' || !speaksOnPhone(q) || !q.spoken || !battle.value) return null;
+  return showWord(q.spoken, battle.value.id, index.value);
+});
+const replays = ref(0);
+function sayWord(rate = 0.9, count = true) {
+  if (!listenWord.value) return;
+  if (count) {
+    if (replays.value >= LISTEN_REPLAYS) return;
+    replays.value = replays.value + 1;
+  }
+  speech.speak(listenWord.value, { force: true, rate });
+}
+watch([status, index, listenWord], ([s, , w], [, oldIndex]) => {
+  if (s !== 'question' || !w) return;
+  if (index.value !== oldIndex) replays.value = 0;
+  // once by itself when the question shows (it does not count as a replay)
+  setTimeout(() => {
+    if (status.value === 'question' && listenWord.value === w) sayWord(0.9, false);
+  }, 400);
+});
 
 watch([status, index], ([s]) => {
   if (s === 'question') {
@@ -113,10 +229,10 @@ watch([status, index], ([s]) => {
 // ---------- joining ----------
 
 function follow(b: Battle) {
-  battle.value = b;
   stopBattle?.();
   stopReading();
-  stopBattle = api.watchBattle(b.id, (fresh) => (battle.value = fresh));
+  onBattle(b, 'join');
+  stopBattle = api.watchBattle(b.id, onBattle);
   // who is in the room so far (a reload in the middle of a battle: the ranking)
   readPlayersSoon();
 }
@@ -129,6 +245,8 @@ async function join() {
     return;
   }
   busy.value = true;
+  // (round 11) phones only speak after a tap: unlock speech inside this one
+  speech.prime();
   try {
     const b = await api.findBattleByCode(code.value);
     if (!b) throw new Error('Không tìm thấy phòng với mã này, hoặc trận đã kết thúc.');
@@ -200,6 +318,7 @@ function recordBattle() {
 }
 
 function leave() {
+  clearExpected();
   stopBattle?.();
   stopReading();
   sessionStorage.removeItem(SESSION_KEY);
@@ -212,6 +331,9 @@ function leave() {
 }
 
 onMounted(async () => {
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('online', wake);
+  window.addEventListener('pageshow', wake);
   // back after a reload: same battle, same player
   try {
     const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? 'null') as { battleId: string; player: BattlePlayer } | null;
@@ -227,6 +349,10 @@ onMounted(async () => {
   }
 });
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', wake);
+  window.removeEventListener('online', wake);
+  window.removeEventListener('pageshow', wake);
+  clearExpected();
   stopBattle?.();
   stopReading();
   if (clock) clearInterval(clock);
@@ -286,6 +412,17 @@ onBeforeUnmount(() => {
           <span class="timer-fill" :class="{ urgent: timeLeft <= 5 }" :style="{ width: `${(timeLeft / battle.seconds) * 100}%` }" />
         </div>
         <BattlePrompt :q="current" />
+        <!-- (round 11) "listen" spoken here: replay, slower -->
+        <div v-if="listenWord" class="listen-ctl">
+          <PixelButton variant="info" size="lg" :disabled="replays >= LISTEN_REPLAYS" @click="sayWord(0.9)">🔊 Nghe lại</PixelButton>
+          <PixelButton size="lg" :disabled="replays >= LISTEN_REPLAYS" @click="sayWord(0.7)">🐢 Đọc chậm</PixelButton>
+          <span class="muted small">Còn {{ LISTEN_REPLAYS - replays }} lần nghe lại</span>
+        </div>
+        <p v-if="listenWord && (voiceStatus === 'no-english' || voiceStatus === 'unsupported')" class="alert small" role="alert">
+          Máy bạn chưa có giọng đọc tiếng Anh. Android: Cài đặt → Quản lý chung → Chuyển văn bản thành giọng nói, tải giọng English.
+          iPhone: Cài đặt → Trợ năng → Nội dung được đọc → Giọng nói → English.
+        </p>
+        <p v-else-if="current.kind === 'listen' && !listenWord" class="muted small">Nghe từ trên loa của lớp.</p>
 
         <template v-if="verdict && verdict.index === index">
           <p v-if="verdict.correct" class="verdict ok" role="status">✓ ĐÚNG! <span class="font-arcade">+{{ verdict.points }}</span></p>
@@ -306,6 +443,26 @@ onBeforeUnmount(() => {
     </PixelPanel>
 
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
+
+    <!-- ?debug=battle: every change, when the host wrote it and when this phone got it -->
+    <details v-if="debugBattle" class="debug px-sunken" open>
+      <summary>debug=battle ({{ arrivals.length }})</summary>
+      <table>
+        <thead>
+          <tr><th>Q</th><th>status</th><th>via</th><th>host (server)</th><th>phone got</th><th>delay</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="(a, i) in arrivals" :key="i">
+            <td>{{ a.index + 1 }}</td>
+            <td>{{ a.status }}</td>
+            <td>{{ a.via }}</td>
+            <td>{{ new Date(a.wroteAt).toISOString().slice(11, 23) }}</td>
+            <td>{{ new Date(a.gotAt).toISOString().slice(11, 23) }}</td>
+            <td>{{ a.delayMs }} ms</td>
+          </tr>
+        </tbody>
+      </table>
+    </details>
   </main>
 </template>
 
@@ -387,5 +544,28 @@ onBeforeUnmount(() => {
 }
 .verdict.no {
   color: var(--color-warm);
+}
+.listen-ctl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+}
+.debug {
+  margin-top: var(--sp-4);
+  padding: var(--sp-2);
+  background: var(--color-surface-sunken);
+  font-size: var(--fs-sm);
+  overflow-x: auto;
+}
+.debug table {
+  border-collapse: collapse;
+}
+.debug th,
+.debug td {
+  padding: 0 var(--sp-2);
+  text-align: left;
+  white-space: nowrap;
 }
 </style>

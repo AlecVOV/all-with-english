@@ -79,6 +79,10 @@ const ON_PLAYER_UPDATE = `subscription OnUpdateBattlePlayer($filter: ModelSubscr
 export const SAFETY_POLL_MS = 8000;
 /** (audit 2) the realtime connection is known to be up: a slow safety net is enough */
 export const CONNECTED_POLL_MS = 30_000;
+
+/** how a battle update reached this device (?debug=battle) */
+export type BattleVia = 'sub' | 'poll' | 'check';
+export type WatchedBattle = (() => void) & { check: () => void; reconnect: () => void };
 export const FALLBACK_POLL_MS = 2500;
 
 /** how often a watcher polls: fast once its subscription failed, slow while realtime is up */
@@ -250,7 +254,14 @@ export function useBattle() {
   }
 
   /** Keep `onChange` fed with the battle's latest state until stop() is called. */
-  function watchBattle(id: string, onChange: (b: Battle) => void): () => void {
+  /**
+   * Follow one battle. onChange gets every newer copy and how it came
+   * (subscription, the safety poll, or a check() the page asked for). The
+   * returned stop() also has check() (read now: the phone expected a change
+   * that has not come) and reconnect() (subscribe again and read: the screen
+   * came back on, the network returned).
+   */
+  function watchBattle(id: string, onChange: (b: Battle, via: BattleVia) => void): WatchedBattle {
     let stopped = false;
     let sub: Unsub | null = null;
     let lastUpdate = '';
@@ -261,16 +272,18 @@ export function useBattle() {
       poller.stop();
       offLive();
     };
-    const push = (b: Battle | null) => {
+    const push = (b: Battle | null, via: BattleVia) => {
       if (stopped || !b) return;
-      // ignore older copies arriving late (poll vs subscription)
-      if (b.updatedAt && lastUpdate && b.updatedAt < lastUpdate) return;
+      noteRowTime(b);
+      // ignore older copies arriving late (poll vs subscription), and the same copy twice
+      if (b.updatedAt && lastUpdate && b.updatedAt <= lastUpdate) return;
       lastUpdate = b.updatedAt ?? lastUpdate;
-      onChange(b);
+      onChange(b, via);
       // "ended" is final: nothing more to wait for (a screen left open would poll forever)
       if (b.status === 'ended') stop();
     };
-    const refresh = () => getBattle(id).then(push);
+    const read = (via: BattleVia) => getBattle(id).then((b) => push(b, via));
+    const refresh = () => read('poll');
     // backs off while reads fail (utils/poller.ts)
     const poller = createPoller(refresh);
     // 8 s, 30 s once realtime is up, 2.5 s if the subscription failed
@@ -283,11 +296,26 @@ export function useBattle() {
       failed = true;
       repoll();
     };
-    void subscribe<{ onUpdateBattle: Battle }>(ON_BATTLE, { filter: { id: { eq: id } } }, (d) => push(d.onUpdateBattle), fail).then((s) => {
-      if (stopped) s?.unsubscribe();
-      else sub = s;
+    const listen = () =>
+      void subscribe<{ onUpdateBattle: Battle }>(ON_BATTLE, { filter: { id: { eq: id } } }, (d) => push(d.onUpdateBattle, 'sub'), fail).then((s) => {
+        if (stopped) s?.unsubscribe();
+        else sub = s;
+      });
+    listen();
+    return Object.assign(stop, {
+      check: () => {
+        if (!stopped) void read('check').catch(() => {});
+      },
+      reconnect: () => {
+        if (stopped) return;
+        sub?.unsubscribe();
+        sub = null;
+        failed = false;
+        listen();
+        repoll();
+        void read('check').catch(() => {});
+      },
     });
-    return stop;
   }
 
   /**
