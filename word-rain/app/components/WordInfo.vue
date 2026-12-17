@@ -3,8 +3,9 @@
 import { onBeforeUnmount, ref, watch } from 'vue';
 import { lookupWord, type WordInfo } from '../utils/dictionary';
 import { browserStore } from '../utils/localStore';
+import { posShort } from '../utils/wordLine';
 
-const props = defineProps<{ term: string }>();
+const props = defineProps<{ term: string; /** the lesson's part of speech, shown first (round 11) */ pos?: string | null }>();
 const info = ref<WordInfo | null>(null);
 const loading = ref(false);
 const { soundOn, volume } = useSettings();
@@ -49,6 +50,7 @@ onBeforeUnmount(() => audio?.pause());
       </svg>
       <span>Nghe</span>
     </button>
+    <p v-if="pos" class="pos-tag">{{ posShort(pos) }} {{ pos }}</p>
     <p v-if="info?.ipa" class="ipa" :aria-label="`Phiên âm ${info.ipa}`">{{ info.ipa }}</p>
     <p v-else-if="loading" class="muted">…</p>
     <p v-if="info?.example" class="example"><span class="label">Ví dụ:</span> <span class="font-read">{{ info.example }}</span></p>
@@ -109,5 +111,16 @@ onBeforeUnmount(() => audio?.pause());
 }
 .muted {
   color: var(--color-text-muted);
+}
+/* part of speech, round 11 */
+.pos-tag {
+  display: inline-block;
+  margin-left: var(--sp-1);
+  color: var(--color-info);
+  font-family: var(--font-pixel);
+  font-size: var(--fs-sm);
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
 }
 </style>

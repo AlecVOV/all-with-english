@@ -30,6 +30,8 @@ export interface MatchCard {
   pairId: string;
   side: 'term' | 'meaning';
   text: string;
+  /** the term card's part of speech (round 11) */
+  pos?: string | null;
 }
 
 /**
@@ -45,7 +47,7 @@ export function dealMatch(words: readonly GameWord[], pairs = MATCH_PAIRS, rand:
     picked.push(w);
   }
   const cards = picked.flatMap((w) => [
-    { key: `${w.id}:t`, pairId: w.id, side: 'term' as const, text: w.term },
+    { key: `${w.id}:t`, pairId: w.id, side: 'term' as const, text: w.term, ...(w.pos ? { pos: w.pos } : {}) },
     { key: `${w.id}:m`, pairId: w.id, side: 'meaning' as const, text: w.meaning },
   ]);
   return shuffle(cards, rand);

@@ -103,7 +103,7 @@ onMounted(async () => {
             </div>
             <p v-if="open[l.id] === 'loading'" class="status" role="status">Đang tải<span class="blink">_</span></p>
             <p v-else-if="open[l.id] === 'error'" class="alert" role="alert">Không tải được danh sách từ.</p>
-            <LessonWordsDiff v-else-if="open[l.id]" :after="(open[l.id] as LessonWord[]).map((w) => ({ id: w.id, term: w.term, meaning: w.meaning }))" />
+            <LessonWordsDiff v-else-if="open[l.id]" :after="(open[l.id] as LessonWord[]).map((w) => ({ id: w.id, term: w.term, meaning: w.meaning, pos: w.pos ?? null }))" />
           </li>
         </ul>
       </section>

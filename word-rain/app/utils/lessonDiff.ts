@@ -9,7 +9,16 @@ export interface LessonItem {
   id: string;
   term: string;
   meaning: string;
+  /**
+   * part of speech (round 11, utils/wordLine.ts), null when none. The app
+   * always sends the key: the server refuses a list without it (an app from
+   * before round 11 would wipe every part of speech by saving).
+   */
+  pos?: string | null;
 }
+
+/** an item's part of speech, missing (older items) read as null */
+export const posOf = (w: { pos?: string | null }) => (typeof w.pos === 'string' && w.pos.trim() ? w.pos.trim() : null);
 
 /** deleted (audit D2): deleteLesson hides a lesson everywhere; it comes back from its history. */
 export type LessonStatus = 'pending' | 'approved' | 'rejected' | 'deleted';
@@ -30,7 +39,7 @@ export const STATUS_LABEL: Record<LessonStatus, string> = { pending: 'Đang ch�
  * same (case and spacing ignored), so spaced-repetition boxes, "missed
  * words" and the teacher's statistics keep following it; a new id otherwise.
  */
-export function assignItemIds(words: ReadonlyArray<{ term: string; meaning: string }>, previous: ReadonlyArray<LessonItem>, newId: () => string): LessonItem[] {
+export function assignItemIds(words: ReadonlyArray<{ term: string; meaning: string; pos?: string | null }>, previous: ReadonlyArray<LessonItem>, newId: () => string): LessonItem[] {
   const key = (t: string) => t.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
   const free = new Map<string, string>();
   for (const p of previous) if (!free.has(key(p.term))) free.set(key(p.term), p.id);
@@ -38,14 +47,14 @@ export function assignItemIds(words: ReadonlyArray<{ term: string; meaning: stri
     const k = key(w.term);
     const id = free.get(k);
     if (id) free.delete(k); // one id per word, even if a term were listed twice
-    return { id: id ?? newId(), term: w.term.trim(), meaning: w.meaning.trim() };
+    return { id: id ?? newId(), term: w.term.trim(), meaning: w.meaning.trim(), pos: posOf(w) };
   });
 }
 
 export interface ItemDiff {
   added: LessonItem[];
   removed: LessonItem[];
-  /** same id, different term and/or meaning */
+  /** same id, different term, meaning and/or part of speech */
   changed: Array<{ before: LessonItem; after: LessonItem }>;
 }
 
@@ -59,7 +68,7 @@ export function diffItems(before: ReadonlyArray<LessonItem> | null, after: Reado
     kept.add(a.id);
     const b = old.get(a.id);
     if (!b) added.push(a);
-    else if (b.term !== a.term || b.meaning !== a.meaning) changed.push({ before: b, after: a });
+    else if (b.term !== a.term || b.meaning !== a.meaning || posOf(b) !== posOf(a)) changed.push({ before: b, after: a });
   }
   const removed = (before ?? []).filter((b) => !kept.has(b.id));
   return { added, removed, changed };
@@ -76,10 +85,12 @@ export function summarizeChange(beforeTitle: string | null, before: ReadonlyArra
   const d = diffItems(before, after);
   const terms = d.changed.filter((c) => c.before.term !== c.after.term).length;
   const meanings = d.changed.filter((c) => c.before.meaning !== c.after.meaning).length;
+  const kinds = d.changed.filter((c) => posOf(c.before) !== posOf(c.after)).length;
   if (d.added.length) parts.push(`+${d.added.length} từ`);
   if (d.removed.length) parts.push(`−${d.removed.length} từ`);
   if (terms) parts.push(`sửa ${terms} từ`);
   if (meanings) parts.push(`sửa ${meanings} nghĩa`);
+  if (kinds) parts.push(`sửa ${kinds} loại từ`);
   return parts.length ? parts.join(', ') : 'không đổi gì';
 }
 
@@ -94,7 +105,9 @@ export function parseItems(value: unknown): LessonItem[] | null {
     }
   }
   if (!Array.isArray(v)) return null;
-  return v.filter((w): w is LessonItem => !!w && typeof w.id === 'string' && typeof w.term === 'string' && typeof w.meaning === 'string');
+  return v
+    .filter((w): w is LessonItem => !!w && typeof w.id === 'string' && typeof w.term === 'string' && typeof w.meaning === 'string')
+    .map((w) => ({ id: w.id, term: w.term, meaning: w.meaning, pos: posOf(w) }));
 }
 
 export interface Snapshot {
@@ -138,7 +151,7 @@ export const LESSON_MAX_BYTES = 150_000;
  * resolvers measure the exact size, never more, so the app refuses first.
  */
 export function itemsBytes(items: ReadonlyArray<LessonItem>): number {
-  const json = JSON.stringify(items.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning })));
+  const json = JSON.stringify(items.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning, pos: posOf(w) })));
   return json.length + 2 * json.replace(/[\x00-\x7f]/g, '').length;
 }
 

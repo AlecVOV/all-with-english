@@ -4,6 +4,8 @@ export interface GameWord {
   id: string;
   term: string;
   meaning: string;
+  /** part of speech (round 11), shown as a small (n) tag; null when the lesson has none */
+  pos?: string | null;
 }
 
 export interface FallingWord extends GameWord {

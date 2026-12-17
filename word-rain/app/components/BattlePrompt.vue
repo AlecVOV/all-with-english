@@ -23,6 +23,16 @@ const plainTile = () => 'px-surface';
       <p class="ask">Đúng hay sai?</p>
     </template>
 
+    <template v-else-if="q.kind === 'wordform'">
+      <p class="pair">
+        <span v-fit-text="{ min: 12 }" class="term font-arcade">{{ q.term }}</span> ({{ q.fromPos }})<template v-if="q.meaning"> — {{ q.meaning }}</template>
+      </p>
+      <p class="ask">→ ? <strong>({{ q.toPos }})</strong></p>
+      <p class="tiles font-arcade" :aria-label="`Từ có ${q.pattern.replace(/[^_]/g, '').length} chữ cái`">
+        <LetterTiles :text="q.pattern" :max-px="big ? 40 : 30" :min-px="14" :tile-class="gapTile" />
+      </p>
+    </template>
+
     <template v-else-if="q.kind === 'listen'">
       <p class="ask listen" aria-live="polite">🔊 Nghe và gõ lại từ</p>
       <p class="tiles font-arcade" :aria-label="`Từ có ${q.pattern.replace(/[^_]/g, '').length} chữ cái`">

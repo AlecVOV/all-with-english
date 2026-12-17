@@ -98,8 +98,8 @@ describe('reading lessons', () => {
     const { wordSet, words } = await (await fresh()).getWordSetWithWords('L');
     expect(wordSet).toMatchObject({ id: 'L', legacy: false, version: 2 });
     expect(words).toEqual([
-      { id: 'w1', wordSetId: 'L', term: 'apple', meaning: 'nghĩa apple', order: 0 },
-      { id: 'w2', wordSetId: 'L', term: 'family', meaning: 'nghĩa family', order: 1 },
+      { id: 'w1', wordSetId: 'L', term: 'apple', meaning: 'nghĩa apple', pos: null, order: 0 },
+      { id: 'w2', wordSetId: 'L', term: 'family', meaning: 'nghĩa family', pos: null, order: 1 },
     ]);
     expect(api.calls.map((c) => c.name)).toEqual(['GetLesson']);
   });

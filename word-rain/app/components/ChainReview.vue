@@ -13,6 +13,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { chainFileName, chainToText, downloadText } from '../utils/chainExport';
 import { fillMeanings, type MeaningRow } from '../utils/chainReview';
 import { lookupWord, shortMeaning, SOURCE_LABELS } from '../utils/dictionary';
+import { posShort } from '../utils/wordLine';
 import { browserStore } from '../utils/localStore';
 import { normalizeWord, type ChainEntry, type Side } from '../utils/wordChain';
 
@@ -22,6 +23,8 @@ const props = defineProps<{
   me: Side;
   /** lesson meanings, keyed by normalizeWord(term) */
   meanings: ReadonlyMap<string, string>;
+  /** lesson parts of speech, keyed the same way (round 11) */
+  kinds?: ReadonlyMap<string, string>;
 }>();
 const emit = defineEmits<{ pick: [word: string] }>();
 const speech = useSpeech();
@@ -38,7 +41,7 @@ const rows = reactive<Row[]>(
     by: e.by,
     lesson: e.lesson,
     points: e.points,
-    pos: null,
+    pos: props.kinds?.get(normalizeWord(e.word)) ?? null,
     meaning: props.meanings.get(normalizeWord(e.word)) ?? null,
     source: null,
     loading: true,
@@ -83,7 +86,7 @@ function download() {
         <div class="top">
           <p class="word-line">
             <span class="word font-arcade">{{ r.word }}</span>
-            <span v-if="r.pos" class="pos">{{ r.pos }}</span>
+            <span v-if="r.pos" class="pos">{{ r.pos }} {{ posShort(r.pos) }}</span>
             <span v-if="r.lesson" class="lesson">bài học</span>
           </p>
           <div class="acts">

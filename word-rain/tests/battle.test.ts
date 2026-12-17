@@ -43,8 +43,19 @@ describe('battle questions', () => {
     expect(await answerHash('b2', answers[0]!)).not.toBe(questions[0]!.hash);
   });
 
-  it('uses the whole lesson when it is shorter', async () => {
-    expect((await makeQuestions(words.slice(0, 3), 10, 'b1')).questions).toHaveLength(3);
+  it('round 11: a short lesson reuses each word once more, as another kind (at most 2 × the words)', async () => {
+    const three = words.slice(0, 3);
+    const { questions, answers } = await makeQuestions(three, 10, 'b1', { rand: seeded(4) });
+    expect(questions).toHaveLength(6);
+    // every word twice, never with the same kind twice, never twice in a row
+    for (const w of three) {
+      const mine = answers.flatMap((a, i) => (a === w.term ? [questions[i]!.kind] : []));
+      expect(mine).toHaveLength(2);
+      expect(new Set(mine).size).toBe(2);
+    }
+    answers.forEach((a, i) => i && expect(a).not.toBe(answers[i - 1]));
+    // with one kind only, a word cannot come back
+    expect((await makeQuestions(three, 10, 'b1', { kinds: ['type'] })).questions).toHaveLength(3);
   });
 
   it('round-trips through the stored JSON', async () => {
@@ -87,7 +98,8 @@ describe('battle scoring', () => {
 describe('question kinds (round 5)', () => {
   it('spreads the mixed kinds over the battle, each question tagged with the format', async () => {
     const { questions, keys } = await makeQuestions(words, 12, 'b1', { rand: seeded(4) });
-    expect(new Set(questions.map((q) => q.kind))).toEqual(new Set(QUESTION_KINDS));
+    // round 11: wordform needs word forms (none here), every other kind is used
+    expect(new Set(questions.map((q) => q.kind))).toEqual(new Set(QUESTION_KINDS.filter((k) => k !== 'wordform')));
     for (const q of questions) expect(q.v).toBe(BATTLE_FORMAT);
     expect(keys).toHaveLength(12);
   });
@@ -170,7 +182,7 @@ describe('auto-advance', () => {
     a.start();
     vi.advanceTimersByTime(AUTO_NEXT_SECONDS * 1000);
     expect(fire).toHaveBeenCalledTimes(1);
-    expect(ticks).toEqual([5, 4, 3, 2, 1, 0]);
+    expect(ticks).toEqual([3, 2, 1, 0]); // round 11: 3 s (was 5)
     vi.advanceTimersByTime(10_000);
     expect(fire).toHaveBeenCalledTimes(1);
     expect(a.running).toBe(false);
@@ -201,5 +213,142 @@ describe('auto-advance', () => {
     a.stop();
     vi.advanceTimersByTime(10_000);
     expect(fire).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('round 11: 10 / 20 / 30 questions', async () => {
+  const b = await import('../app/utils/battle');
+  const lesson = Array.from({ length: 12 }, (_, i) => ({ id: `w${i}`, term: `word${i}`, meaning: `nghĩa ${i}` }));
+
+  it('offers 10, 20, 30 with 20 by default, and caps at 2 × the words (1 × with one kind)', () => {
+    expect([...b.QUESTION_CHOICES]).toEqual([10, 20, 30]);
+    expect(b.DEFAULT_QUESTIONS).toBe(20);
+    expect(b.maxQuestions(12, 6)).toBe(24);
+    expect(b.maxQuestions(12, 1)).toBe(12);
+  });
+
+  it('30 questions from 15 words: every kind is spread, all six kinds, the JSON stays small', async () => {
+    const fifteen = Array.from({ length: 15 }, (_, i) => ({ id: `w${i}`, term: `vocabulary${i}`, meaning: `một nghĩa tiếng Việt khá dài số ${i}` }));
+    const { questions } = await b.makeQuestions(fifteen, 30, 'battle-1', { rand: seeded(9), auto: 3 });
+    expect(questions).toHaveLength(30);
+    expect(new Set(questions.map((q) => q.kind)).size).toBe(6);
+    expect(questions.every((q) => q.auto === 3 && q.v === b.BATTLE_FORMAT)).toBe(true);
+    expect(new TextEncoder().encode(JSON.stringify(questions)).length).toBeLessThan(40_000);
+  });
+
+  it('score, hits and the boss still fit 30 questions (guard: answeredIndex ≤ 499, score ≤ 100 000, 200 a question)', () => {
+    expect(30 * (b.BASE_POINTS + b.SPEED_POINTS)).toBeLessThanOrEqual(100_000);
+    expect(b.bossHpFor(40, 30)).toBe(Math.ceil(40 * 30 * b.BOSS_SHARE));
+  });
+
+  it('a lesson shorter than the choice: planQuestions never asks a word twice the same way', () => {
+    const plan = b.planQuestions(lesson.slice(0, 4), 30, ['type', 'listen', 'scramble'], seeded(3));
+    expect(plan).toHaveLength(8);
+    const seen = new Set(plan.map((p) => `${p.word.id}:${p.kind}`));
+    expect(seen.size).toBe(8);
+  });
+});
+
+describe('round 11: listen questions spoken on the phones', async () => {
+  const b = await import('../app/utils/battle');
+  const lesson = [
+    { id: 'a', term: 'environment', meaning: 'môi trường' },
+    { id: 'b', term: 'pollution', meaning: 'sự ô nhiễm' },
+    { id: 'c', term: 'nghề gốm', meaning: 'pottery (Vietnamese)' },
+  ];
+
+  it('the word is never in the JSON as plain text, and the phone gets it back', async () => {
+    const { questions } = await b.makeQuestions(lesson, 3, 'bat-42', { kinds: ['listen'], say: 'phone' });
+    const json = JSON.stringify(questions).toLowerCase();
+    for (const w of lesson) expect(json).not.toContain(w.term.toLowerCase());
+    questions.forEach((q, i) => {
+      expect(q.say).toBe('phone');
+      expect(b.showWord(q.spoken!, 'bat-42', i)).toBe(lesson.find((w) => b.showWord(q.spoken!, 'bat-42', i) === w.term)?.term);
+    });
+    expect(new Set(questions.map((q, i) => b.showWord(q.spoken!, 'bat-42', i)))).toEqual(new Set(lesson.map((w) => w.term)));
+  });
+
+  it('another battle or index does not read it back', () => {
+    const hidden = b.hideWord('environment', 'bat-1', 0);
+    expect(b.showWord(hidden, 'bat-1', 0)).toBe('environment');
+    expect(b.showWord(hidden, 'bat-2', 0)).not.toBe('environment');
+    expect(b.showWord(hidden, 'bat-1', 1)).not.toBe('environment');
+  });
+
+  it('host only: no word for the phones at all', async () => {
+    const { questions } = await b.makeQuestions(lesson, 3, 'bat-42', { kinds: ['listen'], say: 'host' });
+    expect(questions.every((q) => q.spoken === undefined && b.speaksOnHost(q) && !b.speaksOnPhone(q))).toBe(true);
+  });
+
+  it('survives the stored JSON; an older battle (no say) is read on the projector', () => {
+    const q = { kind: 'listen', v: 3, meaning: '', pattern: '___', hash: 'h', say: 'both', spoken: 'abc', auto: 3 };
+    expect(b.parseQuestions(JSON.stringify([q]))[0]).toMatchObject({ say: 'both', spoken: 'abc', auto: 3 });
+    expect(b.speaksOnHost({ say: undefined })).toBe(true);
+    expect(b.speaksOnPhone({ say: undefined })).toBe(false);
+  });
+});
+
+describe('round 11: who is still playing', async () => {
+  const b = await import('../app/utils/battle');
+  const p = (id: string, answeredIndex: number, createdAt: string | null = null) => ({ id, name: id, score: 0, hits: 0, answeredIndex, createdAt });
+
+  it('counts players who answered one of the last two questions, or joined since', () => {
+    const started = [0, 10_000, 20_000, 30_000, 40_000].map((ms) => Date.parse('2026-12-17T08:00:00Z') + ms);
+    const players = [p('steady', 3), p('lostAt1', 1), p('justIn', -1, '2026-12-17T08:00:25Z'), p('neverAnswered', -1, '2026-12-17T08:00:01Z')];
+    expect(b.activePlayers(players, 4, started).map((x) => x.id)).toEqual(['steady', 'justIn']);
+    // the first two questions: everyone counts
+    expect(b.activePlayers(players, 1, started)).toHaveLength(4);
+  });
+});
+
+describe('round 11: the phone keeps up without waiting for the 30 s poll', async () => {
+  const b = await import('../app/utils/battle');
+
+  it('expects the reveal after the deadline and the next question after the pause', () => {
+    const t = 1_000_000;
+    expect(b.expectedReads('question', t, 20, 3)).toEqual([t + 20_000 + 1500, t + 23_000 + 1500]);
+    expect(b.expectedReads('reveal', t, 20, 3)).toEqual([t + 3000 + 1500]);
+    expect(b.expectedReads('ended', t, 20, 3)).toEqual([]);
+    expect(b.expectedReads('question', t, 20, 3).length + b.expectedReads('reveal', t, 20, 3).length).toBeLessThanOrEqual(b.MAX_EXPECTED_READS);
+  });
+
+  it('counts down by the server clock, whenever the phone heard of the question', () => {
+    const start = 5_000_000;
+    expect(b.secondsLeft(start, 20, start + 4_000)).toBe(16);
+    expect(b.secondsLeft(start, 20, start + 25_000)).toBe(0);
+    // a phone whose clock is behind still never shows more than the question's time
+    expect(b.secondsLeft(start, 20, start - 3_000)).toBe(20);
+  });
+});
+
+describe('round 11: wordform questions in a battle', async () => {
+  const b = await import('../app/utils/battle');
+  const lesson = [
+    { id: 'a', term: 'beauty', meaning: 'vẻ đẹp' },
+    { id: 'b', term: 'decide', meaning: 'quyết định' },
+    { id: 'c', term: 'apple', meaning: 'quả táo' },
+  ];
+  const forms = new Map([
+    ['a', { from: 'n', to: 'adj', answer: 'beautiful' }],
+    ['b', { from: 'v', to: 'n', answer: 'decision' }],
+  ]);
+
+  it('only words with a form get one; the answer is checked by its hash like the others', async () => {
+    const { questions, keys } = await b.makeQuestions(lesson, 6, 'bf-1', { kinds: ['wordform', 'type'], forms, rand: seeded(5) });
+    const wf = questions.map((q, i) => ({ q, k: keys[i]!, i })).filter((x) => x.q.kind === 'wordform');
+    expect(wf.length).toBe(2);
+    for (const { q, k, i } of wf) {
+      expect(q.term === 'beauty' || q.term === 'decide').toBe(true);
+      expect(q.toPos).toBeTruthy();
+      expect(JSON.stringify(q)).not.toContain(k.term); // the answer is never in the question
+      expect(await b.checkAnswer('bf-1', i, q, k.term)).toBe(true);
+      expect(await b.checkAnswer('bf-1', i, q, q.term!)).toBe(false);
+    }
+    expect(b.parseQuestions(JSON.stringify(questions)).filter((q) => q.kind === 'wordform')).toHaveLength(2);
+  });
+
+  it('an older phone (format 2) is told to reload a battle with wordform questions', () => {
+    expect(b.battleNeedsUpdate(JSON.stringify([{ kind: 'wordform', v: 3, meaning: '', pattern: '_', hash: 'h', term: 'x', toPos: 'adj' }]))).toBe(false);
+    expect(b.BATTLE_FORMAT).toBe(3);
   });
 });

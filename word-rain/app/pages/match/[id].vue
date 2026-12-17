@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { posShort } from '../../utils/wordLine';
 /** Ghép cặp: memory game, an English word and its meaning make a pair. */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { createMatchGame, dealMatch, type MatchCard } from '../../utils/miniGames';
@@ -145,6 +146,7 @@ onBeforeUnmount(() => {
               @click="flip(i)"
             >
               <span v-if="isUp(i)" v-fit-text="{ min: 14 }" class="text" :class="{ term: c.side === 'term' }">{{ c.text }}</span>
+              <span v-if="isUp(i) && c.pos" class="pos-tag">{{ posShort(c.pos) }}</span>
               <span v-else class="back font-arcade" aria-hidden="true">?</span>
             </button>
           </li>
@@ -278,5 +280,16 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   justify-content: center;
   gap: var(--sp-3);
+}
+/* part of speech, round 11 */
+.pos-tag {
+  display: inline-block;
+  margin-left: var(--sp-1);
+  color: var(--color-info);
+  font-family: var(--font-pixel);
+  font-size: var(--fs-sm);
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
 }
 </style>

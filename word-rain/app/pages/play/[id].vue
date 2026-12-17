@@ -41,7 +41,7 @@ async function load() {
   try {
     const { wordSet, words: fetched } = await getWordSetWithWords(wordSetId.value, { offlineCopy: true });
     title.value = wordSet.title;
-    words.value = fetched.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning }));
+    words.value = fetched.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning, pos: w.pos ?? null }));
     handoff.remember({ id: wordSetId.value, title: title.value, words: words.value });
   } catch (e: any) {
     error.value = e.message ?? 'Không tải được bài học';

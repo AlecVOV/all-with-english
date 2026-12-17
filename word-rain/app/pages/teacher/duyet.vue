@@ -88,7 +88,7 @@ async function load() {
         const last = revisions[0] ?? null;
         return {
           lesson,
-          items: words.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning })),
+          items: words.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning, pos: w.pos ?? null })),
           before: last && last.action !== 'create' ? (last.before?.items ?? null) : null,
           last,
           folderId: lesson.folderId ?? '',

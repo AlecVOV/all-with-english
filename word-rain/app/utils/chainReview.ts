@@ -46,7 +46,7 @@ export async function fillMeanings<R extends MeaningRow>(
         timeoutMs,
         null,
       );
-      row.pos = info?.partOfSpeech ?? null;
+      row.pos = row.pos ?? info?.partOfSpeech ?? null;
       if (!row.meaning) {
         row.meaning = info?.gloss ?? info?.definition ?? null;
         row.source = row.meaning ? (info?.source ?? 'dictionaryapi') : null;

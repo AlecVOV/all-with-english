@@ -14,10 +14,12 @@ export type BattleStatus = 'lobby' | 'question' | 'reveal' | 'ended';
  * finds a newer `v` (or a kind it does not know) asks to reload the app
  * instead of guessing (the PWA cache can keep an old app around).
  * v1 (round 4): no `kind`, always typing. v2 (round 5): six kinds.
+ * v3 (round 11): `say` and `spoken` on listen questions (the phones speak
+ * the word), `auto` (seconds between questions), a word may come twice.
  */
-export const BATTLE_FORMAT = 2;
+export const BATTLE_FORMAT = 3;
 
-export const QUESTION_KINDS = ['type', 'choice-word', 'choice-meaning', 'scramble', 'listen', 'truefalse'] as const;
+export const QUESTION_KINDS = ['type', 'choice-word', 'choice-meaning', 'scramble', 'listen', 'truefalse', 'wordform'] as const;
 export type QuestionKind = (typeof QUESTION_KINDS)[number];
 
 export const KIND_LABELS: Record<QuestionKind, string> = {
@@ -27,6 +29,7 @@ export const KIND_LABELS: Record<QuestionKind, string> = {
   scramble: 'Xếp chữ',
   listen: 'Nghe gõ',
   truefalse: 'Đúng / Sai',
+  wordform: 'Biến đổi từ',
 };
 
 export interface BattleQuestion {
@@ -46,7 +49,31 @@ export interface BattleQuestion {
   scrambled?: string;
   /** the meaning paired with `term` (truefalse) — right or deliberately wrong */
   shownMeaning?: string;
+  /** (listen) who reads the word aloud */
+  say?: SpeakAt;
+  /** (listen, when phones speak) the word, scrambled with the battle id: see hideWord(). Not secret, only not plain text. */
+  spoken?: string;
+  /** seconds between the reveal and the next question (phones use it to know when to look again) */
+  auto?: number;
+  /** (wordform) the given word's part of speech and the one asked for: "beauty (n) → ? (adj)" */
+  fromPos?: string;
+  toPos?: string;
 }
+
+/** (wordform) for one lesson word: the form asked, with a single right answer (one hash) */
+export interface BattleForm {
+  from: string;
+  to: string;
+  answer: string;
+}
+
+/** where "listen" questions are read aloud */
+export type SpeakAt = 'phone' | 'host' | 'both';
+export const SPEAK_AT_LABELS: Record<SpeakAt, string> = { phone: 'Điện thoại học sinh', host: 'Máy chiếu', both: 'Cả hai' };
+export const speaksOnPhone = (q: Pick<BattleQuestion, 'say'>) => q.say === 'phone' || q.say === 'both';
+export const speaksOnHost = (q: Pick<BattleQuestion, 'say'>) => q.say === undefined || q.say === 'host' || q.say === 'both';
+/** replays a phone allows per listen question (slow ones included) */
+export const LISTEN_REPLAYS = 3;
 
 /** What only the host's screen knows, to show the answer. */
 export interface QuestionKey {
@@ -56,15 +83,55 @@ export interface QuestionKey {
   truth?: boolean;
 }
 
-export const QUESTION_CHOICES = [5, 10, 15] as const;
+export const QUESTION_CHOICES = [10, 20, 30] as const;
+export const DEFAULT_QUESTIONS = 20;
 export const SECONDS_CHOICES = [15, 20, 30] as const;
 /** a correct answer is worth BASE_POINTS plus up to SPEED_POINTS for answering fast */
 export const BASE_POINTS = 100;
 export const SPEED_POINTS = 100;
 /** the boss has this share of the hits the class could deal at most */
 export const BOSS_SHARE = 0.6;
-/** seconds between the answer and the next question */
-export const AUTO_NEXT_SECONDS = 5;
+/** seconds between the answer and the next question (round 11: 3, the teacher may pick 2/3/5) */
+export const AUTO_NEXT_SECONDS = 3;
+export const AUTO_NEXT_CHOICES = [2, 3, 5] as const;
+/** a word is asked at most this many times in one battle, each time as another kind */
+export const MAX_USES_PER_WORD = 2;
+
+/**
+ * How many questions a lesson can give: every word once, and a second time
+ * as another kind when there are at least two kinds to choose from.
+ */
+export function maxQuestions(wordCount: number, kindCount: number): number {
+  return wordCount * (kindCount >= 2 ? MAX_USES_PER_WORD : 1);
+}
+
+// ---------- listen: the word, scrambled for the phones ----------
+
+const utf8 = (s: string) => new TextEncoder().encode(s);
+function xorWith(bytes: Uint8Array, key: Uint8Array): Uint8Array {
+  return bytes.map((b, i) => b ^ key[i % key.length]!);
+}
+const toBase64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const fromBase64 = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+
+/**
+ * The listen question's word for the phones to speak: XOR with the battle id
+ * and the question's index, then base64, so it never sits in the JSON as
+ * plain text (a quick look at the network does not show it). This is NOT
+ * security: anyone with the battle id can undo it. The answer is still
+ * checked against its hash, like every kind.
+ */
+export function hideWord(word: string, battleId: string, index: number): string {
+  return toBase64(xorWith(utf8(word), utf8(`${battleId}#${index}`)));
+}
+
+export function showWord(hidden: string, battleId: string, index: number): string | null {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(xorWith(fromBase64(hidden), utf8(`${battleId}#${index}`)));
+  } catch {
+    return null;
+  }
+}
 
 async function sha256Hex(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);
@@ -119,15 +186,63 @@ export interface MakeOptions {
   /** kinds to use; empty or missing = mix them all */
   kinds?: readonly QuestionKind[];
   rand?: () => number;
+  /** who reads listen questions (default: the phones) */
+  say?: SpeakAt;
+  /** seconds between questions, written on every question for the phones */
+  auto?: number;
+  /** (wordform) lesson word id → the form to ask; words without one never get a wordform question */
+  forms?: ReadonlyMap<string, BattleForm>;
+}
+
+const needsOthers = (k: QuestionKind) => k === 'choice-word' || k === 'choice-meaning' || k === 'truefalse';
+
+/**
+ * Which word becomes which question. Every word once first (in a random
+ * order, kinds spread evenly); if more questions are wanted, words come back
+ * a second time as another kind, never twice in a row. At most
+ * maxQuestions() questions.
+ */
+export function planQuestions<W extends GameWord>(
+  words: readonly W[],
+  n: number,
+  kinds: readonly QuestionKind[],
+  rand: () => number = Math.random,
+  /** a kind only some words can be (wordform): false = skip it for that word */
+  canUse: (w: W, k: QuestionKind) => boolean = () => true,
+): Array<{ word: W; kind: QuestionKind }> {
+  const usable = (k: QuestionKind) => (!needsOthers(k) || words.length >= 2) && (k !== 'wordform' || words.some((w) => canUse(w, k)));
+  const allowed = shuffle(kinds.filter(usable).length ? kinds.filter(usable) : (['type'] as QuestionKind[]), rand);
+  const total = Math.min(n, maxQuestions(words.length, allowed.length));
+  const first = shuffle(words, rand).slice(0, total);
+  /** the i-th kind of the rotation this word can be (typing when none: every word can) */
+  const kindFor = (word: W, i: number, among: readonly QuestionKind[]) => {
+    for (let s = 0; s < among.length; s += 1) {
+      const k = among[(i + s) % among.length]!;
+      if (canUse(word, k)) return k;
+    }
+    return 'type'; // every word can be typed
+  };
+  const out = first.map((word, i) => ({ word, kind: kindFor(word, i, allowed) }));
+  if (out.length < total) {
+    const firstKind = new Map(out.map((q) => [q.word.id, q.kind]));
+    let again = shuffle(first, rand).slice(0, total - out.length);
+    // never the same word twice in a row across the two rounds
+    if (again.length > 1 && again[0]!.id === out.at(-1)!.word.id) again = [...again.slice(1), again[0]!];
+    again.forEach((word, i) => {
+      const was = firstKind.get(word.id);
+      const others = allowed.filter((k) => k !== was && canUse(word, k));
+      // no other kind this word can be: it is not asked twice (the battle is a question shorter)
+      if (others.length) out.push({ word, kind: others[i % others.length]! });
+    });
+  }
+  return out;
 }
 
 /**
- * Up to `n` random words of the lesson, each turned into a question of one of
- * the allowed kinds (spread evenly, in a random order). Kinds that need other
- * words (choices, true/false) fall back to typing for a one-word lesson.
- * Half the true/false questions pair the word with a wrong meaning on purpose.
- * Returns the public questions (Battle.questions), the English answers and
- * the host-only keys.
+ * Up to `n` questions from the lesson (planQuestions), each of one of the
+ * allowed kinds. Half the true/false questions pair the word with a wrong
+ * meaning on purpose. Returns the public questions (Battle.questions), the
+ * English answers and the host-only keys.
  */
 export async function makeQuestions(
   words: readonly GameWord[],
@@ -137,25 +252,20 @@ export async function makeQuestions(
 ): Promise<{ questions: BattleQuestion[]; answers: string[]; keys: QuestionKey[] }> {
   const o: MakeOptions = typeof opts === 'function' ? { rand: opts, kinds: ['type'] } : opts;
   const rand = o.rand ?? Math.random;
-  const allowed = shuffle(o.kinds?.length ? [...new Set(o.kinds)] : [...QUESTION_KINDS], rand);
-  const picked = shuffle(words, rand).slice(0, n);
+  const forms = o.forms ?? new Map<string, BattleForm>();
+  const plan = planQuestions(words, n, o.kinds?.length ? [...new Set(o.kinds)] : [...QUESTION_KINDS], rand, (w, k) => k !== 'wordform' || forms.has(w.id));
   const terms = words.map((w) => w.term);
   const meanings = words.map((w) => w.meaning);
-  const kinds = picked.map((_, i) => {
-    const k = allowed[i % allowed.length]!;
-    const needsOthers = k === 'choice-word' || k === 'choice-meaning' || k === 'truefalse';
-    return needsOthers && words.length < 2 ? 'type' : k;
-  });
+  const say: SpeakAt = o.say ?? 'phone';
   // exactly half (rounded down) of the true/false pairs are wrong
-  const tfCount = kinds.filter((k) => k === 'truefalse').length;
+  const tfCount = plan.filter((p) => p.kind === 'truefalse').length;
   const truths = shuffle(Array.from({ length: tfCount }, (_, i) => i >= Math.floor(tfCount / 2)), rand);
   let tf = 0;
 
   const questions: BattleQuestion[] = [];
   const keys: QuestionKey[] = [];
-  for (const [i, w] of picked.entries()) {
-    const kind = kinds[i]!;
-    const base = { kind, v: BATTLE_FORMAT, meaning: w.meaning, pattern: gapWord(w.term, rand) };
+  for (const [i, { word: w, kind }] of plan.entries()) {
+    const base = { kind, v: BATTLE_FORMAT, meaning: w.meaning, pattern: gapWord(w.term, rand), ...(o.auto ? { auto: o.auto } : {}) };
     const key: QuestionKey = { term: w.term, meaning: w.meaning };
     let q: BattleQuestion;
     if (kind === 'choice-word') {
@@ -165,22 +275,27 @@ export async function makeQuestions(
     } else if (kind === 'scramble') {
       q = { ...base, scrambled: scramble(w.term, rand), hash: '' };
     } else if (kind === 'listen') {
-      q = { ...base, meaning: '', pattern: blankMask(w.term), hash: '' };
+      q = { ...base, meaning: '', pattern: blankMask(w.term), say, ...(say !== 'host' ? { spoken: hideWord(w.term, battleId, i) } : {}), hash: '' };
     } else if (kind === 'truefalse') {
       const truth = truths[tf++] ?? true;
       const shown = truth ? w.meaning : (distractors(w.meaning, meanings, rand, 1)[0] ?? w.meaning);
       // a one-word lesson has no wrong meaning to show: then the pair is simply right
       key.truth = sameText(shown, w.meaning);
       q = { ...base, meaning: '', term: w.term, shownMeaning: shown, hash: '' };
+    } else if (kind === 'wordform') {
+      const f = forms.get(w.id)!;
+      key.term = f.answer;
+      key.meaning = `${w.term} (${f.from}) → ${f.answer} (${f.to})`;
+      q = { ...base, term: w.term, fromPos: f.from, toPos: f.to, pattern: blankMask(f.answer), hash: '' };
     } else {
       q = { ...base, hash: '' };
     }
-    const right = kind === 'truefalse' ? key.truth! : kind === 'choice-meaning' ? w.meaning : w.term;
+    const right = kind === 'truefalse' ? key.truth! : kind === 'choice-meaning' ? w.meaning : kind === 'wordform' ? forms.get(w.id)!.answer : w.term;
     q.hash = await answerHash(battleId, hashInput(kind, i, right));
     questions.push(q);
     keys.push(key);
   }
-  return { questions, answers: picked.map((w) => w.term), keys };
+  return { questions, answers: keys.map((k) => k.term), keys };
 }
 
 /** Points for a correct answer with `secondsLeft` of `seconds` remaining. */
@@ -215,6 +330,24 @@ export function rankOf(players: readonly PlayerLike[], id: string): number {
 
 export function totalHits(players: readonly PlayerLike[]): number {
   return players.reduce((s, p) => s + p.hits, 0);
+}
+
+/**
+ * (round 11) Players still playing at question `index`: they answered one of
+ * the two questions before it (or this one), or joined after the battle got
+ * to the question before last. Someone who left or lost the connection stops
+ * counting after two questions, so "everyone answered" does not wait for
+ * them. `joinedAt` (epoch ms, server time) is when their row was created;
+ * `startedAt[i]` (same clock) when question i began.
+ */
+export function activePlayers<P extends PlayerLike & { createdAt?: string | null }>(players: readonly P[], index: number, startedAt: readonly number[]): P[] {
+  if (index < 2) return [...players];
+  const since = startedAt[index - 2];
+  return players.filter((p) => {
+    if (p.answeredIndex >= index - 2) return true;
+    const joined = p.createdAt ? Date.parse(p.createdAt) : NaN;
+    return since !== undefined && Number.isFinite(joined) && joined >= since;
+  });
 }
 
 /** Players who answered question `index` (right or wrong). */
@@ -253,11 +386,17 @@ export function parseQuestions(value: unknown): BattleQuestion[] {
     if (Array.isArray(q.options) && q.options.every(isStr)) out.options = q.options as string[];
     if (isStr(q.scrambled)) out.scrambled = q.scrambled;
     if (isStr(q.shownMeaning)) out.shownMeaning = q.shownMeaning;
+    if (q.say === 'phone' || q.say === 'host' || q.say === 'both') out.say = q.say;
+    if (isStr(q.spoken)) out.spoken = q.spoken;
+    if (typeof q.auto === 'number' && q.auto > 0 && q.auto <= 30) out.auto = q.auto;
+    if (isStr(q.fromPos)) out.fromPos = q.fromPos;
+    if (isStr(q.toPos)) out.toPos = q.toPos;
     const ok =
       (kind !== 'choice-word' || (out.options?.length ?? 0) >= 2) &&
       (kind !== 'choice-meaning' || (!!out.term && (out.options?.length ?? 0) >= 2)) &&
       (kind !== 'scramble' || !!out.scrambled) &&
-      (kind !== 'truefalse' || (!!out.term && !!out.shownMeaning));
+      (kind !== 'truefalse' || (!!out.term && !!out.shownMeaning)) &&
+      (kind !== 'wordform' || (!!out.term && !!out.toPos));
     return ok ? out : { ...BROKEN };
   });
 }
@@ -273,8 +412,8 @@ export function battleNeedsUpdate(value: unknown): boolean {
 // ---------- auto-advance on the host ----------
 
 export interface AutoAdvance {
-  /** start counting down from `seconds` (restarts if running) */
-  start(): void;
+  /** start counting down from `seconds` (or the given number; restarts if running) */
+  start(from?: number): void;
   pause(): void;
   resume(): void;
   /** fire now */
@@ -304,9 +443,9 @@ export function createAutoAdvance(seconds: number, onTick: (left: number) => voi
     onFire();
   };
   return {
-    start() {
+    start(from = seconds) {
       clear();
-      left = seconds;
+      left = from;
       paused = false;
       onTick(left);
       timer = setInterval(() => {
@@ -339,4 +478,30 @@ export function createAutoAdvance(seconds: number, onTick: (left: number) => voi
       return timer !== null;
     },
   };
+}
+
+// ---------- the phone: server-time clock and expected reads (round 11) ----------
+
+/** how long after an expected change the phone reads the battle itself */
+export const EXPECT_GRACE_MS = 1500;
+/** extra reads a phone makes for one question at most */
+export const MAX_EXPECTED_READS = 3;
+
+/**
+ * When the phone should read the battle itself if nothing has come (server
+ * epoch ms). During a question: just after its deadline (the reveal), and
+ * just after the deadline plus the pause (the next question). During a
+ * reveal: just after the pause. The safety poll stays slow (30 s once the
+ * WebSocket is up), so these few reads are what keeps a phone whose
+ * subscription quietly stalled within ~1.5 s of the class.
+ */
+export function expectedReads(status: string | null, changedAt: number, seconds: number, autoSeconds: number): number[] {
+  if (status === 'question') return [changedAt + seconds * 1000 + EXPECT_GRACE_MS, changedAt + (seconds + autoSeconds) * 1000 + EXPECT_GRACE_MS];
+  if (status === 'reveal') return [changedAt + autoSeconds * 1000 + EXPECT_GRACE_MS];
+  return [];
+}
+
+/** Seconds left of a question that began at `startedAt` (server ms), by the server's clock: every phone ends together. */
+export function secondsLeft(startedAt: number, seconds: number, now: number): number {
+  return Math.max(0, Math.min(seconds, (startedAt + seconds * 1000 - now) / 1000));
 }

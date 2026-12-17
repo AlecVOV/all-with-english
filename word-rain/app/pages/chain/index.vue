@@ -74,6 +74,8 @@ const verified = new Set<string>();
 /** single words no dictionary has: playing one costs a heart */
 const missing = new Set<string>();
 const meanings = new Map<string, string>();
+/** the lesson's parts of speech (round 11) */
+const kinds = new Map<string, string>();
 
 const names = computed(() => ({ A: 'Em', B: `Máy (${DIFFICULTY_LABELS[level.value]})` }));
 const myTurn = computed(() => phase.value === 'play' && state.value.turn === 'A' && !state.value.winner);
@@ -183,10 +185,14 @@ async function start() {
     const [full, common, basic] = await Promise.all([loadWordList('full'), loadWordList('common'), loadWordList('basic')]);
     lessonSet = new Set();
     meanings.clear();
+    kinds.clear();
     if (lessonId.value) {
       const { words } = await getWordSetWithWords(lessonId.value, { offlineCopy: true });
       lessonSet = lessonWordSet(words.map((w) => w.term));
-      for (const w of words) meanings.set(normalizeWord(w.term), w.meaning);
+      for (const w of words) {
+        meanings.set(normalizeWord(w.term), w.meaning);
+        if (w.pos) kinds.set(normalizeWord(w.term), w.pos);
+      }
     }
     dict = makeDictionary(full, lessonSet);
     cpuWords = { basic: makeDictionary(basic), common: makeDictionary(common), full: dict, lesson: [...lessonSet] };
@@ -334,10 +340,10 @@ onBeforeUnmount(() => {
           <PixelButton @click="phase = 'setup'">Đổi cài đặt</PixelButton>
         </div>
       </PixelPanel>
-      <ChainReview :key="state.turnNo" :chain="state.chain" :names="names" me="A" :meanings="meanings" class="review" @pick="(w) => (picked = w)" />
+      <ChainReview :key="state.turnNo" :chain="state.chain" :names="names" me="A" :meanings="meanings" :kinds="kinds" class="review" @pick="(w) => (picked = w)" />
     </template>
 
-    <WordInfoDialog :word="picked" :meaning="picked ? meanings.get(normalizeWord(picked)) : null" @close="picked = null" />
+    <WordInfoDialog :word="picked" :meaning="picked ? meanings.get(normalizeWord(picked)) : null" :pos="picked ? kinds.get(normalizeWord(picked)) : null" @close="picked = null" />
   </main>
 </template>
 

@@ -13,7 +13,7 @@ const emit = defineEmits<{ answer: [value: string | boolean] }>();
 
 const typed = ref('');
 const inputRef = ref<{ focus: () => void; commit: () => string } | null>(null);
-const typing = ['type', 'scramble', 'listen'].includes(props.q.kind);
+const typing = ['type', 'scramble', 'listen', 'wordform'].includes(props.q.kind);
 
 function sendTyped() {
   // read the field itself: a phone keyboard may still be composing the word

@@ -208,6 +208,8 @@ const schema = a.schema({
       wordSet: a.belongsTo('WordSet', 'wordSetId'),
       term: a.string().required(),
       meaning: a.string().required(),
+      /** (round 11) part of speech, optional; lessons keep theirs in WordSet.items[].pos */
+      pos: a.string(),
       order: a.integer().required(),
     })
     .authorization((allow) => [

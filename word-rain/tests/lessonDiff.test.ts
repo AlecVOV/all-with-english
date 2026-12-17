@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { assignItemIds, diffItems, isApproved, itemsBytes, LESSON_MAX_BYTES, lessonSizeProblem, lessonStatus, parseItems, parseSnapshot, summarizeChange } from '../app/utils/lessonDiff';
 
-const w = (id: string, term: string, meaning = `nghĩa ${term}`) => ({ id, term, meaning });
+const w = (id: string, term: string, meaning = `nghĩa ${term}`, pos: string | null = null) => ({ id, term, meaning, pos });
 let n = 0;
 const newId = () => `new-${++n}`;
 
@@ -15,15 +15,36 @@ describe('lesson status', () => {
   });
 });
 
+describe('parts of speech (round 11)', () => {
+  it('assignItemIds always sends the pos key (the server refuses a list without it)', () => {
+    const out = assignItemIds([{ term: 'beauty', meaning: 'vẻ đẹp', pos: 'noun' }, { term: 'run', meaning: 'chạy' }], [], newId);
+    expect(out.map((x) => x.pos)).toEqual(['noun', null]);
+    expect(out.every((x) => 'pos' in x)).toBe(true);
+  });
+
+  it('a changed part of speech is a change, and the summary says so', () => {
+    const before = [w('1', 'apple', '(n) quả táo'), w('2', 'run', 'chạy')];
+    const after = [w('1', 'apple', 'quả táo', 'noun'), w('2', 'run', 'chạy', 'verb')];
+    expect(diffItems(before, after).changed).toHaveLength(2);
+    expect(summarizeChange('A', before, 'A', after)).toBe('sửa 1 nghĩa, sửa 2 loại từ');
+    // an item saved before round 11 (no key) equals one with pos null
+    expect(diffItems([{ id: '1', term: 'a', meaning: 'b' }], [w('1', 'a', 'b')]).changed).toHaveLength(0);
+  });
+
+  it('parseItems keeps the part of speech, missing → null', () => {
+    expect(parseItems([{ id: '1', term: 'a', meaning: 'b', pos: 'noun' }, { id: '2', term: 'c', meaning: 'd' }])).toEqual([w('1', 'a', 'b', 'noun'), w('2', 'c', 'd')]);
+  });
+});
+
 describe('assignItemIds', () => {
   it('keeps the id of a word whose term did not change (case/spacing ignored), new ids otherwise', () => {
     n = 0;
     const prev = [w('a', 'apple'), w('b', 'look after')];
     const out = assignItemIds([{ term: 'Apple ', meaning: 'táo' }, { term: 'look  after', meaning: 'chăm sóc' }, { term: 'pear', meaning: 'lê' }], prev, newId);
     expect(out).toEqual([
-      { id: 'a', term: 'Apple', meaning: 'táo' },
-      { id: 'b', term: 'look  after', meaning: 'chăm sóc' },
-      { id: 'new-1', term: 'pear', meaning: 'lê' },
+      { id: 'a', term: 'Apple', meaning: 'táo', pos: null },
+      { id: 'b', term: 'look  after', meaning: 'chăm sóc', pos: null },
+      { id: 'new-1', term: 'pear', meaning: 'lê', pos: null },
     ]);
   });
 
@@ -64,7 +85,7 @@ describe('parsing AWSJSON', () => {
 });
 
 describe('lesson size (audit D1)', () => {
-  const item = (i: number, term: string, meaning: string) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, term, meaning });
+  const item = (i: number, term: string, meaning: string) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, term, meaning, pos: null });
 
   it('counts non-ASCII characters as up to 3 bytes (never under the real UTF-8 size)', () => {
     const items = [item(1, 'ăn', 'to eat – ăn uống'), item(2, 'cat', 'con mèo 🐱')];

@@ -73,7 +73,7 @@ export function useSpeech() {
    * `force`: speak even with the VOICE toggle off; the listening game needs
    * the words read out. Sound off still means silence.
    */
-  function speak(text: string, { force = false }: { force?: boolean } = {}) {
+  function speak(text: string, { force = false, rate = 0.9 }: { force?: boolean; /** 0.7 for "đọc chậm" */ rate?: number } = {}) {
     const s = synth();
     if (!s || !soundOn.value || (!speakOn.value && !force) || volume.value === 0 || document.hidden || !text.trim()) return;
     refreshVoices();
@@ -87,7 +87,7 @@ export function useSpeech() {
     // still gets its English voice when there is one
     if (voice) u.voice = voice;
     u.lang = voice?.lang.replace('_', '-') ?? 'en-US';
-    u.rate = 0.9;
+    u.rate = rate;
     u.volume = volume.value;
     u.onerror = (ev) => {
       // 'interrupted'/'canceled' are our own cancel() calls, not failures

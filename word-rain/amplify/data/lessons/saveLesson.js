@@ -45,6 +45,10 @@ function checkSize(beforeItems, afterItems) {
 }
 
 const MAX_WORDS = 1000;
+/** (round 11) longest part of speech; POS_MAX in app/utils/wordLine.ts */
+const MAX_POS = 30;
+/* the same text as APP_OUTDATED_TEXT in app/utils/apiGuard.ts (tests/lessonResolvers.test.ts checks) */
+const APP_OUTDATED = 'Có bản cập nhật, bấm để tải lại.';
 
 /**
  * (audit 1.6) Sign-up is open, so an editor (no group) gets limits that a
@@ -125,15 +129,25 @@ function cleanItems(raw) {
     const meaning = typeof w.meaning === 'string' ? w.meaning.trim() : '';
     if (!id || !term || !meaning) util.error('Từ số ' + i + ' thiếu từ hoặc nghĩa.', 'BadRequest');
     if (term.length > 120 || meaning.length > 300) util.error('Từ "' + term.slice(0, 30) + '" quá dài.', 'BadRequest');
+    // (round 11) an app from before parts of speech sends no "pos" key: saving would wipe them all
+    if (Object.keys(w).indexOf('pos') < 0) util.error(APP_OUTDATED, 'AppOutdated');
+    if (w.pos !== null && typeof w.pos !== 'string') util.error('Loại từ của "' + term.slice(0, 30) + '" không hợp lệ.', 'BadRequest');
+    const pos = typeof w.pos === 'string' && w.pos.trim() ? w.pos.trim() : null;
+    if (pos && pos.length > MAX_POS) util.error('Loại từ của "' + term.slice(0, 30) + '" quá dài (tối đa ' + MAX_POS + ' ký tự).', 'BadRequest');
     const key = term.toLowerCase();
     if (seen[key]) util.error('Từ "' + term + '" bị trùng trong bài.', 'BadRequest');
     seen[key] = true;
-    out.push({ id: id, term: term, meaning: meaning });
+    out.push({ id: id, term: term, meaning: meaning, pos: pos });
   }
   return out;
 }
 
 /** "+3 từ, −1 từ, sửa 2 nghĩa" (words matched by id). beforeItems null = a lesson still on Word rows. */
+/** an item's part of speech; items saved before round 11 have none */
+function posOf(w) {
+  return typeof w.pos === 'string' && w.pos ? w.pos : null;
+}
+
 function summarize(beforeTitle, beforeItems, afterTitle, afterItems) {
   const parts = [];
   if (beforeTitle !== afterTitle) parts.push('đổi tên bài');
@@ -151,6 +165,7 @@ function summarize(beforeTitle, beforeItems, afterTitle, afterItems) {
   let added = 0;
   let terms = 0;
   let meanings = 0;
+  let kinds = 0;
   for (const a of afterItems) {
     kept[a.id] = true;
     const b = old[a.id];
@@ -158,6 +173,7 @@ function summarize(beforeTitle, beforeItems, afterTitle, afterItems) {
     else {
       if (b.term !== a.term) terms = terms + 1;
       if (b.meaning !== a.meaning) meanings = meanings + 1;
+      if (posOf(b) !== posOf(a)) kinds = kinds + 1;
     }
   }
   let removed = 0;
@@ -168,6 +184,7 @@ function summarize(beforeTitle, beforeItems, afterTitle, afterItems) {
   if (removed) parts.push('−' + removed + ' từ');
   if (terms) parts.push('sửa ' + terms + ' từ');
   if (meanings) parts.push('sửa ' + meanings + ' nghĩa');
+  if (kinds) parts.push('sửa ' + kinds + ' loại từ');
   return parts.length ? parts.join(', ') : 'không đổi gì';
 }
 

@@ -16,7 +16,7 @@ export function useLessonWords(id: () => string) {
     try {
       const { wordSet, words: fetched } = await getWordSetWithWords(id(), { offlineCopy: true });
       title.value = wordSet.title;
-      words.value = fetched.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning }));
+      words.value = fetched.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning, pos: w.pos ?? null }));
     } catch (e) {
       error.value = (e as Error)?.message ?? 'Không tải được bài học';
     } finally {

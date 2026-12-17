@@ -10,6 +10,8 @@
  * the English definition from the dictionaries (dictionaryapi.dev, Wiktionary,
  * Datamuse; none has Vietnamese).
  */
+import { formatWordLines } from './wordLine';
+
 export interface ChainReviewEntry {
   word: string;
   /** part of speech, null when unknown */
@@ -18,12 +20,9 @@ export interface ChainReviewEntry {
   meaning: string | null;
 }
 
-const MISSING = '-';
-/** one line per entry: no line breaks inside a field, no " - " confusion from stray spaces */
-const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
-
+/** The same "term - pos - meaning" lines as the lesson files (utils/wordLine.ts). */
 export function chainToText(entries: readonly ChainReviewEntry[]): string {
-  return entries.map((e) => [clean(e.word), clean(e.pos) || MISSING, clean(e.meaning) || MISSING].join(' - ')).join('\n') + (entries.length ? '\n' : '');
+  return formatWordLines(entries.map((e) => ({ term: e.word, pos: e.pos, meaning: e.meaning })));
 }
 
 /** noi-tu-YYYY-MM-DD.txt, in the device's own date */
