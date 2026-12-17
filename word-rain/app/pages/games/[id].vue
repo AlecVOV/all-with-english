@@ -5,6 +5,7 @@ import { dueWords, loadSrs } from '../../utils/srs';
 import { browserStore, dayKey } from '../../utils/localStore';
 import { downloadText } from '../../utils/chainExport';
 import { formatWordLines, wordFileName } from '../../utils/wordLine';
+import { loadFamilies, wordFormQuestions, type Families } from '../../utils/wordForm';
 
 const route = useRoute();
 const wordSetId = computed(() => String(route.params.id));
@@ -16,6 +17,10 @@ const GAMES = computed(() => [
   { to: `/match/${wordSetId.value}`, name: 'MATCH', vi: 'Ghép cặp', desc: 'Lật thẻ, ghép từ tiếng Anh với nghĩa của nó.', tone: 'match' },
   { to: `/spell/${wordSetId.value}`, name: 'SPELL', vi: 'Điền chữ', desc: 'Từ bị che mất vài chữ cái, gõ lại cả từ.', tone: 'spell' },
   { to: `/chain?lesson=${wordSetId.value}`, name: 'CHAIN', vi: 'Nối từ', desc: 'Nối từ với máy hoặc với bạn. Từ trong bài được ×2 điểm.', tone: 'chain' },
+  // round 11: only when the lesson has a word form to ask
+  ...(wordForms.value > 0
+    ? [{ to: `/wordform/${wordSetId.value}`, name: 'WORD FORM', vi: 'Biến đổi từ', desc: `beauty (n) → ? (adj). ${wordForms.value} câu, mỗi câu một dạng của một từ.`, tone: 'form' }]
+    : []),
   { to: `/review/${wordSetId.value}`, name: 'CARDS', vi: 'Flashcard', desc: 'Lật thẻ ôn từ và nghĩa, nghe phát âm.', tone: 'cards' },
   {
     to: `/review/${wordSetId.value}?due=1`,
@@ -32,8 +37,16 @@ function downloadWords() {
 }
 
 const due = ref(0);
+/** Word Form questions this lesson can give (null: not counted yet) */
+const families = ref<Families | null>(null);
+const wordForms = computed(() => wordFormQuestions(words.value, families.value, { max: 20, rand: () => 0.5 }).length);
+const familiesLoaded = ref(false);
 onMounted(async () => {
   await load();
+  void loadFamilies()
+    .then((f) => (families.value = f))
+    .catch(() => {})
+    .finally(() => (familiesLoaded.value = true));
   due.value = dueWords(words.value, loadSrs(browserStore(), wordSetId.value), dayKey()).length;
 });
 </script>
@@ -56,6 +69,7 @@ onMounted(async () => {
           </NuxtLink>
         </li>
       </ul>
+      <p v-if="familiesLoaded && !wordForms" class="hint-form">Thêm loại từ cho các từ trong bài (ví dụ “beauty - noun - vẻ đẹp”) để mở trò Word Form — biến đổi từ.</p>
     </template>
   </main>
 </template>
@@ -67,6 +81,11 @@ onMounted(async () => {
 }
 .download {
   margin: calc(-1 * var(--sp-4)) 0 var(--sp-6);
+}
+.hint-form {
+  margin-top: var(--sp-5);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
 }
 .num {
   color: var(--color-info);
@@ -125,6 +144,9 @@ onMounted(async () => {
 }
 .chain .name {
   color: var(--color-info);
+}
+.form .name {
+  color: var(--color-highlight);
 }
 .today .name {
   color: var(--color-danger);

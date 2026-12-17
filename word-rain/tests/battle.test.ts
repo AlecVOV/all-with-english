@@ -98,7 +98,8 @@ describe('battle scoring', () => {
 describe('question kinds (round 5)', () => {
   it('spreads the mixed kinds over the battle, each question tagged with the format', async () => {
     const { questions, keys } = await makeQuestions(words, 12, 'b1', { rand: seeded(4) });
-    expect(new Set(questions.map((q) => q.kind))).toEqual(new Set(QUESTION_KINDS));
+    // round 11: wordform needs word forms (none here), every other kind is used
+    expect(new Set(questions.map((q) => q.kind))).toEqual(new Set(QUESTION_KINDS.filter((k) => k !== 'wordform')));
     for (const q of questions) expect(q.v).toBe(BATTLE_FORMAT);
     expect(keys).toHaveLength(12);
   });
@@ -317,5 +318,37 @@ describe('round 11: the phone keeps up without waiting for the 30 s poll', async
     expect(b.secondsLeft(start, 20, start + 25_000)).toBe(0);
     // a phone whose clock is behind still never shows more than the question's time
     expect(b.secondsLeft(start, 20, start - 3_000)).toBe(20);
+  });
+});
+
+describe('round 11: wordform questions in a battle', async () => {
+  const b = await import('../app/utils/battle');
+  const lesson = [
+    { id: 'a', term: 'beauty', meaning: 'vẻ đẹp' },
+    { id: 'b', term: 'decide', meaning: 'quyết định' },
+    { id: 'c', term: 'apple', meaning: 'quả táo' },
+  ];
+  const forms = new Map([
+    ['a', { from: 'n', to: 'adj', answer: 'beautiful' }],
+    ['b', { from: 'v', to: 'n', answer: 'decision' }],
+  ]);
+
+  it('only words with a form get one; the answer is checked by its hash like the others', async () => {
+    const { questions, keys } = await b.makeQuestions(lesson, 6, 'bf-1', { kinds: ['wordform', 'type'], forms, rand: seeded(5) });
+    const wf = questions.map((q, i) => ({ q, k: keys[i]!, i })).filter((x) => x.q.kind === 'wordform');
+    expect(wf.length).toBe(2);
+    for (const { q, k, i } of wf) {
+      expect(q.term === 'beauty' || q.term === 'decide').toBe(true);
+      expect(q.toPos).toBeTruthy();
+      expect(JSON.stringify(q)).not.toContain(k.term); // the answer is never in the question
+      expect(await b.checkAnswer('bf-1', i, q, k.term)).toBe(true);
+      expect(await b.checkAnswer('bf-1', i, q, q.term!)).toBe(false);
+    }
+    expect(b.parseQuestions(JSON.stringify(questions)).filter((q) => q.kind === 'wordform')).toHaveLength(2);
+  });
+
+  it('an older phone (format 2) is told to reload a battle with wordform questions', () => {
+    expect(b.battleNeedsUpdate(JSON.stringify([{ kind: 'wordform', v: 3, meaning: '', pattern: '_', hash: 'h', term: 'x', toPos: 'adj' }]))).toBe(false);
+    expect(b.BATTLE_FORMAT).toBe(3);
   });
 });

@@ -56,6 +56,9 @@ export interface Stats {
   seasons: string[];
   /** themes used at least once (counted from useTheme) */
   themesTried: number;
+  /** (round 11) Word Form: right answers in all, and rounds with every answer right */
+  wordFormCorrect: number;
+  perfectWordForms: number;
 }
 
 const EMPTY_STATS: Stats = {
@@ -85,6 +88,8 @@ const EMPTY_STATS: Stats = {
   chainRareFinishes: 0,
   seasons: [],
   themesTried: 0,
+  wordFormCorrect: 0,
+  perfectWordForms: 0,
 };
 
 export type Activity =
@@ -103,6 +108,7 @@ export type Activity =
   | { kind: 'match' }
   | { kind: 'spell'; score: number; total: number }
   | { kind: 'review'; cards: number }
+  | { kind: 'wordform'; correct: number; total: number }
   | {
       kind: 'battle';
       rank: number;
@@ -201,6 +207,8 @@ export const BADGES: readonly Badge[] = [
   { id: 'ears', name: 'Tai thính', desc: 'Xong 3 bài ở chế độ Nghe chép', group: 'review', tone: 'cyan', symbol: 'note', ...count(3, (s) => s.listenCleared) },
   { id: 'memory', name: 'Trí nhớ tốt', desc: 'Ghép xong một bàn Ghép cặp', group: 'variety', tone: 'lime', symbol: 'cards', ...count(1, (s) => s.matchesDone) },
   { id: 'speller', name: 'Chính tả 10/10', desc: 'Điền chữ đúng hết một lượt', group: 'variety', tone: 'yellow', symbol: 'check', ...count(1, (s) => s.perfectSpells) },
+  { id: 'wordform-50', name: 'Biến hoá', desc: 'Đúng 50 câu Word Form (biến đổi từ)', group: 'words', tone: 'cyan', symbol: 'bolt', ...count(50, (s) => s.wordFormCorrect) },
+  { id: 'wordform-perfect', name: 'Thợ rèn từ', desc: 'Đúng hết một lượt Word Form (ít nhất 5 câu)', group: 'words', tone: 'yellow', symbol: 'check', ...count(1, (s) => s.perfectWordForms) },
   { id: 'reviewer', name: 'Chăm ôn', desc: 'Ôn 50 thẻ ở mục "Ôn hôm nay"', group: 'review', tone: 'lime', symbol: 'cards', ...count(50, (s) => s.cardsReviewed) },
   { id: 'streak-3', name: 'Lửa nhỏ', desc: 'Học 3 ngày liên tiếp', group: 'streak', tone: 'orange', symbol: 'flame', ...count(3, (_s, k) => k.best) },
   { id: 'streak-7', name: 'Lửa lớn', desc: 'Học 7 ngày liên tiếp', group: 'streak', tone: 'red', symbol: 'flame', ...count(7, (_s, k) => k.best) },
@@ -320,6 +328,10 @@ function nextStats(s: Stats, a: Activity, newDay: boolean, today: string, ctx: A
   } else if (a.kind === 'spell') {
     n.gameKinds = addOnce(n.gameKinds, 'spell');
     if (a.total > 0 && a.score === a.total) n.perfectSpells++;
+  } else if (a.kind === 'wordform') {
+    n.gameKinds = addOnce(n.gameKinds, 'wordform');
+    n.wordFormCorrect += Math.max(0, a.correct);
+    if (a.total >= 5 && a.correct === a.total) n.perfectWordForms++;
   } else if (a.kind === 'review') {
     n.gameKinds = addOnce(n.gameKinds, 'review');
     n.cardsReviewed += a.cards;

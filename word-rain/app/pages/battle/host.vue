@@ -13,6 +13,8 @@ import { newRecordId } from '../../utils/mutationBatch';
 import { makeQr, type QrCode } from '../../utils/qr';
 import { bossKindFor } from '../../composables/useBoss';
 import { serverNow } from '../../utils/serverClock';
+import { FORM_SHORT, loadFamilies, wordFormQuestions } from '../../utils/wordForm';
+import type { BattleForm } from '../../utils/battle';
 import {
   activePlayers,
   answeredCount,
@@ -67,8 +69,12 @@ const form = ref({
   /** (round 11) seconds from the answer to the next question */
   auto: AUTO_NEXT_SECONDS as number,
 });
-/** "listen" needs a voice where it is read: the projector's only matters when it reads */
-const usableKinds = computed(() => QUESTION_KINDS.filter((k) => k !== 'listen' || form.value.say !== 'host' || canSpeak));
+/** (round 11) Word Form questions the chosen lesson can give, by word id: one right answer each (a battle checks one hash) */
+const battleForms = ref(new Map<string, BattleForm>());
+/** "listen" needs a voice where it is read: the projector's only matters when it reads; "wordform" needs word forms */
+const usableKinds = computed(() =>
+  QUESTION_KINDS.filter((k) => (k !== 'listen' || form.value.say !== 'host' || canSpeak) && (k !== 'wordform' || battleForms.value.size > 0)),
+);
 /** words in the chosen lesson: the question counts above 2 × that are greyed out */
 const lessonWordCount = ref<number | null>(null);
 const kindCount = computed(() => (form.value.mix ? usableKinds.value.length : form.value.kinds.filter((k) => usableKinds.value.includes(k)).length));
@@ -77,9 +83,21 @@ watch(
   () => form.value.wordSetId,
   async (id) => {
     lessonWordCount.value = null;
+    battleForms.value = new Map();
     if (!id) return;
     const { words } = await getWordSetWithWords(id).catch(() => ({ words: null }));
-    if (form.value.wordSetId === id) lessonWordCount.value = words?.length ?? null;
+    if (form.value.wordSetId !== id) return;
+    lessonWordCount.value = words?.length ?? null;
+    if (!words?.length) return;
+    const families = await loadFamilies().catch(() => null);
+    if (form.value.wordSetId !== id) return;
+    const byTerm = new Map(words.map((w) => [w.term.trim().toLowerCase(), w.id]));
+    const forms = new Map<string, BattleForm>();
+    for (const q of wordFormQuestions(words, families, { max: 1000 })) {
+      const wordId = byTerm.get(q.from.term);
+      if (wordId && q.answers.length === 1) forms.set(wordId, { from: FORM_SHORT[q.from.pos], to: FORM_SHORT[q.to], answer: q.answers[0]! });
+    }
+    battleForms.value = forms;
   },
 );
 const busy = ref(false);
@@ -179,7 +197,7 @@ async function create() {
     const plain = words.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning, pos: w.pos ?? null }));
     const kinds = form.value.mix ? usableKinds.value : form.value.kinds.filter((k) => usableKinds.value.includes(k));
     if (!kinds.length) throw new Error('Chọn ít nhất một kiểu câu hỏi.');
-    const made = await makeQuestions(plain, Math.min(form.value.count, maxQuestions(plain.length, kinds.length)), id, { kinds, say: form.value.say, auto: form.value.auto });
+    const made = await makeQuestions(plain, Math.min(form.value.count, maxQuestions(plain.length, kinds.length)), id, { kinds, say: form.value.say, auto: form.value.auto, forms: battleForms.value });
     const b = await battleApi.createBattle({
       id,
       wordSetId: wordSet.id,
@@ -262,6 +280,7 @@ const answerText = computed(() => {
   if (!q || !k) return '(không còn trên máy này)';
   if (q.kind === 'truefalse') return k.truth ? 'ĐÚNG' : `SAI — ${q.term} = ${k.meaning || '…'}`;
   if (q.kind === 'choice-meaning') return `${k.term} = ${k.meaning}`;
+  if (q.kind === 'wordform') return k.meaning || k.term;
   return k.term;
 });
 
@@ -452,6 +471,7 @@ onBeforeUnmount(() => {
               </label>
             </div>
             <p v-if="!canSpeak && form.say === 'host'" class="muted small">Trình duyệt này không đọc được tiếng Anh nên bỏ kiểu "Nghe gõ".</p>
+            <p v-if="form.wordSetId && !battleForms.size" class="muted small">"Biến đổi từ" cần loại từ trong bài (ví dụ beauty - noun - vẻ đẹp).</p>
           </fieldset>
           <fieldset class="field">
             <legend>Câu "Nghe gõ": phát âm ở</legend>

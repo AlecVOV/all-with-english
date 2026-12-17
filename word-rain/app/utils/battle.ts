@@ -19,7 +19,7 @@ export type BattleStatus = 'lobby' | 'question' | 'reveal' | 'ended';
  */
 export const BATTLE_FORMAT = 3;
 
-export const QUESTION_KINDS = ['type', 'choice-word', 'choice-meaning', 'scramble', 'listen', 'truefalse'] as const;
+export const QUESTION_KINDS = ['type', 'choice-word', 'choice-meaning', 'scramble', 'listen', 'truefalse', 'wordform'] as const;
 export type QuestionKind = (typeof QUESTION_KINDS)[number];
 
 export const KIND_LABELS: Record<QuestionKind, string> = {
@@ -29,6 +29,7 @@ export const KIND_LABELS: Record<QuestionKind, string> = {
   scramble: 'Xếp chữ',
   listen: 'Nghe gõ',
   truefalse: 'Đúng / Sai',
+  wordform: 'Biến đổi từ',
 };
 
 export interface BattleQuestion {
@@ -54,6 +55,16 @@ export interface BattleQuestion {
   spoken?: string;
   /** seconds between the reveal and the next question (phones use it to know when to look again) */
   auto?: number;
+  /** (wordform) the given word's part of speech and the one asked for: "beauty (n) → ? (adj)" */
+  fromPos?: string;
+  toPos?: string;
+}
+
+/** (wordform) for one lesson word: the form asked, with a single right answer (one hash) */
+export interface BattleForm {
+  from: string;
+  to: string;
+  answer: string;
 }
 
 /** where "listen" questions are read aloud */
@@ -179,6 +190,8 @@ export interface MakeOptions {
   say?: SpeakAt;
   /** seconds between questions, written on every question for the phones */
   auto?: number;
+  /** (wordform) lesson word id → the form to ask; words without one never get a wordform question */
+  forms?: ReadonlyMap<string, BattleForm>;
 }
 
 const needsOthers = (k: QuestionKind) => k === 'choice-word' || k === 'choice-meaning' || k === 'truefalse';
@@ -194,12 +207,22 @@ export function planQuestions<W extends GameWord>(
   n: number,
   kinds: readonly QuestionKind[],
   rand: () => number = Math.random,
+  /** a kind only some words can be (wordform): false = skip it for that word */
+  canUse: (w: W, k: QuestionKind) => boolean = () => true,
 ): Array<{ word: W; kind: QuestionKind }> {
-  const usable = (k: QuestionKind) => !needsOthers(k) || words.length >= 2;
+  const usable = (k: QuestionKind) => (!needsOthers(k) || words.length >= 2) && (k !== 'wordform' || words.some((w) => canUse(w, k)));
   const allowed = shuffle(kinds.filter(usable).length ? kinds.filter(usable) : (['type'] as QuestionKind[]), rand);
   const total = Math.min(n, maxQuestions(words.length, allowed.length));
   const first = shuffle(words, rand).slice(0, total);
-  const out = first.map((word, i) => ({ word, kind: allowed[i % allowed.length]! }));
+  /** the i-th kind of the rotation this word can be (typing when none: every word can) */
+  const kindFor = (word: W, i: number, among: readonly QuestionKind[]) => {
+    for (let s = 0; s < among.length; s += 1) {
+      const k = among[(i + s) % among.length]!;
+      if (canUse(word, k)) return k;
+    }
+    return 'type'; // every word can be typed
+  };
+  const out = first.map((word, i) => ({ word, kind: kindFor(word, i, allowed) }));
   if (out.length < total) {
     const firstKind = new Map(out.map((q) => [q.word.id, q.kind]));
     let again = shuffle(first, rand).slice(0, total - out.length);
@@ -207,8 +230,9 @@ export function planQuestions<W extends GameWord>(
     if (again.length > 1 && again[0]!.id === out.at(-1)!.word.id) again = [...again.slice(1), again[0]!];
     again.forEach((word, i) => {
       const was = firstKind.get(word.id);
-      const others = allowed.filter((k) => k !== was);
-      out.push({ word, kind: others[i % others.length]! });
+      const others = allowed.filter((k) => k !== was && canUse(word, k));
+      // no other kind this word can be: it is not asked twice (the battle is a question shorter)
+      if (others.length) out.push({ word, kind: others[i % others.length]! });
     });
   }
   return out;
@@ -228,7 +252,8 @@ export async function makeQuestions(
 ): Promise<{ questions: BattleQuestion[]; answers: string[]; keys: QuestionKey[] }> {
   const o: MakeOptions = typeof opts === 'function' ? { rand: opts, kinds: ['type'] } : opts;
   const rand = o.rand ?? Math.random;
-  const plan = planQuestions(words, n, o.kinds?.length ? [...new Set(o.kinds)] : [...QUESTION_KINDS], rand);
+  const forms = o.forms ?? new Map<string, BattleForm>();
+  const plan = planQuestions(words, n, o.kinds?.length ? [...new Set(o.kinds)] : [...QUESTION_KINDS], rand, (w, k) => k !== 'wordform' || forms.has(w.id));
   const terms = words.map((w) => w.term);
   const meanings = words.map((w) => w.meaning);
   const say: SpeakAt = o.say ?? 'phone';
@@ -257,15 +282,20 @@ export async function makeQuestions(
       // a one-word lesson has no wrong meaning to show: then the pair is simply right
       key.truth = sameText(shown, w.meaning);
       q = { ...base, meaning: '', term: w.term, shownMeaning: shown, hash: '' };
+    } else if (kind === 'wordform') {
+      const f = forms.get(w.id)!;
+      key.term = f.answer;
+      key.meaning = `${w.term} (${f.from}) → ${f.answer} (${f.to})`;
+      q = { ...base, term: w.term, fromPos: f.from, toPos: f.to, pattern: blankMask(f.answer), hash: '' };
     } else {
       q = { ...base, hash: '' };
     }
-    const right = kind === 'truefalse' ? key.truth! : kind === 'choice-meaning' ? w.meaning : w.term;
+    const right = kind === 'truefalse' ? key.truth! : kind === 'choice-meaning' ? w.meaning : kind === 'wordform' ? forms.get(w.id)!.answer : w.term;
     q.hash = await answerHash(battleId, hashInput(kind, i, right));
     questions.push(q);
     keys.push(key);
   }
-  return { questions, answers: plan.map((p) => p.word.term), keys };
+  return { questions, answers: keys.map((k) => k.term), keys };
 }
 
 /** Points for a correct answer with `secondsLeft` of `seconds` remaining. */
@@ -359,11 +389,14 @@ export function parseQuestions(value: unknown): BattleQuestion[] {
     if (q.say === 'phone' || q.say === 'host' || q.say === 'both') out.say = q.say;
     if (isStr(q.spoken)) out.spoken = q.spoken;
     if (typeof q.auto === 'number' && q.auto > 0 && q.auto <= 30) out.auto = q.auto;
+    if (isStr(q.fromPos)) out.fromPos = q.fromPos;
+    if (isStr(q.toPos)) out.toPos = q.toPos;
     const ok =
       (kind !== 'choice-word' || (out.options?.length ?? 0) >= 2) &&
       (kind !== 'choice-meaning' || (!!out.term && (out.options?.length ?? 0) >= 2)) &&
       (kind !== 'scramble' || !!out.scrambled) &&
-      (kind !== 'truefalse' || (!!out.term && !!out.shownMeaning));
+      (kind !== 'truefalse' || (!!out.term && !!out.shownMeaning)) &&
+      (kind !== 'wordform' || (!!out.term && !!out.toPos));
     return ok ? out : { ...BROKEN };
   });
 }
