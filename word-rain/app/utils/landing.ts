@@ -11,7 +11,7 @@ export const LANDING_PATH = '/gioi-thieu';
 export const LANDING_META = {
   title: 'Word Rain — học từ vựng tiếng Anh bằng game pixel',
   description:
-    'Từ rơi, gõ theo, nghe chép, ghép cặp, nối từ, flashcard và thi đấu cả lớp trên điện thoại. Giáo viên giao bài, xem tiến độ. Học sinh không cần tài khoản.',
+    'Từ rơi, gõ theo, nghe chép, ghép cặp, nối từ, Word Form, flashcard và thi đấu cả lớp. Giáo viên giao bài, xem tiến độ. Học sinh không cần tài khoản.',
   /** 1200×630 PNG in public/ (PNG: every share preview reads it, WebP not always) */
   image: '/landing/og.png',
   imageAlt: 'Word Rain: chữ WORD RAIN kiểu pixel, các từ tiếng Anh rơi xuống và khẩu pháo bắn từ',

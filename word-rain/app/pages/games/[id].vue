@@ -6,22 +6,21 @@ import { browserStore, dayKey } from '../../utils/localStore';
 import { downloadText } from '../../utils/chainExport';
 import { formatWordLines, wordFileName } from '../../utils/wordLine';
 import { loadFamilies, wordFormQuestions, type Families } from '../../utils/wordForm';
+import { GAMES as GAME_LIST } from '../../utils/games';
 
 const route = useRoute();
 const wordSetId = computed(() => String(route.params.id));
 const { title, words, loading, error, load } = useLessonWords(() => wordSetId.value);
 
+// the games of utils/games.ts (Word Form only with a word-form pair), then "Ôn hôm nay", a mode of the flashcards
 const GAMES = computed(() => [
-  { to: `/play/${wordSetId.value}`, name: 'WORD RAIN', vi: 'Từ rơi', desc: 'Gõ từ trước khi nó chạm đất, cuối bài đánh boss.', tone: 'rain' },
-  { to: `/play/${wordSetId.value}?style=copy`, name: 'COPY', vi: 'Gõ theo', desc: 'Từ rơi hiện sẵn chữ: gõ theo từng chữ, vỡ khối thì nghe đọc và xem nghĩa.', tone: 'copy' },
-  { to: `/match/${wordSetId.value}`, name: 'MATCH', vi: 'Ghép cặp', desc: 'Lật thẻ, ghép từ tiếng Anh với nghĩa của nó.', tone: 'match' },
-  { to: `/spell/${wordSetId.value}`, name: 'SPELL', vi: 'Điền chữ', desc: 'Từ bị che mất vài chữ cái, gõ lại cả từ.', tone: 'spell' },
-  { to: `/chain?lesson=${wordSetId.value}`, name: 'CHAIN', vi: 'Nối từ', desc: 'Nối từ với máy hoặc với bạn. Từ trong bài được ×2 điểm.', tone: 'chain' },
-  // round 11: only when the lesson has a word form to ask
-  ...(wordForms.value > 0
-    ? [{ to: `/wordform/${wordSetId.value}`, name: 'WORD FORM', vi: 'Biến đổi từ', desc: `beauty (n) → ? (adj). ${wordForms.value} câu, mỗi câu một dạng của một từ.`, tone: 'form' }]
-    : []),
-  { to: `/review/${wordSetId.value}`, name: 'CARDS', vi: 'Flashcard', desc: 'Lật thẻ ôn từ và nghĩa, nghe phát âm.', tone: 'cards' },
+  ...GAME_LIST.filter((g) => !g.needsWordForms || wordForms.value > 0).map((g) => ({
+    to: g.path(wordSetId.value),
+    name: g.name,
+    vi: g.vi,
+    desc: g.id === 'wordform' ? `beauty (n) → ? (adj). ${wordForms.value} câu, mỗi câu một dạng của một từ.` : g.desc,
+    tone: g.tone,
+  })),
   {
     to: `/review/${wordSetId.value}?due=1`,
     name: 'TODAY',
@@ -129,6 +128,9 @@ onMounted(async () => {
 }
 .rain .name {
   color: var(--color-highlight);
+}
+.listen .name {
+  color: var(--color-warm);
 }
 .copy .name {
   color: var(--color-success);
