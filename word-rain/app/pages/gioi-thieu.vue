@@ -8,10 +8,19 @@
  *
  * Shown in Arcade (the brand look) whatever theme the visitor saved; the
  * "try a theme" buttons preview others without saving anything.
+ *
+ * The games come from utils/games.ts (the lesson page lists the same ones),
+ * and every count on the page (games, battle question kinds and choices,
+ * themes, badges) is computed from the app's own data:
+ * tests/landingGames.test.ts keeps it that way. Screenshots:
+ * scripts/landing-shots.mjs.
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { LANDING_META, LANDING_PATH, absoluteUrl } from '../utils/landing';
-import { THEME_IDS, THEMES } from '../themes';
+import { DEFAULT_THEME, THEME_IDS, THEMES } from '../themes';
+import { GAMES, gameShot, vietnameseNumber } from '../utils/games';
+import { AUTO_NEXT_CHOICES, KIND_LABELS, QUESTION_CHOICES, QUESTION_KINDS } from '../utils/battle';
+import { BADGE_GROUPS, BADGES } from '../utils/achievements';
 import type { ThemeId } from '../themes/types';
 import type { GameWord } from '../composables/useGameState';
 import type { GameResult } from '../components/WordRainGame.vue';
@@ -54,63 +63,22 @@ function tryTheme(id: ThemeId) {
 onMounted(() => preview('arcade'));
 onBeforeUnmount(() => preview(null));
 
-interface Shot {
-  src: string;
-  alt: string;
-  w: number;
-  h: number;
-}
-const phone = (name: string, alt: string): Shot => ({ src: `/landing/${name}.webp`, alt, w: 390, h: 760 });
-
-const GAMES: Array<{ name: string; vi: string; text: string; shot: Shot }> = [
-  {
-    name: 'WORD RAIN',
-    vi: 'Từ rơi',
-    text: 'Nghĩa tiếng Việt rơi xuống, gõ đúng từ tiếng Anh để khẩu pháo bắn hạ. Có vật phẩm, combo, chế độ 3 mạng, 4 tốc độ và boss cuối bài.',
-    shot: phone('rain', 'Màn chơi Từ rơi trên điện thoại: các khối nghĩa tiếng Việt đang rơi, ô gõ ở dưới'),
-  },
-  {
-    name: 'COPY',
-    vi: 'Gõ theo',
-    text: 'Khối rơi hiện sẵn từ tiếng Anh, gõ theo từng chữ. Vỡ khối thì hiện nghĩa, phiên âm và đọc to từ. Hợp cho bạn mới học.',
-    shot: phone('copy', 'Gõ theo: các chữ cái đã gõ đúng sáng màu xanh trên khối đang rơi'),
-  },
-  {
-    name: 'LISTEN',
-    vi: 'Nghe chép',
-    text: 'Máy đọc từ, em gõ lại đúng chính tả. Luyện nghe và viết cùng lúc.',
-    shot: phone('listen', 'Nghe chép: khối chỉ hiện các ô trống và biểu tượng loa'),
-  },
-  {
-    name: 'MATCH',
-    vi: 'Ghép cặp',
-    text: 'Lật thẻ, ghép từ tiếng Anh với nghĩa của nó, càng ít lượt càng giỏi.',
-    shot: phone('match', 'Ghép cặp: lưới thẻ, vài thẻ đã lật hiện từ và nghĩa'),
-  },
-  {
-    name: 'SPELL',
-    vi: 'Điền chữ',
-    text: 'Từ bị che vài chữ cái kèm nghĩa, gõ lại cả từ cho đúng.',
-    shot: phone('spell', 'Điền chữ: các ô chữ cái, vài ô để trống, kèm nghĩa tiếng Việt'),
-  },
-  {
-    name: 'CHAIN',
-    vi: 'Nối từ',
-    text: 'Từ sau bắt đầu bằng chữ cuối của từ trước. Chơi với máy 3 mức hoặc PK với bạn qua mã phòng. Cuối ván tải được danh sách từ.',
-    shot: phone('chain', 'Nối từ: chuỗi từ của hai bên, điểm và tim ở trên, ô gõ ở dưới'),
-  },
-  {
-    name: 'CARDS',
-    vi: 'Flashcard và ôn ngắt quãng',
-    text: 'Lật thẻ, nghe phát âm, xem ví dụ. "Ôn hôm nay" nhắc đúng những từ sắp quên (5 hộp Leitner).',
-    shot: phone('cards', 'Flashcard: một thẻ lớn hiện từ tiếng Anh'),
-  },
-];
+// ---------- counts from the app's data (never typed in) ----------
+/** the lowercase list "a, b và c" */
+const joinVi = (xs: readonly string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} và ${xs.at(-1)}` : (xs[0] ?? ''));
+/** "Từ vựng" → "từ vựng" inside a sentence; a name such as "Word Rain" stays as it is */
+const lower = (s: string) => (/^[A-Z][a-z]+ [A-Z]/.test(s) ? s : s.toLowerCase());
+const gamesTitle = `${vietnameseNumber(GAMES.length)} cách luyện một bài từ vựng`;
+/** every game but the first (the demo above is Word Rain) */
+const otherGames = joinVi(GAMES.slice(1).map((g) => g.vi.split(' và ')[0]!));
+const battleKinds = QUESTION_KINDS.map((k) => lower(KIND_LABELS[k]));
+const holidayThemes = THEME_IDS.filter((id) => id !== DEFAULT_THEME);
+const badgeGroups = joinVi(Object.values(BADGE_GROUPS).map(lower));
 
 const FAQ = [
   {
     q: 'Học sinh có cần tạo tài khoản không?',
-    a: 'Không. Học sinh mở trang là chơi được. Muốn giáo viên thấy kết quả thì nhập tên và mã lớp giáo viên đưa. Một học sinh có thể vào nhiều lớp.',
+    a: 'Không cần để chơi: mở trang là chơi được. Muốn giáo viên thấy kết quả thì nhập tên và mã lớp giáo viên đưa; một học sinh có thể vào nhiều lớp. Chỉ khi tạo hoặc sửa bài học mới cần đăng nhập bằng email (mã gửi vào hộp thư, không cần mật khẩu); đăng nhập rồi thì chuỗi ngày và huy hiệu đi theo sang máy khác.',
   },
   {
     q: 'Giáo viên lấy tài khoản ở đâu?',
@@ -134,7 +102,7 @@ const FAQ = [
   },
   {
     q: 'Ai cũng thêm được bài học?',
-    a: 'Có: bấm "Bài học mới", dán danh sách "từ - nghĩa". Chỉ giáo viên mới xoá được bài.',
+    a: 'Có: đăng nhập bằng email, bấm "Bài học mới", dán danh sách mỗi dòng một từ dạng "từ - loại từ - nghĩa" (ví dụ "beauty - noun - vẻ đẹp"; loại từ có thể bỏ trống) hoặc nhập từ file .txt/.csv. Bài của học sinh chờ giáo viên duyệt rồi mới hiện cho cả lớp; mỗi lần sửa đều có lịch sử để khôi phục.',
   },
 ];
 </script>
@@ -150,8 +118,8 @@ const FAQ = [
           <span class="h1-vi">Học từ vựng tiếng Anh bằng game pixel</span>
         </h1>
         <p class="value read">
-          Từ rơi, gõ theo, nghe chép, nối từ, đánh boss và thi đấu cả lớp: mỗi bài từ vựng thành một màn chơi. Học sinh không cần tài khoản, giáo viên giao bài và
-          xem tiến độ.
+          Từ rơi, gõ theo, nghe chép, nối từ, biến đổi từ (Word Form), đánh boss và thi đấu cả lớp: mỗi bài từ vựng thành một màn chơi. Học sinh không cần tài
+          khoản, giáo viên giao bài và xem tiến độ.
         </p>
         <div class="cta">
           <PixelButton to="/" variant="primary" size="lg">▶ Chơi ngay</PixelButton>
@@ -178,7 +146,7 @@ const FAQ = [
         <p class="demo-big font-arcade">{{ demoResult.completed ? 'STAGE CLEAR!' : 'GAME OVER' }}</p>
         <p class="read">
           Em gõ đúng <strong>{{ demoResult.cleared }}</strong>/{{ DEMO_WORDS.length }} từ, được <strong>{{ demoResult.points }}</strong> điểm.
-          Bài thật có thêm Gõ theo, Nghe chép, Ghép cặp, Nối từ… và lưu kết quả cho giáo viên.
+          Bài thật có thêm {{ otherGames }}, và lưu kết quả cho giáo viên.
         </p>
         <div class="cta">
           <PixelButton variant="primary" size="lg" @click="replayDemo">▶ Chơi thử lại</PixelButton>
@@ -194,10 +162,10 @@ const FAQ = [
 
     <!-- ===== games ===== -->
     <section class="section" aria-labelledby="games-title">
-      <h2 id="games-title" class="h2"><span class="font-arcade tag">GAMES</span> Bảy cách luyện một bài từ vựng</h2>
+      <h2 id="games-title" class="h2"><span class="font-arcade tag">GAMES</span> {{ gamesTitle }}</h2>
       <ul class="games">
-        <li v-for="g in GAMES" :key="g.name" class="game px-surface">
-          <img :src="g.shot.src" :alt="g.shot.alt" :width="g.shot.w" :height="g.shot.h" loading="lazy" decoding="async" class="shot" />
+        <li v-for="g in GAMES" :key="g.id" class="game px-surface" :data-game="g.id">
+          <img :src="gameShot(g)" :alt="g.alt" width="390" height="760" loading="lazy" decoding="async" class="shot" />
           <div class="game-text">
             <h3 class="h3"><span class="font-arcade tag">{{ g.name }}</span> {{ g.vi }}</h3>
             <p class="read">{{ g.text }}</p>
@@ -212,7 +180,9 @@ const FAQ = [
         <h2 id="battle-title" class="h2"><span class="font-arcade tag">BATTLE</span> Thi đấu cả lớp trên điện thoại</h2>
         <p class="read">
           Giáo viên chiếu câu hỏi lên bảng, học sinh vào phòng bằng mã hoặc quét QR rồi trả lời trên điện thoại. Trả lời nhanh được nhiều điểm hơn, cả lớp cùng
-          đánh một con boss chung. Có 6 kiểu câu (gõ từ, chọn từ, chọn nghĩa, đảo chữ, nghe, đúng/sai), tự qua câu, bảng vinh danh cuối trận.
+          đánh một con boss chung. Trận {{ QUESTION_CHOICES.join(' / ') }} câu, có <span data-count="battle-kinds">{{ QUESTION_KINDS.length }}</span> kiểu câu
+          ({{ battleKinds.join(', ') }}). Câu nghe được đọc ngay trên điện thoại của từng em (có nút nghe lại, đọc chậm), hoặc trên loa máy chiếu. Ai cũng trả
+          lời xong thì lật đáp án, rồi tự qua câu sau {{ AUTO_NEXT_CHOICES.join('/') }} giây; bảng vinh danh cuối trận.
         </p>
       </div>
       <img src="/landing/battle.webp" width="1280" height="800" alt="Màn hình chiếu của giáo viên trong trận thi đấu: câu hỏi, đồng hồ, boss chung và số người đã trả lời" loading="lazy" decoding="async" class="wide-shot" />
@@ -232,6 +202,9 @@ const FAQ = [
           <li>Trang tiến độ: lượt chơi mỗi ngày, từ hay trượt, điểm từng lượt, tải về file CSV.</li>
           <li>Bảng xếp hạng top 10 của lớp (mặc định tắt, giáo viên tự bật).</li>
           <li>Thư mục bài học, ví dụ "Từ vựng lớp 9" gồm Unit 1, Unit 2…</li>
+          <li>Nhập từ theo dạng "từ - loại từ - nghĩa" (beauty - noun - vẻ đẹp), dán từ Excel hoặc nhập file .txt/.csv; tải danh sách từ về file .txt cùng dạng.</li>
+          <li>Bài cũ có loại từ nằm trong nghĩa ("(n) quả táo"): nút "Tách loại từ" xem trước rồi mới lưu, có lịch sử để khôi phục.</li>
+          <li>Duyệt bài học sinh tạo, xem lịch sử sửa và khôi phục bất kỳ bản nào.</li>
         </ul>
       </div>
       <img src="/landing/teacher.webp" width="1280" height="800" alt="Trang tiến độ của giáo viên: biểu đồ cột lượt chơi mỗi ngày và các từ hay trượt" loading="lazy" decoding="async" class="wide-shot" />
@@ -242,12 +215,12 @@ const FAQ = [
       <h2 id="fun-title" class="h2"><span class="font-arcade tag">EXTRA</span> Theme lễ hội, huy hiệu, cài như app</h2>
       <div class="extras">
         <div class="extra px-surface">
-          <h3 class="h3">11 theme lễ hội</h3>
-          <p class="read">Tết, Trung Thu, Giáng sinh, Halloween, Valentine, hoa anh đào, mùa hè, tựu trường, âm nhạc, thể thao, thần thoại. Mỗi theme có màu, hình trang trí và hiệu ứng riêng.</p>
+          <h3 class="h3"><span data-count="themes">{{ holidayThemes.length }}</span> theme lễ hội</h3>
+          <p class="read">{{ holidayThemes.map((id) => THEMES[id].name).join(', ') }}. Mỗi theme có màu, hình trang trí và hiệu ứng riêng.</p>
         </div>
         <div class="extra px-surface">
-          <h3 class="h3">47 huy hiệu và chuỗi ngày</h3>
-          <p class="read">Chơi mỗi ngày giữ chuỗi, mở huy hiệu theo từng nhóm: từ vựng, boss, thi đấu, nối từ, theo mùa…</p>
+          <h3 class="h3"><span data-count="badges">{{ BADGES.length }}</span> huy hiệu và chuỗi ngày</h3>
+          <p class="read">Chơi mỗi ngày giữ chuỗi, mở huy hiệu theo từng nhóm: {{ badgeGroups }}. Đăng nhập email thì huy hiệu đi theo sang máy khác.</p>
         </div>
         <div class="extra px-surface">
           <h3 class="h3">Cài như app, chơi offline</h3>
@@ -275,7 +248,7 @@ const FAQ = [
           <h3 class="h3">Học sinh</h3>
           <ol class="read">
             <li>Mở trang, bấm <strong>Chơi ngay</strong>, chọn "Học sinh".</li>
-            <li>Chọn một bài (hoặc bấm "Bài học mới" và dán danh sách từ).</li>
+            <li>Chọn một bài (hoặc đăng nhập email, bấm "Bài học mới" và dán danh sách "từ - loại từ - nghĩa").</li>
             <li>Ở màn PRESS START, nhập tên và mã lớp thầy cô đưa, chọn tốc độ rồi chơi.</li>
           </ol>
         </div>
@@ -310,7 +283,7 @@ const FAQ = [
 
     <footer class="footer read">
       <p>Word Rain · làm bởi: Chi Lon Thon · liên hệ: <a href="https://chilonthon.com" target="_blank" rel="noopener">chilonthon.com</a></p>
-      <p class="muted">Danh sách từ cho trò Nối từ lấy từ SCOWL. Phát âm và ví dụ từ dictionaryapi.dev; nghĩa bổ sung từ Wiktionary và Datamuse.</p>
+      <p class="muted">Danh sách từ cho trò Nối từ lấy từ SCOWL. Họ từ cho trò Word Form lấy từ WordNet 3.0 (Princeton). Phát âm và ví dụ từ dictionaryapi.dev; nghĩa bổ sung từ Wiktionary và Datamuse.</p>
     </footer>
   </main>
 </template>
