@@ -130,7 +130,7 @@ const FAQ = [
   },
   {
     q: 'Dữ liệu của học sinh lưu ở đâu?',
-    a: 'Chuỗi ngày, huy hiệu, kỷ lục và profile lưu ngay trên máy của học sinh. Kết quả từng lượt (tên tự ghi, điểm, số từ) gửi cho giáo viên của lớp; học sinh khác không đọc được. Phát âm và ví dụ lấy từ từ điển miễn phí dictionaryapi.dev, chỉ gửi từ tiếng Anh.',
+    a: 'Chuỗi ngày, huy hiệu, kỷ lục và profile lưu ngay trên máy của học sinh; học sinh đăng nhập bằng email thì chúng đi theo tài khoản sang máy khác (chỉ chính em đọc được). Kết quả từng lượt (tên tự ghi, điểm, số từ) gửi cho giáo viên của lớp; học sinh khác không đọc được. Phát âm, ví dụ và nghĩa tiếng Anh lấy từ các từ điển miễn phí dictionaryapi.dev, Wiktionary và Datamuse, chỉ gửi từ tiếng Anh.',
   },
   {
     q: 'Ai cũng thêm được bài học?',
@@ -310,7 +310,7 @@ const FAQ = [
 
     <footer class="footer read">
       <p>Word Rain · làm bởi: Chi Lon Thon · liên hệ: <a href="https://chilonthon.com" target="_blank" rel="noopener">chilonthon.com</a></p>
-      <p class="muted">Danh sách từ cho trò Nối từ lấy từ SCOWL. Phát âm và ví dụ từ dictionaryapi.dev.</p>
+      <p class="muted">Danh sách từ cho trò Nối từ lấy từ SCOWL. Phát âm và ví dụ từ dictionaryapi.dev; nghĩa bổ sung từ Wiktionary và Datamuse.</p>
     </footer>
   </main>
 </template>

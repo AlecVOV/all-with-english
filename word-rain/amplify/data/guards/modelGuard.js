@@ -26,6 +26,12 @@
  *   list of every room or class): "there is a new version, reload".
  * Data-dependent checks (an answer only moves forward, a result's teacher is
  * the class owner) are the next step: playerGuard.js, resultGuard.js.
+ *
+ * Round 10, the progress saved on an account (UserProfile, user pool callers):
+ * one row per account (id = the caller's sub, so never one of the
+ * "quota#<sub>#<hour>" rows the lesson resolvers keep in the same table),
+ * only id/profile/owner, and the profile JSON at most PROFILE_MAX_BYTES of
+ * UTF-8 (the app's progressBytes counts a little more, so it trims first).
  */
 import { util } from '@aws-appsync/utils';
 
@@ -59,6 +65,9 @@ const MAX_CHAIN_ENTRIES = 300;
 const MAX_CHAIN_CHARS = 40000;
 const MAX_WORD = 80;
 const MAX_SCORE = 100000;
+/* must match PROGRESS_MAX_BYTES in app/utils/progressSync.ts */
+const PROFILE_MAX_BYTES = 100000;
+const PROFILE_TOO_BIG = 'Dữ liệu đồng bộ quá lớn (tối đa 100 KB).';
 
 /** a caller through the identity pool: a guest, or a signed-in student's game calls */
 function isPlayer(ctx) {
@@ -220,6 +229,33 @@ function isAdmin(ctx) {
   return groups.indexOf('admins') >= 0;
 }
 
+/**
+ * The profile's UTF-8 size (AppSync hands AWSJSON over parsed; a string is
+ * measured as it is). URL-encoding writes each byte outside a few ASCII
+ * characters as %XX: the length minus 2 per % is the byte count. (Comparing
+ * characters with '\u007f' after split('') undercounts in APPSYNC_JS: the
+ * round 10 sandbox let ~108 KB through; charCodeAt and regex literals are
+ * not allowed.)
+ */
+function profileBytes(p) {
+  const json = typeof p === 'string' ? p : JSON.stringify(p);
+  const encoded = util.urlEncode(json);
+  return encoded.length - 2 * (encoded.split('%').length - 1);
+}
+
+/** (round 10) the account's own progress row: its id is the caller's sub, a bounded profile */
+function checkUserProfile(ctx, field) {
+  const input = (ctx.args && ctx.args.input) || {};
+  const sub = ctx.identity && ctx.identity.sub;
+  if (!sub || (ctx.identity && ctx.identity.cognitoIdentityPoolId)) util.unauthorized();
+  only(input, ['id', 'profile', 'owner']);
+  if (input.id !== sub) util.unauthorized();
+  if (field === 'createUserProfile' || input.profile !== undefined) {
+    if (input.profile === null || input.profile === undefined) bad('Profile');
+    if (profileBytes(input.profile) > PROFILE_MAX_BYTES) util.error(PROFILE_TOO_BIG, 'BadRequest');
+  }
+}
+
 /** (audit 1.4) every player row / every room: admins only (a teacher reads one battle's players by its id) */
 const ADMIN_LIST = ['listBattlePlayers', 'listChainMatches'];
 
@@ -229,6 +265,7 @@ export function request(ctx) {
   if (ADMIN_LIST.indexOf(field) >= 0 && !isPlayer(ctx) && !isAdmin(ctx) && !(ctx.identity && !ctx.identity.cognitoIdentityPoolId && !ctx.identity.sub)) util.unauthorized();
   // every new battle room expires within the room window, whoever makes it (teachers make them)
   if (field === 'createBattle') roomExpires(((ctx.args && ctx.args.input) || {}).expiresAt, util.time.nowEpochSeconds());
+  if (field === 'createUserProfile' || field === 'updateUserProfile') checkUserProfile(ctx, field);
   if (isPlayer(ctx)) checkPlayer(ctx, field);
   return { payload: null };
 }

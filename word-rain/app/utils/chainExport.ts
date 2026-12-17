@@ -7,7 +7,8 @@
  *   give up - phrasal verb - to stop trying
  *
  * A lesson word keeps the lesson's (Vietnamese) meaning; any other word gets
- * the English definition from dictionaryapi.dev (it has no Vietnamese).
+ * the English definition from the dictionaries (dictionaryapi.dev, Wiktionary,
+ * Datamuse; none has Vietnamese).
  */
 export interface ChainReviewEntry {
   word: string;

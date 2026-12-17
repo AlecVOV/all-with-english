@@ -140,6 +140,9 @@ const GUARDED: Record<string, CfnFunctionConfiguration[]> = {
   'Mutation.createChainMatch': [modelGuard],
   'Mutation.updateChainMatch': [modelGuard],
   'Mutation.createGameResult': [modelGuard, resultGuard],
+  // (round 10) progress on an account: one row per user, at most 100 KB
+  'Mutation.createUserProfile': [modelGuard],
+  'Mutation.updateUserProfile': [modelGuard],
   'Query.listClassrooms': [modelGuard],
   'Query.listBattles': [modelGuard],
   'Query.listChainMatches': [modelGuard],

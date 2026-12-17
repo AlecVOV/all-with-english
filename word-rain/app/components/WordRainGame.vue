@@ -11,6 +11,7 @@ import {
   GAME_STYLES,
   normalizeAnswer,
   typedProgress,
+  copyTileState,
   SPEED_LABELS,
   WRONG_POINTS,
   type FallingWord,
@@ -330,8 +331,8 @@ const copyProgress = computed(() => {
   return w ? typedProgress(w.term, typed.value) : null;
 });
 function copyTileClass(w: FallingWord, i: number) {
-  const state = targetId.value === w.fallId ? copyProgress.value?.states[i] : undefined;
-  return state && state !== 'todo' ? state : undefined;
+  if (targetId.value !== w.fallId || !copyProgress.value) return undefined;
+  return copyTileState(copyProgress.value, i);
 }
 const showLetter = (ch: string) => ch;
 
@@ -1606,20 +1607,49 @@ defineExpose({ restart: () => startGame(selectedSpeed.value) });
 .copy-tiles {
   width: auto;
 }
+/* todo: dark, raised (a hard shadow under it); done: bright, pressed down
+   (no shadow, moved down, thick underline), so typed letters show without
+   relying on color; next: a blinking caret under the letter to type */
 .copy-tiles :deep(.tile) {
-  background: var(--color-surface-sunken);
-  color: var(--color-text);
-  border: 2px solid var(--color-border-dim);
+  position: relative;
+  background: var(--color-copy-todo-bg);
+  color: var(--color-copy-todo-fg);
+  border: 2px solid var(--color-copy-todo-bg);
+  box-shadow: 0 2px 0 var(--color-shadow);
 }
 .copy-tiles :deep(.tile.done) {
-  background: var(--color-fill-success);
-  color: var(--color-text-on-accent);
+  background: var(--color-copy-done-bg);
+  color: var(--color-copy-done-fg);
   border-color: var(--color-shadow);
+  border-bottom-width: 4px;
+  border-bottom-color: var(--color-copy-done-fg);
+  box-shadow: none;
+  transform: translateY(2px);
 }
 .copy-tiles :deep(.tile.wrong) {
-  background: var(--color-fill-danger);
-  color: var(--color-text-on-danger);
+  background: var(--color-copy-wrong-bg);
+  color: var(--color-copy-wrong-fg);
   border-color: var(--color-shadow);
+}
+.copy-tiles :deep(.tile.next)::after {
+  content: '';
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  bottom: -7px;
+  height: 3px;
+  background: var(--color-copy-todo-bg);
+  box-shadow: 0 0 0 1px var(--color-copy-done-bg);
+}
+@keyframes caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .copy-tiles :deep(.tile.next)::after {
+    animation: caret-blink 1s steps(1) infinite;
+  }
 }
 @keyframes letter-wrong {
   25% {

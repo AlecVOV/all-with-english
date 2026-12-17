@@ -9,26 +9,30 @@
  *   twice in a game (compared after normalizeWord)
  * - the next entry starts with the last a–z letter of the one before
  *   ("give up" → p…, "don't" → t…)
- * - a single word must be in the dictionary (a common-words list plus the
- *   lesson's words). The list has no phrases: a phrase (or a hyphenated /
- *   apostrophe word) counts if it is in the lesson, or once the dictionary
- *   API has found it (the page checks; 'unverified' costs no heart). Online,
- *   the sending device does that lookup and marks the entry `checked`; the
+ * - a word counts if it is in the lesson, in the word list (SCOWL size 60,
+ *   US + GB spelling), or once an online dictionary has found it (the page
+ *   asks; 'unverified' costs no heart). A single word that every dictionary
+ *   says does not exist is 'unknown' (a heart); a phrase nobody knows, or a
+ *   word that could not be looked up (offline), costs nothing. Online, the
+ *   sending device does the lookup and marks the entry `checked`; the
  *   receiving device trusts the mark but checks everything else itself, so
  *   both devices always reach the same verdict without a second lookup.
  * - each side has HEARTS hearts; an invalid word costs a heart and the turn
  *   stays (the clock keeps running); running out of time costs a heart and
  *   passes the turn; no hearts left = lost
  * - points: 10 + 2 × letters (a–z only, not spaces), doubled for a lesson word
- * - the computer plays single words only
+ * - the computer plays single words only, from its own smaller lists, and
+ *   never passes while it has a word (computerMove)
  */
 
 export const HEARTS = 3;
 export const MIN_LETTERS = 3;
 /** longest phrase allowed, in words */
 export const MAX_WORDS = 4;
-export const SECONDS_CHOICES = [10, 15, 20] as const;
-export const DEFAULT_SECONDS = 15;
+export const SECONDS_CHOICES = [20, 30, 40] as const;
+export const DEFAULT_SECONDS = 30;
+/** this device's last choice of seconds per turn */
+export const SECONDS_KEY = 'wordrain:chain-seconds';
 /** letters that start very few English words: ending on them is a trap */
 export const RARE_ENDINGS = ['x', 'z', 'q'];
 
@@ -41,7 +45,7 @@ export interface ChainEntry {
   points: number;
   /** a word from the chosen lesson (points doubled) */
   lesson: boolean;
-  /** a phrase the sending device found in the dictionary API (online: the other side trusts this) */
+  /** a word or phrase outside the word list that the sending device found in an online dictionary (the other side trusts this) */
   checked?: boolean;
 }
 
@@ -65,7 +69,7 @@ export const INVALID_TEXT: Record<Invalid, string> = {
   start: 'sai chữ đầu',
   used: 'từ này đã dùng rồi',
   unknown: 'không có trong từ điển',
-  unverified: 'chưa kiểm được cụm này',
+  unverified: 'chưa kiểm được từ này',
 };
 
 export interface Dictionary {
@@ -103,11 +107,42 @@ export function needLetter(state: ChainState): string | null {
   return last ? lastLetter(last) || null : null;
 }
 
+/** A stored or received seconds-per-turn: one of SECONDS_CHOICES; old choices (10, 15) and junk give DEFAULT_SECONDS. */
+export function chainSeconds(v: unknown): number {
+  const n = typeof v === 'string' ? Number(v) : v;
+  return (SECONDS_CHOICES as readonly unknown[]).includes(n) ? (n as number) : DEFAULT_SECONDS;
+}
+
+export function loadChainSeconds(store: Pick<Storage, 'getItem'> | null): number {
+  try {
+    return chainSeconds(store?.getItem(SECONDS_KEY) ?? null);
+  } catch {
+    return DEFAULT_SECONDS;
+  }
+}
+
+export function saveChainSeconds(store: Pick<Storage, 'setItem'> | null, seconds: number) {
+  try {
+    store?.setItem(SECONDS_KEY, String(chainSeconds(seconds)));
+  } catch {
+    // a convenience only
+  }
+}
+
 /**
- * Why `raw` cannot be played now, or null. `known`: phrases accepted
- * without the word list (the lesson's, and those the dictionary API found).
+ * Why `raw` cannot be played now, or null. `known`: words and phrases
+ * accepted without the word list (the lesson's, and those an online
+ * dictionary found). `missing`: single words every dictionary said do not
+ * exist ('unknown'); any other word outside the list is 'unverified' until
+ * it is looked up.
  */
-export function checkWord(state: ChainState, raw: string, dict: Dictionary, known: ReadonlySet<string> = new Set()): Invalid | null {
+export function checkWord(
+  state: ChainState,
+  raw: string,
+  dict: Dictionary,
+  known: ReadonlySet<string> = new Set(),
+  missing: ReadonlySet<string> = new Set(),
+): Invalid | null {
   const word = normalizeWord(raw);
   if (!SHAPE.test(word)) return 'letters';
   if (word.split(' ').length > MAX_WORDS) return 'long';
@@ -115,8 +150,36 @@ export function checkWord(state: ChainState, raw: string, dict: Dictionary, know
   const need = needLetter(state);
   if (need && firstLetter(word) !== need) return 'start';
   if (state.chain.some((e) => normalizeWord(e.word) === word)) return 'used';
-  if (isPlainWord(word)) return dict.has(word) || known.has(word) ? null : 'unknown';
-  return known.has(word) ? null : 'unverified';
+  if (dict.has(word) || known.has(word)) return null;
+  return isPlainWord(word) && missing.has(word) ? 'unknown' : 'unverified';
+}
+
+/** what an online lookup said about a word (utils/dictionary verifyWord) */
+export type LookupVerdict = 'found' | 'missing' | 'error';
+
+/**
+ * After looking up a word checkWord called 'unverified': 'play' it (found:
+ * added to `verified`; a single word nobody has: added to `missing`, so
+ * playing it costs a heart), or 'skip' it with no heart lost (a phrase
+ * nobody has, or the lookup failed).
+ */
+export function afterLookup(word: string, verdict: LookupVerdict, verified: Set<string>, missing: Set<string>): 'play' | 'skip' {
+  const w = normalizeWord(word);
+  if (verdict === 'found') {
+    verified.add(w);
+    return 'play';
+  }
+  if (verdict === 'missing' && isPlainWord(w)) {
+    missing.add(w);
+    return 'play';
+  }
+  return 'skip';
+}
+
+/** The message for a word that was skipped by afterLookup (no heart lost). */
+export function skippedText(word: string, verdict: LookupVerdict): string {
+  const why = verdict === 'missing' ? 'không thấy trong từ điển' : 'mất mạng hoặc từ điển không trả lời';
+  return `“${normalizeWord(word)}”: ${INVALID_TEXT.unverified} (${why}). Không mất tim, thử từ khác nhé.`;
 }
 
 /** 10 + 2 per letter (spaces, hyphens and apostrophes do not count), doubled for a lesson word. */
@@ -135,8 +198,9 @@ export type MoveResult = { ok: true; state: ChainState; entry: ChainEntry } | { 
 
 /**
  * The side to move plays `raw`. Invalid → that side loses a heart and keeps
- * the turn; 'unverified' (a phrase not looked up yet) changes nothing.
- * `verified`: phrases the dictionary API found (they get `checked`).
+ * the turn; 'unverified' (not looked up yet) changes nothing.
+ * `verified`: words and phrases an online dictionary found (they get
+ * `checked`); `missing`: single words none has.
  */
 export function playWord(
   state: ChainState,
@@ -144,10 +208,11 @@ export function playWord(
   dict: Dictionary,
   lessonWords: ReadonlySet<string> = new Set(),
   verified: ReadonlySet<string> = new Set(),
+  missing: ReadonlySet<string> = new Set(),
 ): MoveResult {
   if (state.winner) return { ok: false, state, reason: 'used' };
   const word = normalizeWord(raw);
-  const reason = checkWord(state, word, dict, union(lessonWords, verified));
+  const reason = checkWord(state, word, dict, union(lessonWords, verified), missing);
   if (reason === 'unverified') return { ok: false, state, reason };
   if (reason) return { ok: false, state: loseHeart(state, state.turn, false), reason };
   const lesson = lessonWords.has(word);
@@ -156,7 +221,7 @@ export function playWord(
     by: state.turn,
     points: wordPoints(word, lesson),
     lesson,
-    ...(!lesson && !isPlainWord(word) ? { checked: true } : {}),
+    ...(!lesson && !dict.has(word) ? { checked: true } : {}),
   };
   return {
     ok: true,
@@ -230,55 +295,88 @@ export type Difficulty = 'easy' | 'medium' | 'hard';
 export const DIFFICULTY_LABELS: Record<Difficulty, string> = { easy: 'Dễ', medium: 'Vừa', hard: 'Khó' };
 
 export interface ComputerMove {
-  /** null: the computer could not think of a word in time */
+  /** null only when no list has a valid word left (it then loses the turn to the clock) */
   word: string | null;
-  /** how long it "thinks", in ms */
+  /** how long it "thinks", in ms; always ends THINK_MARGIN_MS before the turn does */
   thinkMs: number;
 }
 
 /**
- * Same dictionary and rules as the player.
- * - easy: short words, sometimes thinks for long (and now and then too long)
- * - medium: any word, now and then a long think
- * - hard: picks the word ending on the letter with the fewest unused words
- *   left to start with (x, z, q, y…), quickly
+ * The computer's own word lists. It never plays from the player's big
+ * list unless its own run dry (`full`, last resort), so its words stay
+ * familiar. Every list must be a subset of the player's dictionary.
  */
-export function computerMove(state: ChainState, dict: Dictionary, level: Difficulty, seconds: number, rand: () => number = Math.random): ComputerMove {
+export interface ComputerWords {
+  /** very common words (SCOWL 10–20): easy */
+  basic: Dictionary;
+  /** common words (SCOWL 35): medium and hard, and easy's fallback */
+  common: Dictionary;
+  /** the player's dictionary: the last fallback, so the computer only loses when no word is left at all */
+  full?: Dictionary;
+  /** the lesson's single words: easy likes to play them */
+  lesson?: readonly string[];
+}
+
+/** the computer always answers at least this long before its time is up */
+export const THINK_MARGIN_MS = 2000;
+/** how often easy picks a lesson word when one fits */
+const EASY_LESSON_CHANCE = 0.6;
+
+const pick = <T>(list: readonly T[], rand: () => number): T => list[Math.min(list.length - 1, Math.floor(rand() * list.length))]!;
+
+/**
+ * Same rules as the player. The computer never passes on purpose: it only
+ * fails to answer when no list has a word left. The level changes which
+ * word it picks and how long it thinks:
+ * - easy: a lesson word when one fits (often), else a short, common word
+ *   that is easy to answer (not ending on x, z, q); slow
+ * - medium: any common word; quicker
+ * - hard: the common word ending on the letter with the fewest answers
+ *   left for the player (x, z, q, y…); fast
+ * A level whose list has nothing for the letter falls back to the next
+ * bigger list.
+ */
+export function computerMove(state: ChainState, words: ComputerWords, level: Difficulty, seconds: number, rand: () => number = Math.random): ComputerMove {
   const need = needLetter(state);
-  const used = new Set(state.chain.map((e) => e.word));
+  const used = new Set(state.chain.map((e) => normalizeWord(e.word)));
   const letters = need ? [need] : 'abcdefghijklmnoprstw'.split('');
-  const pool = letters.flatMap((l) => dict.startingWith(l)).filter((w) => !used.has(w));
+  const fits = (w: string) => !used.has(w) && (!need || w[0] === need) && letterCount(w) >= MIN_LETTERS;
+  const from = (d: Dictionary | undefined) => (d ? letters.flatMap((l) => d.startingWith(l)).filter(fits) : []);
   const limit = seconds * 1000;
-  if (!pool.length) return { word: null, thinkMs: limit };
+  const cap = Math.max(0, limit - THINK_MARGIN_MS - 250);
+  const think = (ms: number) => Math.round(Math.min(ms, cap));
+
+  const lists = level === 'easy' ? [words.basic, words.common, words.full] : [words.common, words.basic, words.full];
+  let pool: string[] = [];
+  for (const d of lists) {
+    pool = from(d);
+    if (pool.length) break;
+  }
+  if (!pool.length) return { word: null, thinkMs: think(limit) };
 
   if (level === 'easy') {
-    const short = pool.filter((w) => w.length <= 5);
-    const from = short.length ? short : pool;
-    const slow = rand() < 0.3;
-    const tooSlow = slow && rand() < 0.35;
-    return {
-      word: tooSlow ? null : from[Math.floor(rand() * from.length)]!,
-      thinkMs: tooSlow ? limit : Math.round(slow ? limit * (0.55 + 0.3 * rand()) : 1200 + rand() * 2000),
-    };
+    const lesson = (words.lesson ?? []).map(normalizeWord).filter((w) => isPlainWord(w) && fits(w));
+    const slow = rand() < 0.2;
+    const thinkMs = think(slow ? limit * (0.35 + 0.2 * rand()) : 2500 + rand() * 4000);
+    if (lesson.length && rand() < EASY_LESSON_CHANCE) return { word: pick(lesson, rand), thinkMs };
+    const easy = pool.filter((w) => w.length <= 6 && !RARE_ENDINGS.includes(lastLetter(w)));
+    return { word: pick(easy.length ? easy : pool, rand), thinkMs };
   }
-  if (level === 'medium') {
-    const tooSlow = rand() < 0.05;
-    return {
-      word: tooSlow ? null : pool[Math.floor(rand() * pool.length)]!,
-      thinkMs: tooSlow ? limit : Math.round(1000 + rand() * Math.min(4000, limit * 0.5)),
-    };
-  }
-  // hard: leave the player as few answers as possible
-  const left = (l: string) => dict.startingWith(l).filter((w) => !used.has(w)).length;
+  if (level === 'medium') return { word: pick(pool, rand), thinkMs: think(1500 + rand() * 3500) };
+
+  // hard: leave the player as few answers as possible (counted in the player's own dictionary)
+  const answers = words.full ?? words.common;
   const cache = new Map<string, number>();
   const score = (w: string) => {
     const l = lastLetter(w);
-    if (!cache.has(l)) cache.set(l, left(l));
+    if (!cache.has(l)) cache.set(l, answers.startingWith(l).filter((x) => !used.has(x) && x !== w).length);
     return cache.get(l)!;
   };
   let best = pool[0]!;
-  for (const w of pool) if (score(w) < score(best) || (score(w) === score(best) && w.length > best.length)) best = w;
-  return { word: best, thinkMs: Math.round(800 + rand() * 1500) };
+  for (const w of pool) {
+    if (score(w) < score(best) || (score(w) === score(best) && w.length > best.length)) best = w;
+  }
+  return { word: best, thinkMs: think(800 + rand() * 1500) };
 }
 
 // ---------- online duel (ChainMatch rows) ----------
@@ -364,8 +462,8 @@ export interface Reconciled {
  * on. A new word must be by the side whose turn it was, pass checkWord with
  * this device's dictionary and claim the right points; otherwise it is
  * rejected, and the returned state (one turnNo later) undoes it with a heart
- * lost, to be written back conditionally. A phrase marked `checked` was
- * found by the sender's dictionary lookup: its existence is trusted, the
+ * lost, to be written back conditionally. A word or phrase marked `checked`
+ * was found by the sender's dictionary lookup: its existence is trusted, the
  * rest (shape, letters, start, used, points) is still checked here, so both
  * devices reach the same result without looking anything up.
  */
@@ -375,7 +473,7 @@ export function reconcile(prev: ChainState, next: ChainState, dict: Dictionary, 
   const samePrefix = prev.chain.every((e, i) => next.chain[i]?.word === e.word);
   if (added !== 1 || !samePrefix) return { state: next, rejected: null };
   const entry = next.chain.at(-1)!;
-  const trusted = entry.checked && !isPlainWord(entry.word) ? new Set([entry.word]) : new Set<string>();
+  const trusted = entry.checked ? new Set([entry.word]) : new Set<string>();
   const check = checkWord(prev, entry.word, dict, union(lessonWords, trusted));
   const reason: Invalid | 'points' | null =
     entry.by !== prev.turn

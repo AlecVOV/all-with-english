@@ -49,6 +49,24 @@ const ctx = {
 process.stdout.write(JSON.stringify(ctx));
 ' > "$CTX_DIR/teacher.json"
 
+# (round 10) a signed-in student's progress (UserProfile): modelGuard's size check on a parsed AWSJSON with Vietnamese text
+node -e '
+const progress = { v: 3, savedAt: "2026-12-16T00:00:00.000Z", settingsAt: null, data: { "wordrain:student": JSON.stringify({ v: 2, name: "Lan Anh Nguyễn" }), "wordrain:history": JSON.stringify(Array.from({ length: 50 }, (_, i) => ({ at: "2026-12-16T00:00:00.000Z", wordSetId: "w" + i, title: "Bài số " + i, points: 10 }))) } };
+const ctx = {
+  arguments: { input: { id: "u1", profile: progress } },
+  identity: { sub: "u1", username: "u1", claims: { sub: "u1" } },
+  info: { fieldName: "updateUserProfile", parentTypeName: "Mutation", variables: {}, selectionSetList: [] },
+  stash: { awsAppsyncApiId: "evaluate" }, source: null, result: null, prev: { result: null },
+};
+process.stdout.write(JSON.stringify(ctx));
+' > "$CTX_DIR/profile.json"
+out=$(AWS_CLI_FILE_ENCODING=UTF-8 aws appsync evaluate-code --region "$REGION" \
+  --runtime name=APPSYNC_JS,runtimeVersion=1.0.0 \
+  --code "file://amplify/data/guards/modelGuard.js" --context "file://$CTX_PATH/profile.json" --function request \
+  --query 'error.message' --output text 2>&1)
+[ "$out" = "None" ] && out=OK
+printf '%-45s %-9s %s\n' "modelGuard.js (updateUserProfile)" "request" "$out"
+
 for dir in $DIRS; do
   ctx="$CTX_PATH/teacher.json"
   [ "$dir" = "amplify/data/guards" ] && ctx="$CTX_PATH/guest.json"

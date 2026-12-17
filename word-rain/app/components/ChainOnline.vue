@@ -9,12 +9,13 @@
 import { ROOM_NOT_KEPT } from '../utils/rooms';
 import { serverNow } from '../utils/serverClock';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { lookupWord } from '../utils/dictionary';
+import { verifyWord } from '../utils/dictionary';
 import { browserStore } from '../utils/localStore';
 import { loadProfile } from '../composables/useGameResults';
 import { loadWordList } from '../composables/useWordList';
 import { makeQr, type QrCode } from '../utils/qr';
 import {
+  afterLookup,
   checkWord,
   DEFAULT_SECONDS,
   INVALID_TEXT,
@@ -26,7 +27,10 @@ import {
   rareFinish,
   reconcile,
   rowToState,
+  loadChainSeconds,
+  saveChainSeconds,
   SECONDS_CHOICES,
+  skippedText,
   statePatch,
   timeOut,
   type ChainState,
@@ -40,7 +44,7 @@ const props = defineProps<{
   lessons: Array<{ id: string; title: string; folderId?: string | null }>;
   folders?: Array<{ id: string; title: string; order?: number | null }>;
 }>();
-const emit = defineEmits<{ 'update:lessonId': [string] }>();
+const emit = defineEmits<{ 'update:lessonId': [string]; room: [inRoom: boolean] }>();
 
 const route = useRoute();
 const api = useChainMatch();
@@ -54,11 +58,14 @@ const SESSION_KEY = 'wordrain:chain-match';
 const GRACE_MS = 1500;
 
 const name = ref(loadProfile().name);
-const seconds = ref<number>(DEFAULT_SECONDS);
+const seconds = ref<number>(loadChainSeconds(browserStore()));
+watch(seconds, (s) => saveChainSeconds(browserStore(), s));
 const code = ref(typeof route.query.room === 'string' ? route.query.room : '');
 const busy = ref(false);
 const error = ref('');
 const notice = ref('');
+/** "+24" after this device's own move: on the status line only, never on the end screen */
+const scored = ref('');
 
 const row = ref<MatchRow | null>(null);
 const me = ref<Side>('A');
@@ -73,8 +80,10 @@ const matchRef = ref<HTMLElement | null>(null);
 const checking = ref(false);
 let dict: Dictionary | null = null;
 let lessonSet = new Set<string>();
-/** phrases the dictionary API found on this device (sent with `checked`) */
+/** words and phrases an online dictionary found on this device (sent with `checked`) */
 const verified = new Set<string>();
+/** single words no dictionary has (playing one costs a heart) */
+const missing = new Set<string>();
 const meanings = new Map<string, string>();
 let stop: (() => void) | null = null;
 let clock: ReturnType<typeof setInterval> | null = null;
@@ -100,6 +109,7 @@ async function loadDictionary(wordSetId: string | null | undefined) {
   }
   dict = makeDictionary(list, lessonSet);
   verified.clear();
+  missing.clear();
 }
 
 // ---------- room ----------
@@ -159,6 +169,12 @@ function enter(r: MatchRow) {
   clock = setInterval(tick, 250);
 }
 
+// the page drops its setup frame while this device is in a room (no frame around the game and the word list)
+watch(
+  () => !!row.value,
+  (inRoom) => emit('room', inRoom),
+);
+
 // once the game starts, show the whole board (it fits the visible height)
 watch(
   () => row.value?.status,
@@ -186,6 +202,7 @@ function onRow(next: MatchRow) {
   } else if (fresh.chain.length > prev.chain.length && fresh.chain.at(-1)!.by !== me.value) {
     sound.key();
     notice.value = ''; // the status line goes back to "Lượt của em!"
+    scored.value = '';
   }
   if (r.state.winner) finish();
 }
@@ -218,22 +235,22 @@ async function submit() {
   const raw = inputRef.value?.commit() ?? typed.value;
   if (!myTurn.value || !state.value || !dict || !row.value || busy.value || checking.value || !raw.trim()) return;
   const word = normalizeWord(raw);
-  // a phrase outside the lesson: this device looks it up once and marks the
-  // move `checked`; the other device trusts that mark (reconcile)
-  if (checkWord(state.value, word, dict, new Set([...lessonSet, ...verified])) === 'unverified') {
+  // not in the word list or the lesson: this device looks it up once and
+  // marks the move `checked`; the other device trusts that mark (reconcile)
+  if (checkWord(state.value, word, dict, new Set([...lessonSet, ...verified]), missing) === 'unverified') {
     checking.value = true;
     notice.value = `Đang kiểm “${word}” trong từ điển…`;
-    const info = await lookupWord(browserStore(), word).catch(() => null);
+    const verdict = await verifyWord(browserStore(), word).catch(() => 'error' as const);
     checking.value = false;
-    if (!info) {
-      notice.value = `“${word}”: ${INVALID_TEXT.unverified} (không thấy trong từ điển, hoặc mất mạng). Không mất tim, thử từ khác nhé.`;
+    if (afterLookup(word, verdict, verified, missing) === 'skip') {
+      notice.value = skippedText(word, verdict);
       return;
     }
-    verified.add(word);
+    notice.value = '';
     if (!myTurn.value) return;
   }
   const s = state.value!;
-  const r = playWord(s, word, dict, lessonSet, verified);
+  const r = playWord(s, word, dict, lessonSet, verified, missing);
   typed.value = '';
   busy.value = true;
   if (!r.ok) {
@@ -244,7 +261,8 @@ async function submit() {
   } else {
     sound.hit();
     themeFx.celebrate('correct');
-    notice.value = r.entry.lesson ? `Từ bài học! +${r.entry.points}` : `+${r.entry.points}`;
+    notice.value = '';
+    scored.value = r.entry.lesson ? `Từ bài học! +${r.entry.points}` : `+${r.entry.points}`;
   }
   // a valid move hands the turn over with a fresh clock; an invalid one keeps the clock running
   const patch = { ...statePatch(r.state), ...(r.ok ? { deadline: deadlineFrom(serverNow()) } : {}) };
@@ -261,6 +279,7 @@ async function submit() {
 
 function finish() {
   if (clock) clearInterval(clock);
+  scored.value = '';
   const s = state.value;
   if (!s || recorded) return;
   recorded = true;
@@ -286,6 +305,7 @@ function leave() {
   row.value = null;
   state.value = null;
   notice.value = '';
+  scored.value = '';
   recorded = false;
 }
 
@@ -357,6 +377,7 @@ onBeforeUnmount(() => {
           </div>
           <p class="status-line" role="status">
             <template v-if="notice">{{ notice }}</template>
+            <template v-else-if="scored && !myTurn">{{ scored }}</template>
             <template v-else-if="myTurn">Lượt của em!</template>
             <template v-else>{{ names[me === 'A' ? 'B' : 'A'] }} đang nghĩ<span class="blink">…</span></template>
           </p>

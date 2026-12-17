@@ -165,6 +165,16 @@ describe('checking the other device’s move', () => {
     expect(r.rejected).toMatchObject({ word: 'eat out', reason: 'unknown' });
   });
 
+  it('round 10: a single word outside the receiver’s list, marked checked by the sender, is accepted', () => {
+    const prev = newGame('A');
+    const sender = playWord(prev, 'sightseeing', dict, new Set(), new Set(['sightseeing']));
+    expect(sender.ok && sender.entry.checked).toBe(true);
+    expect(reconcile(prev, sender.state, dict, new Set()).rejected).toBeNull();
+    // without the mark the receiver refuses it, the same on both devices
+    const unmarked = { ...sender.state, chain: sender.state.chain.map(({ checked: _, ...e }) => e) };
+    expect(reconcile(prev, unmarked, dict, new Set()).rejected).toMatchObject({ word: 'sightseeing', reason: 'unknown' });
+  });
+
   it('checked never vouches for a structural mistake', () => {
     const prev = newGame('A');
     const bad = { ...prev, chain: [{ word: 'a b', by: 'A' as const, points: wordPoints('a b', false), lesson: false, checked: true }], turn: 'B' as const, turnNo: 1 };

@@ -14,13 +14,17 @@ import { util } from '@aws-appsync/utils';
 const MAX_ITEMS_BYTES = 150000;
 const MAX_REVISION_BYTES = 360000;
 
-/** Upper bound of a word list's UTF-8 size: JSON length + 2 bytes per non-ASCII character (as itemsBytes in the app). */
+/**
+ * A word list's UTF-8 size. URL-encoding writes each byte outside a few ASCII
+ * characters as %XX, so the length minus 2 per % is the byte count. (Comparing
+ * each character with '\u007f' after split('') undercounts in APPSYNC_JS:
+ * 981 of 5 000 Vietnamese letters, found on the round 10 sandbox.) The app's
+ * itemsBytes counts a little more, so the app refuses first.
+ */
 function itemsBytes(items) {
   if (!Array.isArray(items)) return 0;
-  const json = JSON.stringify(items);
-  // APPSYNC_JS has no regex literals: count the non-ASCII characters by code
-  const wide = json.split('').filter((c) => c > '\u007f').length;
-  return json.length + 2 * wide;
+  const encoded = util.urlEncode(JSON.stringify(items));
+  return encoded.length - 2 * (encoded.split('%').length - 1);
 }
 
 function kb(n) {

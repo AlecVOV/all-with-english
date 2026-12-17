@@ -173,6 +173,42 @@ describe('modelGuard: a device clock that is off (audit 2)', () => {
   });
 });
 
+describe('modelGuard: progress on an account (round 10, UserProfile)', () => {
+  const user = { sub: 'u1', username: 'u1', claims: { sub: 'u1' } };
+  const progress = { v: 3, savedAt: NOW_ISO, settingsAt: null, data: { 'wordrain:streak': '{"last":"2026-12-16","count":3,"best":5}' } };
+
+  it('saves the caller’s own row, parsed or as a string', () => {
+    expect(run('createUserProfile', { input: { id: 'u1', profile: progress } }, user)).not.toThrow();
+    expect(run('updateUserProfile', { input: { id: 'u1', profile: JSON.stringify(progress) } }, user)).not.toThrow();
+  });
+
+  it('never another id: not someone else’s row, not an editor quota row in the same table', () => {
+    expect(run('updateUserProfile', { input: { id: 'u2', profile: progress } }, user)).toThrow(/Unauthorized/);
+    expect(run('createUserProfile', { input: { id: 'quota#u1#2026121610', profile: {} } }, user)).toThrow(/Unauthorized/);
+    expect(run('createUserProfile', { input: { profile: progress } }, user)).toThrow(/Unauthorized/);
+  });
+
+  it('only id, profile and owner; a profile is required', () => {
+    expect(run('updateUserProfile', { input: { id: 'u1', profile: progress, expiresAt: 1 } }, user)).toThrow(/expiresAt/);
+    expect(run('createUserProfile', { input: { id: 'u1' } }, user)).toThrow(/Profile/);
+    expect(run('updateUserProfile', { input: { id: 'u1', profile: null } }, user)).toThrow(/Profile/);
+  });
+
+  it('refuses a profile over 100 KB of UTF-8 (a Vietnamese letter is 2 bytes)', () => {
+    const big = { ...progress, data: { 'wordrain:history': 'x'.repeat(100_001) } };
+    expect(run('updateUserProfile', { input: { id: 'u1', profile: big } }, user)).toThrow(/quá lớn/);
+    // the round 10 sandbox: 35 000 "ă" (~105 KB) got through the old count
+    const vi = { ...progress, data: { 'wordrain:student': 'ă'.repeat(50_100) } };
+    expect(run('updateUserProfile', { input: { id: 'u1', profile: vi } }, user)).toThrow(/quá lớn/);
+    const ok = { ...progress, data: { 'wordrain:history': 'x'.repeat(90_000) } };
+    expect(run('updateUserProfile', { input: { id: 'u1', profile: ok } }, user)).not.toThrow();
+  });
+
+  it('guests (identity pool) cannot write a profile at all', () => {
+    expect(run('createUserProfile', { input: { id: 'ap-southeast-1:x', profile: progress } })).toThrow(/Unauthorized/);
+  });
+});
+
 describe('playerGuard: one answer forward at a time (audit 1.5)', () => {
   const check = (input: Record<string, unknown>, old: Record<string, unknown> | null = { ...playerRow, score: 100, hits: 1, answeredIndex: 0 }) => () =>
     player.response({ args: { input }, identity: guest, result: old } as never);

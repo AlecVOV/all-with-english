@@ -5,10 +5,10 @@
  * loaded on demand (useWordList). Words from the chosen lesson score double.
  */
 import { visibleFolders, visibleLessons } from '../../utils/folderAccess';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
+  afterLookup,
   computerMove,
-  DEFAULT_SECONDS,
   DIFFICULTY_LABELS,
   INVALID_TEXT,
   lessonWordSet,
@@ -19,14 +19,18 @@ import {
   playWord,
   checkWord,
   rareFinish,
+  loadChainSeconds,
+  saveChainSeconds,
   SECONDS_CHOICES,
+  skippedText,
   timeOut,
   type ChainState,
+  type ComputerWords,
   type Dictionary,
   type Difficulty,
 } from '../../utils/wordChain';
 import { loadWordList } from '../../composables/useWordList';
-import { lookupWord } from '../../utils/dictionary';
+import { verifyWord } from '../../utils/dictionary';
 import { browserStore } from '../../utils/localStore';
 
 const route = useRoute();
@@ -37,8 +41,12 @@ const themeFx = useThemeFx();
 const achievements = useAchievements();
 
 const mode = ref<'cpu' | 'online'>(route.query.room ? 'online' : 'cpu');
+/** online and in a room: the setup panel loses its frame, rules and tabs */
+const onlineRoom = ref(false);
+const inRoom = computed(() => mode.value === 'online' && onlineRoom.value);
 const level = ref<Difficulty>('medium');
-const seconds = ref<number>(DEFAULT_SECONDS);
+const seconds = ref<number>(loadChainSeconds(browserStore()));
+watch(seconds, (s) => saveChainSeconds(browserStore(), s));
 const lessonId = ref(typeof route.query.lesson === 'string' ? route.query.lesson : '');
 const lessons = ref<Array<{ id: string; title: string; folderId?: string | null }>>([]);
 const folders = ref<Array<{ id: string; title: string; order?: number | null }>>([]);
@@ -58,9 +66,13 @@ const matchRef = ref<HTMLElement | null>(null);
 const checking = ref(false);
 
 let dict: Dictionary | null = null;
+/** the computer's own (smaller) lists */
+let cpuWords: ComputerWords | null = null;
 let lessonSet = new Set<string>();
-/** phrases the dictionary API found this game (see wordChain.ts) */
+/** words and phrases an online dictionary found this game (see wordChain.ts) */
 const verified = new Set<string>();
+/** single words no dictionary has: playing one costs a heart */
+const missing = new Set<string>();
 const meanings = new Map<string, string>();
 
 const names = computed(() => ({ A: 'Em', B: `Máy (${DIFFICULTY_LABELS[level.value]})` }));
@@ -116,20 +128,19 @@ async function submit() {
   const raw = inputRef.value?.commit() ?? typed.value;
   if (!myTurn.value || !dict || !raw.trim() || checking.value) return;
   const word = normalizeWord(raw);
-  // a phrase outside the lesson: ask the dictionary first (no heart at stake)
-  if (checkWord(state.value, word, dict, new Set([...lessonSet, ...verified])) === 'unverified') {
+  // not in the word list or the lesson: ask the online dictionaries first (no heart at stake)
+  if (checkWord(state.value, word, dict, new Set([...lessonSet, ...verified]), missing) === 'unverified') {
     checking.value = true;
     feedback.value = { ok: true, text: `Đang kiểm “${word}” trong từ điển…` };
-    const info = await lookupWord(browserStore(), word).catch(() => null);
+    const verdict = await verifyWord(browserStore(), word).catch(() => 'error' as const);
     checking.value = false;
-    if (!info) {
-      feedback.value = { ok: false, text: `“${word}”: ${INVALID_TEXT.unverified} (không thấy trong từ điển, hoặc mất mạng). Không mất tim, thử từ khác nhé.` };
+    if (afterLookup(word, verdict, verified, missing) === 'skip') {
+      feedback.value = { ok: false, text: skippedText(word, verdict) };
       return;
     }
-    verified.add(word);
     if (!myTurn.value) return; // the clock ran out meanwhile
   }
-  const r = playWord(state.value, word, dict, lessonSet, verified);
+  const r = playWord(state.value, word, dict, lessonSet, verified, missing);
   state.value = r.state;
   if (!r.ok) {
     sound.wrong();
@@ -148,15 +159,15 @@ async function submit() {
 }
 
 function computerTurn() {
-  if (!dict) return;
-  const move = computerMove(state.value, dict, level.value, seconds.value);
+  if (!dict || !cpuWords) return;
+  const move = computerMove(state.value, cpuWords, level.value, seconds.value);
   thinking.value = true;
-  if (!move.word) return; // it never answers: the clock takes the heart
+  if (!move.word) return; // no word left in any list: the clock takes the heart
   aiTimer = setTimeout(() => {
     aiTimer = null;
     thinking.value = false;
     if (phase.value !== 'play' || state.value.turn !== 'B' || !dict) return;
-    const r = playWord(state.value, move.word!, dict, lessonSet);
+    const r = playWord(state.value, move.word!, dict, lessonSet, verified, missing);
     state.value = r.state;
     sound.key();
     afterMove();
@@ -169,7 +180,7 @@ async function start() {
   error.value = '';
   phase.value = 'loading';
   try {
-    const list = await loadWordList();
+    const [full, common, basic] = await Promise.all([loadWordList('full'), loadWordList('common'), loadWordList('basic')]);
     lessonSet = new Set();
     meanings.clear();
     if (lessonId.value) {
@@ -177,8 +188,10 @@ async function start() {
       lessonSet = lessonWordSet(words.map((w) => w.term));
       for (const w of words) meanings.set(normalizeWord(w.term), w.meaning);
     }
-    dict = makeDictionary(list, lessonSet);
+    dict = makeDictionary(full, lessonSet);
+    cpuWords = { basic: makeDictionary(basic), common: makeDictionary(common), full: dict, lesson: [...lessonSet] };
     verified.clear();
+    missing.clear();
   } catch (e) {
     error.value = `Không tải được từ điển (${(e as Error).message}).`;
     phase.value = 'setup';
@@ -243,12 +256,12 @@ onBeforeUnmount(() => {
     <h1 class="page-title">Nối từ</h1>
 
     <!-- ===== setup ===== -->
-    <PixelPanel v-if="phase === 'setup' || phase === 'loading'" class="setup">
-      <p class="rule">
+    <PixelPanel v-if="phase === 'setup' || phase === 'loading'" class="setup" :tone="inRoom ? 'plain' : 'default'">
+      <p v-if="!inRoom" class="rule">
         Từ sau bắt đầu bằng <strong>chữ cái cuối</strong> của từ trước: apple → email → lick → kick → knife → egg…
         Mỗi bên 3 tim; mất tim khi hết giờ hoặc nhập từ không hợp lệ.
       </p>
-      <div class="modes" role="tablist" aria-label="Chế độ">
+      <div v-if="!inRoom" class="modes" role="tablist" aria-label="Chế độ">
         <PixelButton role="tab" :aria-selected="mode === 'cpu'" :variant="mode === 'cpu' ? 'info' : 'secondary'" @click="mode = 'cpu'">🤖 Đấu với máy</PixelButton>
         <PixelButton role="tab" :aria-selected="mode === 'online'" :variant="mode === 'online' ? 'info' : 'secondary'" @click="mode = 'online'">⚔ PK online</PixelButton>
       </div>
@@ -271,7 +284,7 @@ onBeforeUnmount(() => {
         </label>
         <PixelButton variant="success" size="lg" :disabled="phase === 'loading'" @click="start">{{ phase === 'loading' ? 'Đang tải từ điển…' : '▶ Bắt đầu' }}</PixelButton>
       </template>
-      <ChainOnline v-else :lesson-id="lessonId" :lessons="lessons" :folders="folders" @update:lesson-id="(v: string) => (lessonId = v)" />
+      <ChainOnline v-else :lesson-id="lessonId" :lessons="lessons" :folders="folders" @update:lesson-id="(v: string) => (lessonId = v)" @room="(v: boolean) => (onlineRoom = v)" />
       <p v-if="error" class="alert" role="alert">{{ error }}</p>
     </PixelPanel>
 

@@ -128,13 +128,14 @@ export function parseSnapshot(value: unknown): Snapshot | null {
  * Size limit of a lesson's word list. DynamoDB stores at most 400 KB in one
  * item, and a revision holds the list twice (before and after), so a longer
  * list could never be saved, approved or restored. The resolvers in
- * amplify/data/lessons check the same estimate (audit D1).
+ * amplify/data/lessons check the exact UTF-8 size (audit D1; round 10: util.urlEncode).
  */
 export const LESSON_MAX_BYTES = 150_000;
 
 /**
  * Upper bound of the list's UTF-8 size: its JSON length, plus 2 bytes for
- * every non-ASCII character (Vietnamese letters take 2–3 bytes).
+ * every non-ASCII character (Vietnamese letters take 2–3 bytes). The
+ * resolvers measure the exact size, never more, so the app refuses first.
  */
 export function itemsBytes(items: ReadonlyArray<LessonItem>): number {
   const json = JSON.stringify(items.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning })));

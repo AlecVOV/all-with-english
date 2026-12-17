@@ -8,14 +8,15 @@ withDefaults(
   defineProps<{
     as?: string;
     label?: string;
-    tone?: 'default' | 'sunken' | 'accent';
+    /** plain: no frame at all (a game screen that was inside a setup panel), page colors */
+    tone?: 'default' | 'sunken' | 'accent' | 'plain';
   }>(),
   { as: 'section', label: undefined, tone: 'default' },
 );
 </script>
 
 <template>
-  <component :is="as" class="px-panel" :class="[`t-${tone}`, tone === 'sunken' ? 'px-sunken' : 'px-surface', { labelled: label }]">
+  <component :is="as" class="px-panel" :class="[`t-${tone}`, tone === 'sunken' ? 'px-sunken' : tone === 'plain' ? '' : 'px-surface', { labelled: label }]">
     <span v-if="label" class="px-panel-label font-arcade" aria-hidden="true">{{ label }}</span>
     <slot />
   </component>
@@ -41,6 +42,12 @@ withDefaults(
 }
 .t-accent {
   border-color: var(--color-accent);
+}
+.t-plain {
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
 }
 .px-panel-label {
   position: absolute;

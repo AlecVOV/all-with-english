@@ -13,6 +13,8 @@ import type { ThemeId } from '../themes/types';
 const STREAK_KEY = 'wordrain:streak';
 const STATS_KEY = 'wordrain:stats';
 const BADGES_KEY = 'wordrain:badges';
+/** badge id → the day it was earned (round 10; badges from before have none) */
+const BADGE_DATES_KEY = 'wordrain:badge-dates';
 
 export interface Streak {
   /** last day anything was finished */
@@ -359,6 +361,11 @@ export function recordActivity(store: Store | null, a: Activity, today: string =
   const newBadges = BADGES.filter((b) => !unlocked.has(b.id) && b.test(stats, streak));
   writeJson(store, STREAK_KEY, streak);
   writeJson(store, STATS_KEY, stats);
-  if (newBadges.length) writeJson(store, BADGES_KEY, [...unlocked, ...newBadges.map((b) => b.id)]);
+  if (newBadges.length) {
+    writeJson(store, BADGES_KEY, [...unlocked, ...newBadges.map((b) => b.id)]);
+    const dates = readJson<Record<string, string>>(store, BADGE_DATES_KEY, {});
+    for (const b of newBadges) dates[b.id] = dates[b.id] ?? today;
+    writeJson(store, BADGE_DATES_KEY, dates);
+  }
   return { streak, streakUp: before.last !== today, stats, newBadges };
 }
