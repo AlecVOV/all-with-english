@@ -77,3 +77,30 @@ describe('blockLeft', () => {
     expect(blockLeft(80, 500, 400)).toBe(0);
   });
 });
+
+describe('long words (round 11 fix: "environmentally friendly" ran out of the projector)', async () => {
+  const { isLongTerm, optionsLayout, fitFontSize, ARCADE_MAX_LETTERS, LONG_OPTION } = await import('../app/utils/fitText');
+
+  it('a word longer than the arcade font can hold goes to the pixel font; a phrase counts by its longest word', () => {
+    expect(isLongTerm('environmentally friendly')).toBe(true);
+    expect(isLongTerm('responsibility')).toBe(true);
+    expect(isLongTerm('take care of somebody')).toBe(false); // "somebody": 8 letters
+    expect(isLongTerm('x'.repeat(ARCADE_MAX_LETTERS))).toBe(false);
+    expect(isLongTerm('')).toBe(false);
+  });
+
+  it('options: two columns, one when an option is long, a smaller font when it is very long', () => {
+    expect(optionsLayout(['quả táo', 'làng nghề', 'trách nhiệm', 'kiếm (tiền)'])).toEqual({ columns: 2, small: false });
+    expect(optionsLayout(['quả táo', 'x'.repeat(LONG_OPTION + 1)])).toEqual({ columns: 1, small: false });
+    expect(optionsLayout(['y'.repeat(LONG_OPTION * 2 + 1)])).toEqual({ columns: 1, small: true });
+    expect(optionsLayout(undefined)).toEqual({ columns: 2, small: false });
+  });
+
+  it('fitting never goes below the floor, and the longest word sets the size', () => {
+    // a 15-letter word in a 500 px box, letters 0.5 em (pixel font): 66 px; capped at 88
+    expect(fitFontSize('environmentally friendly', 500, { charEm: 0.5, maxPx: 88, minPx: 28 })).toBe(66);
+    // arcade font (1 em) in a phone's 300 px: 20 px, above the 16 px floor
+    expect(fitFontSize('responsibility', 300, { charEm: 1, maxPx: 48, minPx: 16 })).toBe(21);
+    expect(fitFontSize('internationalization', 120, { charEm: 1, maxPx: 48, minPx: 16 })).toBe(16);
+  });
+});
