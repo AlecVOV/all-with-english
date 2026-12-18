@@ -85,6 +85,66 @@ export interface QuestionKey {
 
 export const QUESTION_CHOICES = [10, 20, 30] as const;
 export const DEFAULT_QUESTIONS = 20;
+
+// ---------- several lessons in one battle ----------
+
+/** a battle can mix this many lessons (units): enough for a review, few enough to load fast */
+export const MAX_BATTLE_LESSONS = 6;
+
+/**
+ * The words of several lessons as one pool, in lesson order. A word in two
+ * lessons (same term, case and spaces aside) is asked once: its first
+ * lesson's meaning is kept, so a choice question never has two options
+ * for the same word.
+ */
+export function mergeLessonWords<W extends { id: string; term: string }>(lists: readonly (readonly W[])[]): W[] {
+  const terms = new Set<string>();
+  const ids = new Set<string>();
+  const out: W[] = [];
+  for (const list of lists) {
+    for (const w of list) {
+      const t = normalizeAnswer(w.term);
+      if (!t || terms.has(t) || ids.has(w.id)) continue;
+      terms.add(t);
+      ids.add(w.id);
+      out.push(w);
+    }
+  }
+  return out;
+}
+
+/**
+ * The words a battle of `n` questions asks first, taken in turn from each
+ * lesson (each lesson shuffled), so every unit gets its share: 10 questions
+ * from units of 10, 10 and 2 words ask 4, 4 and 2. A word in two lessons
+ * belongs to the first. Fewer words than `n` in all: every word. The
+ * questions themselves come from makeQuestions over the words returned.
+ */
+export function spreadAcrossLessons<W extends { id: string; term: string }>(lists: readonly (readonly W[])[], n: number, rand: () => number = Math.random): W[] {
+  const pool = mergeLessonWords(lists);
+  if (pool.length <= n || lists.length < 2) return pool;
+  const kept = new Set(pool);
+  const queues = lists.map((l) => shuffle(l.filter((w) => kept.has(w)), rand));
+  const out: W[] = [];
+  for (let round = 0; out.length < n; round = round + 1) {
+    for (const q of queues) {
+      if (out.length < n && round < q.length) out.push(q[round]!);
+    }
+  }
+  return out;
+}
+
+/**
+ * The battle's title from its lessons' titles: one lesson keeps its own;
+ * up to three are joined with " + "; more read "A + B + 2 bài khác".
+ * At most `max` characters (the end is cut with "…").
+ */
+export function battleTitle(titles: readonly string[], max = 120): string {
+  const t = titles.map((x) => x.trim()).filter(Boolean);
+  const joined = t.length <= 3 ? t.join(' + ') : `${t.slice(0, 2).join(' + ')} + ${t.length - 2} bài khác`;
+  const chars = [...joined];
+  return chars.length <= max ? joined : `${chars.slice(0, max - 1).join('').trimEnd()}…`;
+}
 export const SECONDS_CHOICES = [15, 20, 30] as const;
 /** a correct answer is worth BASE_POINTS plus up to SPEED_POINTS for answering fast */
 export const BASE_POINTS = 100;

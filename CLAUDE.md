@@ -3,6 +3,7 @@
 > Dành cho Claude Code chạy ở thư mục cha `English and Everything/`. Trả lời người dùng bằng **tiếng Việt**.
 > Người dùng dặn: **chỗ nào chưa rõ thì hỏi trước, không tự ý làm** — nhất là git, push, AWS, ghi dữ liệu thật.
 > Mỗi project con có `CLAUDE.md` riêng (`word-rain/CLAUDE.md`, `reading-iellts/CLAUDE.md`) — đọc khi sửa code bên trong.
+> **Yêu cầu từng đợt việc nằm trong `prompts/`** (mục 5). Người dùng nói "đọc <tên file> và làm theo" mà không ghi đường dẫn thì tìm trong `prompts/` trước.
 
 ## 1. Bối cảnh
 
@@ -32,7 +33,7 @@ Lịch sử chuyển app và các lỗi build đã gặp: xem `word-rain/DEPLOY.
 ## 3. Việc còn lại
 
 - `wordCount` của Unit 1 (60, thực tế 64) và Unit 2 (15, thực tế 40) sẽ tự đúng khi người dùng lưu lại bài đó qua web — không cần sửa tay.
-- **Round 9 (tên miền):** sau khi merge, gán `word-rain.chilonthon.com` cho app (lệnh trong `word-rain/DEPLOY.md`, mục "Tên miền") — đổi tài nguyên AWS, phải hỏi trước.
+- ~~Round 9 (tên miền)~~: đã gán, `word-rain.chilonthon.com` đang chạy.
 - **Thư mục lớp chỉ lọc ở giao diện** (khách vẫn đọc được mọi bài qua API). Đề xuất khoá thật ở `word-rain/CLAUDE.md` (round 9), chờ người dùng quyết.
 - **Deploy reading-iellts** (khi người dùng yêu cầu): Amplify Console → Create new app → GitHub → `all-with-english`, nhánh `main` → tick **"My app is a monorepo"**, root `reading-iellts`. Nếu có route phía client thì thêm rewrite SPA giống word-rain.
 
@@ -44,3 +45,11 @@ Lịch sử chuyển app và các lỗi build đã gặp: xem `word-rain/DEPLOY.
 - Node trên máy build Amplify: 22 (Nuxt 4 cần ≥ 22.19) — đã khai báo trong `amplify.yml`.
 - DynamoDB `PAY_PER_REQUEST`; các Lambda/S3 `amplify-…` thuộc stack, chỉ chạy lúc deploy — không xoá tay. Tài nguyên khác trong account (portfolio, focus-mode, kinhmatgiao…) thuộc project khác — không đụng.
 - Repo public: `word-rain/DEPLOY.md` có account ID và app ID (không phải bí mật, người dùng đã được báo).
+
+## 5. Thư mục `prompts/` (yêu cầu cho Claude Code)
+
+- Mỗi đợt việc (round, audit, deploy, chạy sandbox) là một file trong `prompts/`; mục lục và trạng thái ở `prompts/README.md`. Khi người dùng giao một đợt ("Đọc round-12-prompt.md và làm hết"), đọc file đó trong `prompts/` rồi làm theo. Không thấy file thì hỏi, đừng đoán nội dung.
+- **Luật cứng chung là mục 0 của `prompts/audit-prompt.md`**: đọc lại trước mỗi đợt, kể cả khi prompt mới không nhắc tới. Luật trong prompt và trong file này cùng áp dụng; chỗ nào mâu thuẫn thì hỏi.
+- Viết prompt mới cho người dùng (khi được nhờ) thì lưu vào `prompts/` và thêm một dòng vào bảng trong `prompts/README.md`. Xong một đợt thì cập nhật cột "Trạng thái".
+- **Không commit các file trong `prompts/`** (đã loại bằng `/prompts/*` trong `.git/info/exclude`, chỉ trên máy này): có thông tin riêng (email sandbox ở `sandbox-run-prompt.md`), repo lại public. Ngoại lệ: `prompts/feature-plan.md` đã có trong repo từ trước. Muốn đưa file nào lên thì hỏi người dùng và xoá thông tin riêng trước.
+- `reading-iellts/prompts/` là chuyện khác: prompt sinh đề cho app đó, nằm trong repo.
