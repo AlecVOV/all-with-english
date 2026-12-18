@@ -1,7 +1,7 @@
 # Kế hoạch tính năng đợt 2 — chạy ở phiên Claude Code sau
 
 > Trong Claude Code, ở thư mục gốc repo, gõ:
-> `Đọc feature-plan.md và làm theo, từng đợt một.`
+> `Đọc prompts/feature-plan.md và làm theo, từng đợt một.`
 >
 > Trả lời bằng tiếng Việt. Đọc `CLAUDE.md` gốc + `word-rain/CLAUDE.md` + `reading-iellts/CLAUDE.md`
 > trước khi sửa. Chỗ nào chưa rõ thì **hỏi trước, không tự ý làm**.
@@ -38,7 +38,7 @@ Hệ quả cho các mục bên dưới:
 ## 0. Luật an toàn (đọc trước tiên)
 
 1. `git switch main && git pull --ff-only`, rồi tạo branch `feat/round-2` từ `main` mới nhất.
-   Commit đầu tiên của branch gồm luôn bản cập nhật `feature-plan.md` này nếu nó còn đang sửa dở
+   Commit đầu tiên của branch gồm luôn bản cập nhật `prompts/feature-plan.md` này nếu nó còn đang sửa dở
    ở máy (chưa commit). **Không commit thẳng vào `main`** — push `main` = Amplify tự deploy
    word-rain tới học sinh.
    PR / merge dùng `gh` (đã cài ở `C:\Program Files\GitHub CLI`; trong Git Bash:
