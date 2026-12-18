@@ -7,8 +7,11 @@
  */
 import { nextTick, onMounted, ref } from 'vue';
 import type { BattleQuestion } from '../utils/battle';
+import { isLongTerm, optionsLayout } from '../utils/fitText';
 
 const props = defineProps<{ q: BattleQuestion; disabled?: boolean }>();
+/** long options: one column, every button as tall as the tallest (round 11 long-word fix) */
+const layout = optionsLayout(props.q.options);
 const emit = defineEmits<{ answer: [value: string | boolean] }>();
 
 const typed = ref('');
@@ -49,7 +52,7 @@ onMounted(() => typing && nextTick(() => inputRef.value?.focus()));
     <PixelButton variant="danger" size="lg" class="big-btn" :disabled="disabled" @click="emit('answer', false)">✗ Sai</PixelButton>
   </div>
 
-  <div v-else class="choices" role="group" aria-label="Chọn một đáp án">
+  <div v-else class="choices" :class="{ 'one-col': layout.columns === 1, small: layout.small }" role="group" aria-label="Chọn một đáp án">
     <PixelButton
       v-for="(opt, i) in q.options"
       :key="i"
@@ -60,7 +63,8 @@ onMounted(() => typing && nextTick(() => inputRef.value?.focus()));
       @click="emit('answer', opt)"
     >
       <span class="key font-arcade" aria-hidden="true">{{ 'ABCD'[i] }}</span>
-      <span v-fit-text="{ min: 12 }" class="opt" :class="{ en: q.kind === 'choice-word' }">{{ opt }}</span>
+      <!-- the wrapper is the width v-fit-text measures: the button minus the A/B/C/D key -->
+      <span class="opt-wrap"><span v-fit-text="{ min: 12 }" class="opt" :class="{ en: q.kind === 'choice-word', long: q.kind === 'choice-word' && isLongTerm(opt) }">{{ opt }}</span></span>
     </PixelButton>
   </div>
 </template>
@@ -78,8 +82,29 @@ onMounted(() => typing && nextTick(() => inputRef.value?.focus()));
 .choices {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
   gap: var(--sp-3);
   align-self: stretch;
+}
+.tf > *,
+.choices > * {
+  /* a grid item never grows past its column (a long word wraps or shrinks instead) */
+  min-width: 0;
+}
+/* a long English option in the narrower pixel font (as in the prompt) */
+.opt-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.opt.en.long {
+  font-family: var(--font-pixel);
+  font-size: var(--fs-xl);
+}
+.choices.one-col {
+  grid-template-columns: minmax(0, 1fr);
+}
+.choices.small .opt {
+  font-size: var(--fs-md);
 }
 .big-btn {
   min-height: 64px;

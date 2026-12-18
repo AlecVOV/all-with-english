@@ -126,7 +126,7 @@ onBeforeUnmount(() => music.setScene('menu'));
         <p class="count font-arcade">{{ index + 1 }}/{{ total }} <span class="score">★ {{ score }}</span></p>
         <p class="meaning">{{ current.meaning }}</p>
         <p class="pattern font-arcade" :aria-label="`Gợi ý: ${current.pattern.replaceAll('_', ' gạch ')}`">
-          <LetterTiles :key="index" :text="current.pattern" :max-px="36" :min-px="16" :tile-class="(ch: string) => ['px-surface', { gap: ch === '_' }]" aria-hidden="true" />
+          <LetterTiles :key="index" :text="current.pattern" :max-px="36" :min-px="12" :tile-class="(ch: string) => ['px-surface', { gap: ch === '_' }]" aria-hidden="true" />
         </p>
 
         <form class="answer" :class="{ shake }" @submit.prevent="verdict ? next() : submit()">
@@ -180,6 +180,9 @@ onBeforeUnmount(() => music.setScene('menu'));
   overflow-wrap: anywhere;
 }
 .pattern {
+  /* the full width of the card: the tiles shrink to it (shrink-wrapped, they measured themselves and never shrank) */
+  align-self: stretch;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;

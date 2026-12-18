@@ -58,3 +58,23 @@ export function blockLeft(xPct: number, blockWidth: number, fieldWidth: number):
   const left = x * fieldWidth - x * blockWidth;
   return Math.max(0, Math.min(Math.max(0, fieldWidth - blockWidth), left));
 }
+
+/**
+ * A word too wide for the arcade font (Press Start 2P, ~1 em a letter):
+ * shown in the pixel font (VT323, ~0.5 em) instead, so it stays big enough
+ * to read from the back of the class rather than shrinking to a small size.
+ * A phrase counts by its longest word (it wraps between words).
+ */
+export const ARCADE_MAX_LETTERS = 11;
+export const isLongTerm = (text: string) => [...longestToken(text)].length > ARCADE_MAX_LETTERS;
+
+/**
+ * How the answer options sit: two columns, or one when an option is long
+ * (more than LONG_OPTION characters it would wrap to three lines or more in
+ * half the width). `small`: those long options also get a smaller font.
+ */
+export const LONG_OPTION = 40;
+export function optionsLayout(options: readonly string[] | undefined): { columns: 1 | 2; small: boolean } {
+  const longest = Math.max(0, ...(options ?? []).map((o) => [...o.trim()].length));
+  return { columns: longest > LONG_OPTION ? 1 : 2, small: longest > LONG_OPTION * 2 };
+}

@@ -169,7 +169,7 @@ onBeforeUnmount(() => music.setScene('menu'));
             :variant="verdict && current.answers.includes(o) ? 'success' : verdict && picked === o ? 'danger' : 'secondary'"
             :disabled="!!verdict"
             @click="check(o)"
-            >{{ o }}</PixelButton
+            ><span class="opt-wrap"><span v-fit-text="{ min: 14 }" class="opt">{{ o }}</span></span></PixelButton
           >
         </div>
         <form v-else class="answer" :class="{ shake }" @submit.prevent="submitTyped">
@@ -273,6 +273,19 @@ onBeforeUnmount(() => music.setScene('menu'));
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-3);
   width: min(100%, 560px);
+}
+/* a long word ("internationalization") shrinks to its button, never past it */
+.options > * {
+  min-width: 0;
+}
+.opt-wrap {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 auto;
+}
+.opt {
+  display: block;
+  white-space: nowrap;
 }
 @media (max-width: 480px) {
   .options {

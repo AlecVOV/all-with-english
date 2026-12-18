@@ -13,6 +13,7 @@ import { newRecordId } from '../../utils/mutationBatch';
 import { makeQr, type QrCode } from '../../utils/qr';
 import { bossKindFor } from '../../composables/useBoss';
 import { serverNow } from '../../utils/serverClock';
+import { optionsLayout } from '../../utils/fitText';
 import { FORM_SHORT, loadFamilies, wordFormQuestions } from '../../utils/wordForm';
 import type { BattleForm } from '../../utils/battle';
 import {
@@ -170,6 +171,8 @@ const answered = computed(() => answeredCount(players.value, index.value));
 const startedAt = ref<number[]>([]);
 const active = computed(() => activePlayers(players.value, index.value, startedAt.value));
 const autoSeconds = computed(() => questions.value[0]?.auto ?? AUTO_NEXT_SECONDS);
+/** long options: one column (and a smaller font for very long ones), utils/fitText optionsLayout */
+const optLayout = computed(() => optionsLayout(current.value?.options));
 const rightNow = computed(() => players.value.filter((p) => p.answeredIndex === index.value && p.lastCorrect));
 const joinLink = computed(() => (battle.value && typeof location !== 'undefined' ? `${location.origin}/battle?code=${battle.value.code}` : ''));
 /** chosen from the lesson id, so a reload shows the same boss */
@@ -576,14 +579,14 @@ onBeforeUnmount(() => {
         <PixelPanel v-if="current" tone="accent" class="q">
           <p class="q-count font-arcade">Q{{ index + 1 }}/{{ battle.questionCount }}</p>
           <BattlePrompt :q="current" big />
-          <ul v-if="current.options" class="opts" aria-label="Các lựa chọn">
+          <ul v-if="current.options" class="opts" :class="{ 'one-col': optLayout.columns === 1, small: optLayout.small }" aria-label="Các lựa chọn">
             <li
               v-for="(o, i) in current.options"
               :key="i"
               class="opt px-sunken"
               :class="{ right: status === 'reveal' && (o === keys[index]?.term || o === keys[index]?.meaning) }"
             >
-              <span class="opt-k font-arcade">{{ 'ABCD'[i] }}</span> {{ o }}
+              <span class="opt-k font-arcade">{{ 'ABCD'[i] }}</span> <span class="opt-text">{{ o }}</span>
             </li>
           </ul>
           <template v-if="status === 'question'">
@@ -701,12 +704,21 @@ onBeforeUnmount(() => {
   padding: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* every option as tall as the tallest: a long meaning does not make the grid uneven */
+  grid-auto-rows: 1fr;
   gap: var(--sp-2);
   width: 100%;
+}
+.opts.one-col {
+  grid-template-columns: minmax(0, 1fr);
+}
+.opts.small .opt {
+  font-size: var(--fs-md);
 }
 .opt {
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
   background: var(--color-surface-sunken);
@@ -723,6 +735,7 @@ onBeforeUnmount(() => {
   color: var(--color-success);
 }
 .opt-k {
+  flex: none;
   display: grid;
   place-items: center;
   width: 28px;
@@ -994,5 +1007,10 @@ onBeforeUnmount(() => {
   padding: 0 var(--sp-2);
   text-align: left;
   white-space: nowrap;
+}
+.opt-text {
+  min-width: 0;
+  overflow-wrap: break-word;
+  line-height: 1.15;
 }
 </style>
