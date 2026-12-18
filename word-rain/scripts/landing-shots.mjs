@@ -147,9 +147,9 @@ const SHOTS = {
   },
   async battle(p, browser) {
     await open(p, '/battle/host');
-    const select = p.locator('.setup-form select').first();
-    await select.waitFor({ timeout: 30_000 });
-    await select.selectOption('set-2'); // a lesson that reads well on the landing page (long words: scripts/overflow-check.mjs)
+    const lesson = p.locator('.lessons input[value="set-2"]');
+    await lesson.waitFor({ timeout: 30_000 });
+    await lesson.check(); // a lesson that reads well on the landing page (long words: scripts/overflow-check.mjs)
     await p.waitForTimeout(1500);
     await p.getByRole('button', { name: /Tạo phòng/ }).click();
     await p.waitForSelector('.room-code', { timeout: 30_000 });

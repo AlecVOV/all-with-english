@@ -168,3 +168,24 @@ describe('useFolders', () => {
     expect(made.title).toBe('Lớp 9');
   });
 });
+
+describe('lesson search (battle lesson checkboxes)', async () => {
+  const { filterOptionGroups, searchKey } = await import('../app/utils/folders');
+  const groups = [
+    { label: 'Lớp 9', options: [{ id: '1', title: 'Unit 9' }, { id: '2', title: 'Unit 11' }] },
+    { label: 'Bài đọc', options: [{ id: '3', title: 'Môi trường' }] },
+    { label: 'Chưa xếp thư mục', options: [{ id: '4', title: 'Đề ôn tập' }] },
+  ];
+
+  it('matches without marks or case', () => {
+    expect(searchKey('  Đề ÔN   tập ')).toBe('de on tap');
+    expect(filterOptionGroups(groups, 'de on').map((g) => g.options.map((o) => o.id))).toEqual([['4']]);
+    expect(filterOptionGroups(groups, 'UNIT 1').map((g) => g.options.map((o) => o.id))).toEqual([['2']]);
+  });
+
+  it('a matching folder keeps all its lessons; an empty query keeps everything', () => {
+    expect(filterOptionGroups(groups, 'bai doc')).toEqual([groups[1]]);
+    expect(filterOptionGroups(groups, '  ')).toEqual(groups);
+    expect(filterOptionGroups(groups, 'zzz')).toEqual([]);
+  });
+});
