@@ -76,3 +76,27 @@ export function moveFolder(folders: readonly FolderLike[], id: string, dir: -1 |
 export function nextFolderOrder(folders: readonly FolderLike[]): number {
   return folders.reduce((m, f) => Math.max(m, (f.order ?? 0) + 1), 0);
 }
+
+/** a title as a search key: lower case, no Vietnamese marks (đ → d), spaces squeezed */
+export function searchKey(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Option groups keeping only the lessons whose title contains `query`
+ * (searchKey on both sides, so "bai doc" finds "Bài đọc"); a folder whose
+ * name matches keeps all its lessons. Empty groups are dropped.
+ */
+export function filterOptionGroups(groups: readonly OptionGroup[], query: string): OptionGroup[] {
+  const q = searchKey(query);
+  if (!q) return [...groups];
+  return groups
+    .map((g) => (g.label && searchKey(g.label).includes(q) ? g : { ...g, options: g.options.filter((o) => searchKey(o.title).includes(q)) }))
+    .filter((g) => g.options.length);
+}

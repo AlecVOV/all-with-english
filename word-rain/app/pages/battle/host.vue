@@ -6,6 +6,7 @@
  * device (sessionStorage), never in the Battle row.
  */
 import { visibleFolders, visibleLessons } from '../../utils/folderAccess';
+import { filterOptionGroups, lessonOptionGroups } from '../../utils/folders';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Battle, BattlePlayer } from '../../composables/useBattle';
 import type { Classroom } from '../../composables/useClassrooms';
@@ -85,17 +86,13 @@ type LessonWord = { id: string; term: string; meaning: string; pos: string | nul
 /** words of each picked lesson, loaded once (undefined: still loading; null: could not load) */
 const lessonWords = ref(new Map<string, LessonWord[] | null>());
 const titleOf = (id: string) => lessons.value.find((l) => l.id === id)?.title ?? '…';
-const pickable = computed(() => lessons.value.filter((l) => !form.value.wordSetIds.includes(l.id)));
-function addLesson(id: string) {
-  if (id && !form.value.wordSetIds.includes(id) && form.value.wordSetIds.length < MAX_BATTLE_LESSONS) form.value.wordSetIds = [...form.value.wordSetIds, id];
-}
-function removeLesson(id: string) {
-  form.value.wordSetIds = form.value.wordSetIds.filter((x) => x !== id);
-}
-function onPick(e: Event) {
-  const select = e.target as HTMLSelectElement;
-  addLesson(select.value);
-  select.value = '';
+/** the lesson checkboxes, grouped by folder, filtered by the search box */
+const lessonQuery = ref('');
+const lessonGroups = computed(() => filterOptionGroups(lessonOptionGroups(lessons.value, folders.value), lessonQuery.value));
+function wordCountText(id: string): string {
+  if (!lessonWords.value.has(id)) return '…';
+  const w = lessonWords.value.get(id);
+  return w ? `${w.length} từ` : 'lỗi tải';
 }
 /** every picked lesson's words as one pool (a word in two lessons once) */
 const pool = computed(() => mergeLessonWords(form.value.wordSetIds.map((id) => lessonWords.value.get(id) ?? [])));
@@ -458,22 +455,38 @@ onBeforeUnmount(() => {
       <p class="lead">Chiếu màn hình này lên bảng. Học sinh vào <strong>/battle</strong> trên điện thoại (hoặc quét QR), nhập mã phòng và tên, rồi cùng nhau đánh boss.</p>
       <PixelPanel class="setup">
         <form class="setup-form" @submit.prevent="create">
-          <div class="field" role="group" aria-labelledby="lessons-label">
-            <span id="lessons-label">Bài học <small class="muted">(chọn 1–{{ MAX_BATTLE_LESSONS }} bài, câu hỏi trộn từ mọi bài)</small></span>
-            <ul v-if="form.wordSetIds.length" class="picked">
-              <li v-for="(id, i) in form.wordSetIds" :key="id" class="pick px-sunken">
-                <span class="pick-n font-arcade">{{ i + 1 }}</span>
-                <span class="pick-title">{{ titleOf(id) }}</span>
-                <span class="pick-count muted">{{ lessonWords.has(id) ? (lessonWords.get(id) ? `${lessonWords.get(id)!.length} từ` : 'lỗi tải') : '…' }}</span>
-                <button type="button" class="pick-x" :aria-label="`Bỏ ${titleOf(id)}`" @click="removeLesson(id)">✕</button>
-              </li>
-            </ul>
-            <select v-if="form.wordSetIds.length < MAX_BATTLE_LESSONS" class="px-select px-sunken" :aria-label="form.wordSetIds.length ? 'Thêm bài' : 'Chọn bài'" @change="onPick">
-              <option value="" selected disabled>{{ form.wordSetIds.length ? '＋ Thêm bài…' : 'Chọn bài…' }}</option>
-              <LessonOptions :lessons="pickable" :folders="folders" />
-            </select>
-            <p v-if="form.wordSetIds.length > 1 && lessonWordCount !== null" class="muted small">Tổng {{ lessonWordCount }} từ khác nhau (từ trùng giữa các bài chỉ hỏi một lần).</p>
-          </div>
+          <fieldset class="field lessons">
+            <legend>Bài học <span class="muted small">(tick 1–{{ MAX_BATTLE_LESSONS }} bài; nhiều bài thì câu hỏi chia đều cho các bài)</span></legend>
+            <p class="picked-line" aria-live="polite">
+              <template v-if="form.wordSetIds.length">
+                Đã chọn {{ form.wordSetIds.length }}/{{ MAX_BATTLE_LESSONS }}:
+                <strong>{{ form.wordSetIds.map(titleOf).join(', ') }}</strong>
+                <span v-if="lessonWordCount !== null" class="muted">&nbsp;· {{ lessonWordCount }} từ<template v-if="form.wordSetIds.length > 1"> khác nhau</template></span>
+                <button type="button" class="link-btn" @click="form.wordSetIds = []">Bỏ chọn hết</button>
+              </template>
+              <span v-else class="muted">Chưa chọn bài nào.</span>
+            </p>
+            <input v-if="lessons.length > 8" v-model="lessonQuery" type="search" class="lesson-search px-sunken" placeholder="🔍 Tìm bài…" aria-label="Tìm bài" />
+            <div class="lesson-box">
+              <p v-if="!lessonGroups.length" class="muted small">{{ lessons.length ? 'Không có bài nào khớp.' : 'Chưa có bài học nào.' }}</p>
+              <section v-for="g in lessonGroups" :key="g.label ?? '-'" class="lesson-group">
+                <h3 v-if="g.label" class="lesson-group-title">📁 {{ g.label }}</h3>
+                <div class="lesson-grid">
+                  <label v-for="l in g.options" :key="l.id" class="check lesson-check" :class="{ on: form.wordSetIds.includes(l.id) }">
+                    <input
+                      v-model="form.wordSetIds"
+                      type="checkbox"
+                      :value="l.id"
+                      :disabled="!form.wordSetIds.includes(l.id) && form.wordSetIds.length >= MAX_BATTLE_LESSONS"
+                    />
+                    <span class="lesson-name"
+                      >{{ l.title }}<span v-if="form.wordSetIds.includes(l.id)" class="wc muted">&nbsp;· {{ wordCountText(l.id) }}</span></span
+                    >
+                  </label>
+                </div>
+              </section>
+            </div>
+          </fieldset>
           <label class="field">
             <span>Lớp (không bắt buộc)</span>
             <select v-model="form.classId" class="px-select px-sunken">
@@ -767,52 +780,74 @@ onBeforeUnmount(() => {
   align-items: flex-end;
   gap: var(--sp-4);
 }
-.picked {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--sp-1);
-}
-.pick {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
+.lessons {
+  flex: 1 1 100%;
   min-width: 0;
-  padding: var(--sp-1) var(--sp-2);
-  border: 2px solid var(--color-border-dim);
+}
+.picked-line {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+.link-btn {
+  margin-left: var(--sp-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-info);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.lesson-search {
+  width: min(100%, 360px);
+  margin-bottom: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  border: var(--border) solid var(--color-outline);
+  background: var(--color-surface-sunken);
+  font: inherit;
   font-size: var(--fs-md);
 }
-.pick-n {
-  flex: none;
-  font-size: var(--fs-arcade-xs);
-  color: var(--color-highlight);
+.lesson-box {
+  max-height: 320px;
+  overflow-y: auto;
+  padding: var(--sp-2) var(--sp-3);
+  border: 2px solid var(--color-border-dim);
 }
-.pick-title {
-  flex: 1 1 auto;
+.lesson-group + .lesson-group {
+  margin-top: var(--sp-2);
+}
+.lesson-group-title {
+  margin: 0 0 var(--sp-1);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+  font-weight: normal;
+}
+.lesson-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  column-gap: var(--sp-4);
+}
+.lesson-check {
+  min-width: 0;
+  min-height: 36px;
+  margin-right: 0;
+}
+.lesson-check:has(input:disabled) {
+  opacity: 0.5;
+}
+.lesson-check.on .lesson-name {
+  font-weight: bold;
+}
+.lesson-name {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.pick-count {
-  flex: none;
+.wc {
   font-size: var(--fs-sm);
-}
-.pick-x {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 2px solid var(--color-border-dim);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.pick-x:hover,
-.pick-x:focus-visible {
-  border-color: var(--color-danger);
-  color: var(--color-danger);
+  font-weight: normal;
+  white-space: nowrap;
 }
 .field {
   display: flex;

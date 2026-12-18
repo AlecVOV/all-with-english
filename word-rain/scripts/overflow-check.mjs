@@ -61,9 +61,9 @@ for (const host of [{ width: 1280, height: 800 }, { width: 1024, height: 768 }])
   await mock(hostCtx, { teacher: true });
   const hp = await hostCtx.newPage();
   await open(hp, '/battle/host');
-  const select = hp.locator('.setup-form select').first();
-  await select.waitFor({ timeout: 30_000 });
-  await select.selectOption('set-long');
+  const lesson = hp.locator('.lessons input[value="set-long"]');
+  await lesson.waitFor({ timeout: 30_000 });
+  await lesson.check();
   // every kind, word forms included (they load with the lesson)
   await hp.waitForFunction(() => ![...document.querySelectorAll('.kind-list input')].find((i) => i.parentElement?.textContent?.includes('Biến đổi từ'))?.disabled || document.querySelector('.kind-list.off'), null, { timeout: 20_000 }).catch(() => {});
   await hp.waitForTimeout(2500);
