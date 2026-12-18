@@ -23,9 +23,11 @@ import {
   lessonWordSet,
   longestWord,
   makeDictionary,
+  movePatch,
   playWord,
   rareFinish,
   reconcile,
+  rejectText,
   rowToState,
   loadChainSeconds,
   saveChainSeconds,
@@ -82,7 +84,7 @@ let dict: Dictionary | null = null;
 let lessonSet = new Set<string>();
 /** words and phrases an online dictionary found on this device (sent with `checked`) */
 const verified = new Set<string>();
-/** single words no dictionary has (playing one costs a heart) */
+/** single words no dictionary has (refused without a heart, not looked up again) */
 const missing = new Set<string>();
 const meanings = new Map<string, string>();
 /** the lesson's parts of speech (round 11) */
@@ -257,13 +259,19 @@ async function submit() {
   }
   const s = state.value!;
   const r = playWord(s, word, dict, lessonSet, verified, missing);
+  const fields = movePatch(s, r);
+  // not in any dictionary: no heart and nothing to send; the turn and the clock go on
+  if (!fields) {
+    if (!r.ok) notice.value = rejectText(word, r.reason);
+    return;
+  }
   typed.value = '';
   busy.value = true;
   if (!r.ok) {
     sound.wrong();
     shake.value = true;
     setTimeout(() => (shake.value = false), 250);
-    notice.value = `“${word}”: ${INVALID_TEXT[r.reason]}. Mất 1 tim.`;
+    notice.value = rejectText(word, r.reason);
   } else {
     sound.hit();
     themeFx.celebrate('correct');
@@ -271,7 +279,7 @@ async function submit() {
     scored.value = r.entry.lesson ? `Từ bài học! +${r.entry.points}` : `+${r.entry.points}`;
   }
   // a valid move hands the turn over with a fresh clock; an invalid one keeps the clock running
-  const patch = { ...statePatch(r.state), ...(r.ok ? { deadline: deadlineFrom(serverNow()) } : {}) };
+  const patch = { ...fields, ...(r.ok ? { deadline: deadlineFrom(serverNow()) } : {}) };
   try {
     const written = await api.writeTurn(row.value.id, s.turnNo, patch);
     if (written) onRow(written);

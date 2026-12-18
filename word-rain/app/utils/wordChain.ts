@@ -12,14 +12,17 @@
  * - a word counts if it is in the lesson, in the word list (SCOWL size 60,
  *   US + GB spelling), or once an online dictionary has found it (the page
  *   asks; 'unverified' costs no heart). A single word that every dictionary
- *   says does not exist is 'unknown' (a heart); a phrase nobody knows, or a
- *   word that could not be looked up (offline), costs nothing. Online, the
+ *   says does not exist is 'unknown': also no heart (a typo or a word the
+ *   lists lack is not a mistake), the turn stays and the clock keeps
+ *   running; a phrase nobody knows, or a word that could not be looked up
+ *   (offline), costs nothing either. Online, the
  *   sending device does the lookup and marks the entry `checked`; the
  *   receiving device trusts the mark but checks everything else itself, so
  *   both devices always reach the same verdict without a second lookup.
- * - each side has HEARTS hearts; an invalid word costs a heart and the turn
+ * - each side has HEARTS hearts; a wrong first letter, a word used before or
+ *   a badly formed entry (letters, short, long) costs a heart and the turn
  *   stays (the clock keeps running); running out of time costs a heart and
- *   passes the turn; no hearts left = lost
+ *   passes the turn; no hearts left = lost (costsHeart)
  * - points: 10 + 2 × letters (a–z only, not spaces), doubled for a lesson word
  * - the computer plays single words only, from its own smaller lists, and
  *   never passes while it has a word (computerMove)
@@ -61,6 +64,9 @@ export interface ChainState {
 
 /** 'unverified': a phrase still to be looked up; not a mistake (no heart lost) */
 export type Invalid = 'letters' | 'long' | 'short' | 'start' | 'used' | 'unknown' | 'unverified';
+
+/** Does a move refused for `reason` cost its player a heart? Not for a word the dictionaries lack ('unknown') or one still to be looked up. */
+export const costsHeart = (reason: Invalid): boolean => reason !== 'unknown' && reason !== 'unverified';
 
 export const INVALID_TEXT: Record<Invalid, string> = {
   letters: 'chỉ dùng chữ cái a–z, dấu cách, gạch nối, nháy đơn',
@@ -160,8 +166,9 @@ export type LookupVerdict = 'found' | 'missing' | 'error';
 /**
  * After looking up a word checkWord called 'unverified': 'play' it (found:
  * added to `verified`; a single word nobody has: added to `missing`, so
- * playing it costs a heart), or 'skip' it with no heart lost (a phrase
- * nobody has, or the lookup failed).
+ * playWord refuses it as 'unknown', without a heart, and it is not looked up
+ * again), or 'skip' it with no heart lost (a phrase nobody has, or the
+ * lookup failed).
  */
 export function afterLookup(word: string, verdict: LookupVerdict, verified: Set<string>, missing: Set<string>): 'play' | 'skip' {
   const w = normalizeWord(word);
@@ -174,6 +181,13 @@ export function afterLookup(word: string, verdict: LookupVerdict, verified: Set<
     return 'play';
   }
   return 'skip';
+}
+
+/** The message for a word the player's own move was refused for (playWord). */
+export function rejectText(word: string, reason: Invalid): string {
+  const w = normalizeWord(word);
+  if (reason === 'unknown') return `“${w}” chưa có trong từ điển, thử từ khác nhé (không mất tim).`;
+  return `“${w}”: ${INVALID_TEXT[reason]}.${costsHeart(reason) ? ' Mất 1 tim.' : ''}`;
 }
 
 /** The message for a word that was skipped by afterLookup (no heart lost). */
@@ -198,7 +212,8 @@ export type MoveResult = { ok: true; state: ChainState; entry: ChainEntry } | { 
 
 /**
  * The side to move plays `raw`. Invalid → that side loses a heart and keeps
- * the turn; 'unverified' (not looked up yet) changes nothing.
+ * the turn; 'unknown' (no dictionary has it) and 'unverified' (not looked up
+ * yet) change nothing: the state returned is `state` itself.
  * `verified`: words and phrases an online dictionary found (they get
  * `checked`); `missing`: single words none has.
  */
@@ -213,8 +228,7 @@ export function playWord(
   if (state.winner) return { ok: false, state, reason: 'used' };
   const word = normalizeWord(raw);
   const reason = checkWord(state, word, dict, union(lessonWords, verified), missing);
-  if (reason === 'unverified') return { ok: false, state, reason };
-  if (reason) return { ok: false, state: loseHeart(state, state.turn, false), reason };
+  if (reason) return { ok: false, state: costsHeart(reason) ? loseHeart(state, state.turn, false) : state, reason };
   const lesson = lessonWords.has(word);
   const entry: ChainEntry = {
     word,
@@ -433,6 +447,15 @@ export function rowToState(row: MatchRow): ChainState {
     winner: side(row.winner),
     turnNo: row.turnNo,
   };
+}
+
+/**
+ * The fields an online player's own move writes, or null when it changed
+ * nothing (a word no dictionary has, or one still to be looked up): then
+ * nothing is sent, the turn and the clock stay as they are on both devices.
+ */
+export function movePatch(prev: ChainState, result: MoveResult): ReturnType<typeof statePatch> | null {
+  return result.state === prev ? null : statePatch(result.state);
 }
 
 /** The fields to write for a new state (the caller adds a deadline when the turn changes). */
