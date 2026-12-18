@@ -6,6 +6,7 @@ import {
   chainSeconds,
   checkWord,
   computerMove,
+  costsHeart,
   DEFAULT_SECONDS,
   HEARTS,
   loadChainSeconds,
@@ -22,9 +23,11 @@ import {
   newGame,
   playWord,
   rareFinish,
+  rejectText,
   timeOut,
   wordPoints,
   type ChainState,
+  type Invalid,
 } from '../app/utils/wordChain';
 
 function seeded(seed = 1) {
@@ -67,7 +70,7 @@ describe('word chain rules', () => {
     expect(checkWord(s, 'eat and drink and sleep', dict)).toBe('long');
     expect(checkWord(s, 'eg', dict)).toBe('short');
     expect(checkWord(s, 'knife', dict)).toBe('start');
-    // round 10: a word outside the list is looked up online first; only a word no dictionary has costs a heart
+    // round 10: a word outside the list is looked up online first; a word no dictionary has is 'unknown' (no heart since fix/chain-heart-rule)
     expect(checkWord(s, 'eqwzz', dict)).toBe('unverified');
     expect(checkWord(s, 'eqwzz', dict, new Set(), new Set(['eqwzz']))).toBe('unknown');
     const t = play(['egg', 'gate', 'eagle'], newGame());
@@ -285,7 +288,7 @@ describe('seconds per turn (round 10: 20 / 30 / 40)', () => {
 });
 
 describe('looking a word up (round 10)', () => {
-  it('found: playable and marked checked; nobody has a single word: it costs a heart', () => {
+  it('found: playable and marked checked; a single word nobody has is refused without a heart', () => {
     const s = play(['apple']);
     const verified = new Set<string>();
     const missing = new Set<string>();
@@ -296,7 +299,8 @@ describe('looking a word up (round 10)', () => {
     expect(afterLookup('eqwzz', 'missing', verified, missing)).toBe('play');
     const bad = playWord(s, 'eqwzz', dict, new Set(), verified, missing);
     expect(bad).toMatchObject({ ok: false, reason: 'unknown' });
-    expect(bad.state.hearts.B).toBe(HEARTS - 1);
+    expect(bad.state.hearts.B).toBe(HEARTS);
+    expect(bad.state).toBe(s);
   });
 
   it('a lookup that failed, or a phrase nobody has, costs nothing', () => {
@@ -313,6 +317,60 @@ describe('looking a word up (round 10)', () => {
     const s = play(['apple']);
     const r = playWord(s, 'egg', dict);
     expect(r.ok && r.entry.checked).toBeUndefined();
+  });
+});
+
+describe('which mistakes cost a heart (fix/chain-heart-rule)', () => {
+  it('a word no dictionary has: no heart, the turn stays, nothing changes (the clock keeps running)', () => {
+    const s = play(['apple']);
+    const r = playWord(s, 'eqwzz', dict, new Set(), new Set(), new Set(['eqwzz']));
+    expect(r).toMatchObject({ ok: false, reason: 'unknown' });
+    // the very same state: same turn, same turnNo (an online client has nothing to write), same hearts
+    expect(r.state).toBe(s);
+    expect(r.state.turn).toBe('B');
+    expect(r.state.hearts).toEqual({ A: HEARTS, B: HEARTS });
+    // the turn goes on: a real word is still accepted, and running out of time still costs a heart
+    expect(playWord(r.state, 'egg', dict).ok).toBe(true);
+    expect(timeOut(r.state).hearts.B).toBe(HEARTS - 1);
+  });
+
+  it('many unknown words in a row never end the game', () => {
+    const missing = new Set(['eqwzz', 'ezzzq', 'exqqz', 'ezqzq']);
+    let s = play(['apple']);
+    for (const w of missing) s = playWord(s, w, dict, new Set(), new Set(), missing).state;
+    expect(s.winner).toBeNull();
+    expect(s.hearts.B).toBe(HEARTS);
+  });
+
+  it('a wrong first letter, a word used before and a badly formed entry still cost a heart and keep the turn', () => {
+    const s = play(['apple', 'egg', 'gate']); // B to move, needs e
+    const cases: [string, Invalid][] = [
+      ['knife', 'start'],
+      ['egg', 'used'],
+      ['e2e', 'letters'],
+      ['eat and drink and sleep', 'long'],
+      ['eg', 'short'],
+    ];
+    for (const [word, reason] of cases) {
+      const r = playWord(s, word, dict);
+      expect(r, word).toMatchObject({ ok: false, reason });
+      expect(r.state.hearts.B, word).toBe(HEARTS - 1);
+      expect(r.state.turn, word).toBe('B');
+      expect(r.state.turnNo, word).toBe(s.turnNo + 1);
+    }
+  });
+
+  it('costsHeart', () => {
+    expect(costsHeart('unknown')).toBe(false);
+    expect(costsHeart('unverified')).toBe(false);
+    for (const r of ['start', 'used', 'letters', 'short', 'long'] as const) expect(costsHeart(r)).toBe(true);
+  });
+
+  it('says so in the message', () => {
+    expect(rejectText(' Eqwzz', 'unknown')).toBe('“eqwzz” chưa có trong từ điển, thử từ khác nhé (không mất tim).');
+    expect(rejectText('knife', 'start')).toBe('“knife”: sai chữ đầu. Mất 1 tim.');
+    expect(rejectText('egg', 'used')).toBe('“egg”: từ này đã dùng rồi. Mất 1 tim.');
+    expect(rejectText('eg', 'short')).toContain('Mất 1 tim');
   });
 });
 

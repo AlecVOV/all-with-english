@@ -168,7 +168,7 @@ Luồng sử dụng chính:
 > **Cập nhật round 10 (feedback; đổi guard UserProfile, không đổi schema):**
 > - **Nối từ, kiểm từ nhiều lớp** (`utils/wordChain.ts`, `utils/dictionary.ts`):
 >   - Người chơi được kiểm bằng `public/words/en-full.txt` (SCOWL 60, US + GB, có dạng biến đổi, ~82k từ, ~218 KB gzip). Máy chỉ chơi từ danh sách nhỏ: `en-basic.txt` (SCOWL 10–20, mức Dễ), `en-common.txt` (SCOWL 35, Vừa/Khó), cạn thì lùi sang danh sách lớn hơn. Cả hai là tập con của `en-full` (test kiểm). Tham số: `LICENSE-SCOWL.txt`.
->   - Từ/cụm không có trong danh sách → `'unverified'` → `verifyWord`: dictionaryapi.dev → Wiktionary REST → Datamuse (đều `Access-Control-Allow-Origin: *`), mỗi nguồn ≤ 5 s. Có → chơi được, nước đi mang `checked: true`. Từ đơn mà cả 3 nguồn đều nói "không có" → `'unknown'`, mất tim. Mất mạng/lỗi, hoặc cụm không nguồn nào có → "chưa kiểm được từ này", **không trừ tim** (`afterLookup`, `skippedText`).
+>   - Từ/cụm không có trong danh sách → `'unverified'` → `verifyWord`: dictionaryapi.dev → Wiktionary REST → Datamuse (đều `Access-Control-Allow-Origin: *`), mỗi nguồn ≤ 5 s. Có → chơi được, nước đi mang `checked: true`. Từ đơn mà cả 3 nguồn đều nói "không có" → `'unknown'`: **từ 2026-12-18 (`fix/chain-heart-rule`) không mất tim**, giữ lượt, đồng hồ vẫn chạy, báo "“<từ>” chưa có trong từ điển, thử từ khác nhé (không mất tim)." (`rejectText`); lượt mất tim chỉ còn: sai chữ đầu, dùng lại từ, lỗi định dạng (`letters`/`short`/`long`), hết giờ (`costsHeart`). PK online: `movePatch` trả `null` → máy gửi không ghi gì, máy nhận không thấy thay đổi. `reconcile` vẫn bác (và trừ tim) nước đi **đã ghi** mà không có `checked` và không có trong danh sách: máy đúng luật không bao giờ ghi nước đó. Mất mạng/lỗi, hoặc cụm không nguồn nào có → "chưa kiểm được từ này", **không trừ tim** (`afterLookup`, `skippedText`).
 >   - Cache: `wordrain:dict:v2` (thông tin từ, 400 mục; key v1 `wordrain:dict` bị xoá vì "không có" của v1 chỉ là dictionaryapi.dev) và `wordrain:dict-check` (có/không, 3000 mục, xoá cũ trước). Lỗi mạng không cache.
 >   - **PK online:** máy gửi tra, đánh dấu `checked`; máy nhận (`reconcile`) tin `checked` cho việc "từ có tồn tại" **cả với từ đơn** (trước chỉ cụm), mọi phần cấu trúc vẫn tự kiểm. Không đánh dấu mà không có trong danh sách của máy nhận → bác (`unknown`). App cũ (round 9) không tin `checked` cho từ đơn: trong lúc chuyển bản, một từ ngoài SCOWL 35 có thể bị máy cũ bác.
 >   - Thời gian lượt 20/30/40 s, mặc định 30, nhớ ở `wordrain:chain-seconds` (`chainSeconds`: 10/15 cũ → 30). Guard vẫn 5–60.
@@ -353,3 +353,29 @@ Làm tuần tự, mỗi bước xong thì test trước khi qua bước sau:
 - Không hardcode region/endpoint — luôn đọc từ `amplify_outputs.json` qua `Amplify.configure()`.
 - Không commit `amplify_outputs.json` chứa thông tin nhạy cảm nếu repo public (thêm vào `.gitignore` nếu cần, tuỳ chính sách của bạn).
 - Ưu tiên composable + Pinia (nếu cần state phức tạp) hơn là prop-drilling nhiều tầng.
+
+---
+
+## 10. Việc để sau – Word Form và Nối từ
+
+> Ghi lại để làm sau (2026-12-18), **chưa sửa code**. Mỗi mục: vấn đề → hướng sửa.
+
+**Word Form** (`utils/wordForm.ts`, `public/words/word-families.json`, `scripts/build-word-families.py`)
+
+1. **Thiếu cặp hay ra đề**: theory → theoretical, surgery → surgical, physics → physicist không có, vì WordNet (derivationally related forms) và luật hậu tố hiện tại chưa nối được.
+   Hướng: thử ghép hậu tố (‑al, ‑ical, ‑ist, ‑ic, ‑ian…, kèm luật bỏ/đổi đuôi như ‑y → ‑ical) rồi **chỉ giữ dạng có trong WordNet đúng loại từ** (vd. theoretical phải là adj trong WordNet).
+2. **Ra dạng ít dùng/kỳ**: theorize, informant, pressure → press.
+   Hướng: lọc theo tần suất WordNet (`cntlist`); đáp án nằm ngoài bài phải thuộc danh sách từ thông dụng (vd. SCOWL 35 như `en-common.txt`); dạng hiếm vẫn muốn giữ thì gắn nhãn "Mở rộng".
+3. **Chấm sai khi có nhiều đáp án đúng**: inform → informative / informed (cùng là adj).
+   Hướng: chế độ gõ nhận **mọi** đáp án đúng; chế độ chọn 4 đáp án chỉ cho **đúng 1** phương án đúng (các dạng đúng khác không được làm phương án nhiễu); bỏ phương án sai chính tả tự sinh (vd. "theoryze").
+4. **Danh sách chặn cặp Word Form** (khi gặp cặp sai): chưa chọn cách.
+   - Cách A: file trong repo (vd. `public/words/word-families-block.txt` hoặc trong `build-word-families.py`), sửa qua PR, không tốn AWS.
+   - Cách B: nút "Báo cặp này sai" trong game → cần bảng AWS mới (model + guard + màn duyệt cho giáo viên), có chi phí ghi nhỏ và phải chống spam.
+
+**Nối từ** (`utils/wordChain.ts`, `utils/dictionary.ts`)
+
+5. **Wiktionary/Datamuse làm lọt từ lạ** (tên riêng, viết tắt, từ cổ, lóng, tục, từ của ngôn ngữ khác).
+   Hướng: với Wiktionary chỉ nhận khi có mục **English** và loại các mục chỉ là tên riêng / viết tắt / cổ / lóng / tục (nhãn trong dữ liệu REST); Datamuse **chỉ dùng để lấy nghĩa**, không dùng để công nhận từ; thêm danh sách chặn từ tục (cả khi gõ lẫn khi máy chọn).
+6. **Máy vẫn có thể ra từ lạ hoặc dạng chia** (vd. "throbbing"), vì lùi sang danh sách lớn khi danh sách nhỏ cạn.
+   Hướng: máy chỉ dùng danh sách cơ bản + từ trong bài, không dùng dạng chia (‑ing, ‑ed, ‑s số nhiều…); mức Khó khó nhờ chọn từ có **chữ cuối hiểm** (x, z, q, y…), không nhờ từ lạ.
+

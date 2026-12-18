@@ -9,8 +9,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   afterLookup,
   computerMove,
+  costsHeart,
   DIFFICULTY_LABELS,
-  INVALID_TEXT,
   lessonWordSet,
   longestWord,
   makeDictionary,
@@ -19,6 +19,7 @@ import {
   playWord,
   checkWord,
   rareFinish,
+  rejectText,
   loadChainSeconds,
   saveChainSeconds,
   SECONDS_CHOICES,
@@ -71,7 +72,7 @@ let cpuWords: ComputerWords | null = null;
 let lessonSet = new Set<string>();
 /** words and phrases an online dictionary found this game (see wordChain.ts) */
 const verified = new Set<string>();
-/** single words no dictionary has: playing one costs a heart */
+/** single words no dictionary has: refused without a heart, not looked up again */
 const missing = new Set<string>();
 const meanings = new Map<string, string>();
 /** the lesson's parts of speech (round 11) */
@@ -145,10 +146,12 @@ async function submit() {
   const r = playWord(state.value, word, dict, lessonSet, verified, missing);
   state.value = r.state;
   if (!r.ok) {
+    feedback.value = { ok: false, text: rejectText(word, r.reason) };
+    // not in any dictionary: no heart, the turn and the clock go on; keep the text to fix a typo
+    if (!costsHeart(r.reason)) return;
     sound.wrong();
     shake.value = true;
     setTimeout(() => (shake.value = false), 250);
-    feedback.value = { ok: false, text: `“${word}”: ${INVALID_TEXT[r.reason]}. Mất 1 tim.` };
     typed.value = '';
     if (state.value.winner) finish();
     return;
@@ -265,7 +268,7 @@ onBeforeUnmount(() => {
     <PixelPanel v-if="phase === 'setup' || phase === 'loading'" class="setup" :tone="inRoom ? 'plain' : 'default'">
       <p v-if="!inRoom" class="rule">
         Từ sau bắt đầu bằng <strong>chữ cái cuối</strong> của từ trước: apple → email → lick → kick → knife → egg…
-        Mỗi bên 3 tim; mất tim khi hết giờ hoặc nhập từ không hợp lệ.
+        Mỗi bên 3 tim; mất tim khi hết giờ, sai chữ đầu, dùng lại từ hoặc nhập sai quy cách. Từ chưa có trong từ điển thì không mất tim.
       </p>
       <div v-if="!inRoom" class="modes" role="tablist" aria-label="Chế độ">
         <PixelButton role="tab" :aria-selected="mode === 'cpu'" :variant="mode === 'cpu' ? 'info' : 'secondary'" @click="mode = 'cpu'">🤖 Đấu với máy</PixelButton>

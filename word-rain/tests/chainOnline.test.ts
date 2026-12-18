@@ -39,7 +39,7 @@ vi.mock('aws-amplify/auth', () => ({ fetchAuthSession: vi.fn(async () => ({ toke
 
 import { ROOM_TTL_SECONDS } from '../app/utils/rooms';
 import { isConditionFailure, useChainMatch } from '../app/composables/useChainMatch';
-import { HEARTS, makeDictionary, newGame, playWord, reconcile, rowToState, statePatch, timeOut, wordPoints, type ChainState } from '../app/utils/wordChain';
+import { HEARTS, makeDictionary, movePatch, newGame, playWord, reconcile, rowToState, statePatch, timeOut, wordPoints, type ChainState } from '../app/utils/wordChain';
 
 const dict = makeDictionary(['apple', 'email', 'lick', 'kick', 'knife', 'egg', 'gate']);
 const lesson = new Set(['email']);
@@ -93,6 +93,61 @@ describe('online room', () => {
     expect(both.filter(Boolean)).toHaveLength(1);
     expect(db.rows.get(m.id).heartsA).toBe(HEARTS - 1);
     expect(db.rows.get(m.id).turn).toBe('B');
+  });
+
+  it('fix/chain-heart-rule: a word no dictionary has is not sent; the receiver sees nothing and the game goes on', async () => {
+    const api = useChainMatch();
+    const m = await api.createMatch({ nameA: 'An', seconds: 30 });
+    await api.joinMatch(m.id, 'Bình', 30);
+    const s0 = rowToState(db.rows.get(m.id)); // A to move
+    const before = { ...db.rows.get(m.id) };
+    db.calls = [];
+
+    // sender (A): every dictionary said "aqzzv" does not exist
+    const missing = new Set(['aqzzv']);
+    const r = playWord(s0, 'aqzzv', dict, lesson, new Set(), missing);
+    expect(r).toMatchObject({ ok: false, reason: 'unknown' });
+    expect(movePatch(s0, r)).toBeNull(); // ChainOnline returns before writeTurn
+    expect(db.calls).toEqual([]);
+    expect(db.rows.get(m.id)).toEqual(before);
+
+    // receiver (B): nothing new to reconcile, its view stays the same
+    const seen = rowToState(db.rows.get(m.id));
+    expect(reconcile(s0, seen, dict, lesson)).toEqual({ state: s0, rejected: null });
+
+    // A, same turn, same clock: a real word lands and B accepts it, hearts untouched
+    const ok = playWord(s0, 'apple', dict, lesson, new Set(), missing);
+    const fields = movePatch(s0, ok)!;
+    expect(fields).toMatchObject({ turnNo: 1, heartsA: HEARTS, turn: 'B' });
+    const written = await api.writeTurn(m.id, s0.turnNo, fields);
+    expect(written).not.toBeNull();
+    const after = reconcile(s0, rowToState(written!), dict, lesson);
+    expect(after.rejected).toBeNull();
+    expect(after.state.hearts).toEqual({ A: HEARTS, B: HEARTS });
+  });
+
+  it('fix/chain-heart-rule: a wrong first letter or a used word is still sent with a heart lost, and the receiver keeps it', async () => {
+    const api = useChainMatch();
+    const m = await api.createMatch({ nameA: 'An', seconds: 30 });
+    await api.joinMatch(m.id, 'Bình', 30);
+    const s0 = rowToState(db.rows.get(m.id));
+    // apple (A) → egg (B) → gate (A): B to move, needs e
+    const played = ['apple', 'egg', 'gate'].reduce((s, w) => (playWord(s, w, dict, lesson) as { state: ChainState }).state, s0);
+    const s1 = rowToState((await api.writeTurn(m.id, 0, statePatch({ ...played, turnNo: 1 })))!);
+    for (const [word, reason] of [['knife', 'start'], ['egg', 'used']] as const) {
+      const cur = rowToState(db.rows.get(m.id));
+      const r = playWord(cur, word, dict, lesson);
+      expect(r).toMatchObject({ ok: false, reason });
+      const fields = movePatch(cur, r);
+      expect(fields).not.toBeNull();
+      const written = await api.writeTurn(m.id, cur.turnNo, fields!);
+      // the receiver passes the penalty through (no word added)
+      const seen = reconcile(cur, rowToState(written!), dict, lesson);
+      expect(seen.rejected).toBeNull();
+      expect(seen.state.turn).toBe('B');
+    }
+    expect(db.rows.get(m.id).heartsB).toBe(HEARTS - 2);
+    expect(s1.hearts.B).toBe(HEARTS);
   });
 
   it('recognises a lost conditional write', () => {
