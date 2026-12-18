@@ -18,6 +18,10 @@ import type { BattleForm } from '../../utils/battle';
 import {
   activePlayers,
   answeredCount,
+  battleTitle,
+  MAX_BATTLE_LESSONS,
+  mergeLessonWords,
+  spreadAcrossLessons,
   AUTO_NEXT_CHOICES,
   AUTO_NEXT_SECONDS,
   DEFAULT_QUESTIONS,
@@ -58,7 +62,8 @@ const { listFolders } = useFolders();
 const folders = ref<Array<{ id: string; title: string; order?: number | null }>>([]);
 const classes = ref<Classroom[]>([]);
 const form = ref({
-  wordSetId: '',
+  /** (multi-lesson) the lessons (units) of the battle, in the order picked: questions mix their words */
+  wordSetIds: [] as string[],
   classId: String(route.query.class ?? ''),
   count: DEFAULT_QUESTIONS as number,
   seconds: 20,
@@ -75,22 +80,50 @@ const battleForms = ref(new Map<string, BattleForm>());
 const usableKinds = computed(() =>
   QUESTION_KINDS.filter((k) => (k !== 'listen' || form.value.say !== 'host' || canSpeak) && (k !== 'wordform' || battleForms.value.size > 0)),
 );
-/** words in the chosen lesson: the question counts above 2 × that are greyed out */
-const lessonWordCount = ref<number | null>(null);
+type LessonWord = { id: string; term: string; meaning: string; pos: string | null };
+/** words of each picked lesson, loaded once (undefined: still loading; null: could not load) */
+const lessonWords = ref(new Map<string, LessonWord[] | null>());
+const titleOf = (id: string) => lessons.value.find((l) => l.id === id)?.title ?? '…';
+const pickable = computed(() => lessons.value.filter((l) => !form.value.wordSetIds.includes(l.id)));
+function addLesson(id: string) {
+  if (id && !form.value.wordSetIds.includes(id) && form.value.wordSetIds.length < MAX_BATTLE_LESSONS) form.value.wordSetIds = [...form.value.wordSetIds, id];
+}
+function removeLesson(id: string) {
+  form.value.wordSetIds = form.value.wordSetIds.filter((x) => x !== id);
+}
+function onPick(e: Event) {
+  const select = e.target as HTMLSelectElement;
+  addLesson(select.value);
+  select.value = '';
+}
+/** every picked lesson's words as one pool (a word in two lessons once) */
+const pool = computed(() => mergeLessonWords(form.value.wordSetIds.map((id) => lessonWords.value.get(id) ?? [])));
+const allLoaded = computed(() => form.value.wordSetIds.every((id) => lessonWords.value.has(id)));
+/** words in the chosen lessons: the question counts above 2 × that are greyed out */
+const lessonWordCount = computed<number | null>(() => (form.value.wordSetIds.length && allLoaded.value ? pool.value.length : null));
 const kindCount = computed(() => (form.value.mix ? usableKinds.value.length : form.value.kinds.filter((k) => usableKinds.value.includes(k)).length));
 const maxCount = computed(() => (lessonWordCount.value === null ? Infinity : maxQuestions(lessonWordCount.value, kindCount.value)));
+async function loadLessonWords(id: string) {
+  const { words } = await getWordSetWithWords(id).catch(() => ({ words: null }));
+  const next = new Map(lessonWords.value);
+  next.set(id, words ? words.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning, pos: w.pos ?? null })) : null);
+  lessonWords.value = next;
+}
 watch(
-  () => form.value.wordSetId,
-  async (id) => {
-    lessonWordCount.value = null;
-    battleForms.value = new Map();
-    if (!id) return;
-    const { words } = await getWordSetWithWords(id).catch(() => ({ words: null }));
-    if (form.value.wordSetId !== id) return;
-    lessonWordCount.value = words?.length ?? null;
-    if (!words?.length) return;
+  () => form.value.wordSetIds,
+  (ids) => {
+    for (const id of ids) if (!lessonWords.value.has(id)) void loadLessonWords(id);
+  },
+);
+watch(
+  pool,
+  async (words) => {
+    if (!words.length) {
+      battleForms.value = new Map();
+      return;
+    }
     const families = await loadFamilies().catch(() => null);
-    if (form.value.wordSetId !== id) return;
+    if (pool.value !== words) return;
     const byTerm = new Map(words.map((w) => [w.term.trim().toLowerCase(), w.id]));
     const forms = new Map<string, BattleForm>();
     for (const q of wordFormQuestions(words, families, { max: 1000 })) {
@@ -187,21 +220,27 @@ watch(status, (s) => {
 // ---------- setup ----------
 
 async function create() {
-  if (busy.value || !form.value.wordSetId) return;
+  if (busy.value || !form.value.wordSetIds.length) return;
   busy.value = true;
   error.value = '';
   try {
-    const { wordSet, words } = await getWordSetWithWords(form.value.wordSetId);
-    if (!words.length) throw new Error('Bài này chưa có từ nào.');
+    // read every lesson again: what is played is what is saved now
+    const loaded = await Promise.all(form.value.wordSetIds.map((x) => getWordSetWithWords(x)));
+    const lists = loaded.map(({ words }) => words.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning, pos: w.pos ?? null })));
+    const all = mergeLessonWords(lists);
+    if (!all.length) throw new Error(loaded.length > 1 ? 'Các bài này chưa có từ nào.' : 'Bài này chưa có từ nào.');
     const id = newRecordId();
-    const plain = words.map((w) => ({ id: w.id, term: w.term, meaning: w.meaning, pos: w.pos ?? null }));
     const kinds = form.value.mix ? usableKinds.value : form.value.kinds.filter((k) => usableKinds.value.includes(k));
     if (!kinds.length) throw new Error('Chọn ít nhất một kiểu câu hỏi.');
-    const made = await makeQuestions(plain, Math.min(form.value.count, maxQuestions(plain.length, kinds.length)), id, { kinds, say: form.value.say, auto: form.value.auto, forms: battleForms.value });
+    const count = Math.min(form.value.count, maxQuestions(all.length, kinds.length));
+    // several lessons: each one gets its share of the questions
+    const plain = spreadAcrossLessons(lists, count);
+    const made = await makeQuestions(plain, count, id, { kinds, say: form.value.say, auto: form.value.auto, forms: battleForms.value });
     const b = await battleApi.createBattle({
       id,
-      wordSetId: wordSet.id,
-      title: wordSet.title,
+      // the first lesson stands for the battle (its boss); the title names them all
+      wordSetId: loaded[0]!.wordSet.id,
+      title: battleTitle(loaded.map(({ wordSet }) => wordSet.title)),
       classId: form.value.classId || null,
       questionCount: made.questions.length,
       seconds: form.value.seconds,
@@ -416,13 +455,22 @@ onBeforeUnmount(() => {
       <p class="lead">Chiếu màn hình này lên bảng. Học sinh vào <strong>/battle</strong> trên điện thoại (hoặc quét QR), nhập mã phòng và tên, rồi cùng nhau đánh boss.</p>
       <PixelPanel class="setup">
         <form class="setup-form" @submit.prevent="create">
-          <label class="field">
-            <span>Bài học</span>
-            <select v-model="form.wordSetId" class="px-select px-sunken" required>
-              <option value="" disabled>Chọn bài…</option>
-              <LessonOptions :lessons="lessons" :folders="folders" />
+          <div class="field" role="group" aria-labelledby="lessons-label">
+            <span id="lessons-label">Bài học <small class="muted">(chọn 1–{{ MAX_BATTLE_LESSONS }} bài, câu hỏi trộn từ mọi bài)</small></span>
+            <ul v-if="form.wordSetIds.length" class="picked">
+              <li v-for="(id, i) in form.wordSetIds" :key="id" class="pick px-sunken">
+                <span class="pick-n font-arcade">{{ i + 1 }}</span>
+                <span class="pick-title">{{ titleOf(id) }}</span>
+                <span class="pick-count muted">{{ lessonWords.has(id) ? (lessonWords.get(id) ? `${lessonWords.get(id)!.length} từ` : 'lỗi tải') : '…' }}</span>
+                <button type="button" class="pick-x" :aria-label="`Bỏ ${titleOf(id)}`" @click="removeLesson(id)">✕</button>
+              </li>
+            </ul>
+            <select v-if="form.wordSetIds.length < MAX_BATTLE_LESSONS" class="px-select px-sunken" :aria-label="form.wordSetIds.length ? 'Thêm bài' : 'Chọn bài'" @change="onPick">
+              <option value="" selected disabled>{{ form.wordSetIds.length ? '＋ Thêm bài…' : 'Chọn bài…' }}</option>
+              <LessonOptions :lessons="pickable" :folders="folders" />
             </select>
-          </label>
+            <p v-if="form.wordSetIds.length > 1 && lessonWordCount !== null" class="muted small">Tổng {{ lessonWordCount }} từ khác nhau (từ trùng giữa các bài chỉ hỏi một lần).</p>
+          </div>
           <label class="field">
             <span>Lớp (không bắt buộc)</span>
             <select v-model="form.classId" class="px-select px-sunken">
@@ -471,7 +519,7 @@ onBeforeUnmount(() => {
               </label>
             </div>
             <p v-if="!canSpeak && form.say === 'host'" class="muted small">Trình duyệt này không đọc được tiếng Anh nên bỏ kiểu "Nghe gõ".</p>
-            <p v-if="form.wordSetId && !battleForms.size" class="muted small">"Biến đổi từ" cần loại từ trong bài (ví dụ beauty - noun - vẻ đẹp).</p>
+            <p v-if="form.wordSetIds.length && allLoaded && !battleForms.size" class="muted small">"Biến đổi từ" cần loại từ trong bài (ví dụ beauty - noun - vẻ đẹp).</p>
           </fieldset>
           <fieldset class="field">
             <legend>Câu "Nghe gõ": phát âm ở</legend>
@@ -480,7 +528,7 @@ onBeforeUnmount(() => {
             </div>
             <p class="muted small">Điện thoại: mỗi em tự nghe (tai nghe, lớp học trực tuyến, máy chiếu không có loa). Máy chiếu: cả lớp nghe chung.</p>
           </fieldset>
-          <PixelButton type="submit" variant="success" size="lg" :disabled="busy || !form.wordSetId">{{ busy ? 'Đang tạo…' : '⚔ Tạo phòng' }}</PixelButton>
+          <PixelButton type="submit" variant="success" size="lg" :disabled="busy || !form.wordSetIds.length">{{ busy ? 'Đang tạo…' : '⚔ Tạo phòng' }}</PixelButton>
         </form>
       </PixelPanel>
     </template>
@@ -705,6 +753,53 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--sp-4);
+}
+.picked {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-1);
+}
+.pick {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-1) var(--sp-2);
+  border: 2px solid var(--color-border-dim);
+  font-size: var(--fs-md);
+}
+.pick-n {
+  flex: none;
+  font-size: var(--fs-arcade-xs);
+  color: var(--color-highlight);
+}
+.pick-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pick-count {
+  flex: none;
+  font-size: var(--fs-sm);
+}
+.pick-x {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 2px solid var(--color-border-dim);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.pick-x:hover,
+.pick-x:focus-visible {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
 }
 .field {
   display: flex;

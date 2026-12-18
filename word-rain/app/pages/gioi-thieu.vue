@@ -19,7 +19,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { LANDING_META, LANDING_PATH, absoluteUrl } from '../utils/landing';
 import { DEFAULT_THEME, THEME_IDS, THEMES } from '../themes';
 import { GAMES, gameShot, vietnameseNumber } from '../utils/games';
-import { AUTO_NEXT_CHOICES, KIND_LABELS, QUESTION_CHOICES, QUESTION_KINDS } from '../utils/battle';
+import { AUTO_NEXT_CHOICES, KIND_LABELS, MAX_BATTLE_LESSONS, QUESTION_CHOICES, QUESTION_KINDS } from '../utils/battle';
 import { BADGE_GROUPS, BADGES } from '../utils/achievements';
 import type { ThemeId } from '../themes/types';
 import type { GameWord } from '../composables/useGameState';
@@ -180,7 +180,7 @@ const FAQ = [
         <h2 id="battle-title" class="h2"><span class="font-arcade tag">BATTLE</span> Thi đấu cả lớp trên điện thoại</h2>
         <p class="read">
           Giáo viên chiếu câu hỏi lên bảng, học sinh vào phòng bằng mã hoặc quét QR rồi trả lời trên điện thoại. Trả lời nhanh được nhiều điểm hơn, cả lớp cùng
-          đánh một con boss chung. Trận {{ QUESTION_CHOICES.join(' / ') }} câu, có <span data-count="battle-kinds">{{ QUESTION_KINDS.length }}</span> kiểu câu
+          đánh một con boss chung. Một trận lấy từ một bài hoặc trộn tới {{ MAX_BATTLE_LESSONS }} bài (ôn nhiều unit cùng lúc), {{ QUESTION_CHOICES.join(' / ') }} câu, có <span data-count="battle-kinds">{{ QUESTION_KINDS.length }}</span> kiểu câu
           ({{ battleKinds.join(', ') }}). Câu nghe được đọc ngay trên điện thoại của từng em (có nút nghe lại, đọc chậm), hoặc trên loa máy chiếu. Ai cũng trả
           lời xong thì lật đáp án, rồi tự qua câu sau {{ AUTO_NEXT_CHOICES.join('/') }} giây; bảng vinh danh cuối trận.
         </p>

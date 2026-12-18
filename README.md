@@ -30,7 +30,7 @@ Một bài từ vựng (dạng `từ - loại từ - nghĩa`) luyện được b
 | **Flashcard** | Lật thẻ, ôn ngắt quãng (5 hộp Leitner) với "Ôn hôm nay" |
 
 Thêm vào đó:
-- **Thi đấu cả lớp (Battle):** giáo viên chiếu câu hỏi lên máy chiếu, học sinh trả lời bằng điện thoại qua mã phòng hoặc QR. 7 kiểu câu, 10/20/30 câu, boss chung của cả lớp.
+- **Thi đấu cả lớp (Battle):** giáo viên chiếu câu hỏi lên máy chiếu, học sinh trả lời bằng điện thoại qua mã phòng hoặc QR. Một trận lấy từ một bài hoặc trộn tới 6 bài (ôn nhiều unit cùng lúc, câu hỏi chia đều theo bài). 7 kiểu câu, 10/20/30 câu, boss chung của cả lớp.
 - **12 theme** (Arcade và 11 theme lễ hội), **49 huy hiệu**, chuỗi ngày học, lịch sử chơi. Học sinh đăng nhập email thì tiến độ theo tài khoản sang máy khác.
 - **Cài như app** (PWA), chơi được bài đã tải khi mất mạng.
 

@@ -352,3 +352,64 @@ describe('round 11: wordform questions in a battle', async () => {
     expect(b.BATTLE_FORMAT).toBe(3);
   });
 });
+
+describe('several lessons in one battle', async () => {
+  const { mergeLessonWords, battleTitle, MAX_BATTLE_LESSONS, makeQuestions, QUESTION_KINDS } = await import('../app/utils/battle');
+  const w = (id: string, term: string, meaning = `nghĩa ${term}`) => ({ id, term, meaning });
+
+  it('pools the words of every lesson in order, a word in two lessons once (its first meaning)', () => {
+    const unit1 = [w('a1', 'recycle', 'tái chế'), w('a2', 'pollution')];
+    const unit2 = [w('b1', 'Recycle ', 'tái sử dụng'), w('b2', 'habitat'), w('a2', 'same id twice')];
+    expect(mergeLessonWords([unit1, unit2])).toEqual([w('a1', 'recycle', 'tái chế'), w('a2', 'pollution'), w('b2', 'habitat')]);
+    expect(mergeLessonWords([])).toEqual([]);
+    expect(mergeLessonWords([[], unit1])).toEqual(unit1);
+  });
+
+  it('a battle title names its lessons, short enough for the projector', () => {
+    expect(battleTitle(['Unit 1'])).toBe('Unit 1');
+    expect(battleTitle(['Unit 1', ' Unit 2 ', ''])).toBe('Unit 1 + Unit 2');
+    expect(battleTitle(['U1', 'U2', 'U3'])).toBe('U1 + U2 + U3');
+    expect(battleTitle(['U1', 'U2', 'U3', 'U4', 'U5'])).toBe('U1 + U2 + 3 bài khác');
+    const long = battleTitle(['x'.repeat(200)]);
+    expect([...long].length).toBe(120);
+    expect(long.endsWith('…')).toBe(true);
+    expect(MAX_BATTLE_LESSONS).toBeGreaterThanOrEqual(2);
+  });
+
+  it('questions come from every lesson of the pool', async () => {
+    const unit1 = Array.from({ length: 10 }, (_, i) => w(`a${i}`, `alpha${i}`));
+    const unit2 = Array.from({ length: 10 }, (_, i) => w(`b${i}`, `beta${i}`));
+    const { keys } = await makeQuestions(mergeLessonWords([unit1, unit2]), 20, 'battle-1', { kinds: [...QUESTION_KINDS].filter((k) => k !== 'wordform') });
+    const terms = new Set(keys.map((k) => k.term));
+    expect(terms.size).toBe(20);
+    expect([...terms].some((t) => t.startsWith('alpha'))).toBe(true);
+    expect([...terms].some((t) => t.startsWith('beta'))).toBe(true);
+  });
+});
+
+describe('questions spread across lessons', async () => {
+  const { spreadAcrossLessons } = await import('../app/utils/battle');
+  const unit = (p: string, n: number) => Array.from({ length: n }, (_, i) => ({ id: `${p}${i}`, term: `${p}word${i}` }));
+  const countBy = (ws: Array<{ id: string }>) => ws.reduce<Record<string, number>>((m, w) => ({ ...m, [w.id[0]!]: (m[w.id[0]!] ?? 0) + 1 }), {});
+
+  it('takes words in turn from each lesson', () => {
+    const picked = spreadAcrossLessons([unit('a', 10), unit('b', 10), unit('c', 2)], 10, () => 0.5);
+    expect(picked).toHaveLength(10);
+    expect(countBy(picked)).toEqual({ a: 4, b: 4, c: 2 });
+    expect(new Set(picked.map((w) => w.id)).size).toBe(10);
+  });
+
+  it('one lesson, or fewer words than questions: every word', () => {
+    expect(spreadAcrossLessons([unit('a', 5)], 3)).toHaveLength(5);
+    expect(spreadAcrossLessons([unit('a', 3), unit('b', 3)], 10)).toHaveLength(6);
+  });
+
+  it('a word in two lessons counts for the first', () => {
+    const a = [{ id: 'ax', term: 'same' }, ...unit('a', 5)];
+    const b = [{ id: 'bx', term: 'Same' }, ...unit('b', 5)];
+    const picked = spreadAcrossLessons([a, b], 11, () => 0.3);
+    expect(picked.map((w) => w.id)).not.toContain('bx');
+    expect(picked.map((w) => w.id)).toContain('ax');
+    expect(picked).toHaveLength(11);
+  });
+});
