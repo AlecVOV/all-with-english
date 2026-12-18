@@ -353,3 +353,29 @@ Làm tuần tự, mỗi bước xong thì test trước khi qua bước sau:
 - Không hardcode region/endpoint — luôn đọc từ `amplify_outputs.json` qua `Amplify.configure()`.
 - Không commit `amplify_outputs.json` chứa thông tin nhạy cảm nếu repo public (thêm vào `.gitignore` nếu cần, tuỳ chính sách của bạn).
 - Ưu tiên composable + Pinia (nếu cần state phức tạp) hơn là prop-drilling nhiều tầng.
+
+---
+
+## 10. Việc để sau – Word Form và Nối từ
+
+> Ghi lại để làm sau (2026-12-18), **chưa sửa code**. Mỗi mục: vấn đề → hướng sửa.
+
+**Word Form** (`utils/wordForm.ts`, `public/words/word-families.json`, `scripts/build-word-families.py`)
+
+1. **Thiếu cặp hay ra đề**: theory → theoretical, surgery → surgical, physics → physicist không có, vì WordNet (derivationally related forms) và luật hậu tố hiện tại chưa nối được.
+   Hướng: thử ghép hậu tố (‑al, ‑ical, ‑ist, ‑ic, ‑ian…, kèm luật bỏ/đổi đuôi như ‑y → ‑ical) rồi **chỉ giữ dạng có trong WordNet đúng loại từ** (vd. theoretical phải là adj trong WordNet).
+2. **Ra dạng ít dùng/kỳ**: theorize, informant, pressure → press.
+   Hướng: lọc theo tần suất WordNet (`cntlist`); đáp án nằm ngoài bài phải thuộc danh sách từ thông dụng (vd. SCOWL 35 như `en-common.txt`); dạng hiếm vẫn muốn giữ thì gắn nhãn "Mở rộng".
+3. **Chấm sai khi có nhiều đáp án đúng**: inform → informative / informed (cùng là adj).
+   Hướng: chế độ gõ nhận **mọi** đáp án đúng; chế độ chọn 4 đáp án chỉ cho **đúng 1** phương án đúng (các dạng đúng khác không được làm phương án nhiễu); bỏ phương án sai chính tả tự sinh (vd. "theoryze").
+4. **Danh sách chặn cặp Word Form** (khi gặp cặp sai): chưa chọn cách.
+   - Cách A: file trong repo (vd. `public/words/word-families-block.txt` hoặc trong `build-word-families.py`), sửa qua PR, không tốn AWS.
+   - Cách B: nút "Báo cặp này sai" trong game → cần bảng AWS mới (model + guard + màn duyệt cho giáo viên), có chi phí ghi nhỏ và phải chống spam.
+
+**Nối từ** (`utils/wordChain.ts`, `utils/dictionary.ts`)
+
+5. **Wiktionary/Datamuse làm lọt từ lạ** (tên riêng, viết tắt, từ cổ, lóng, tục, từ của ngôn ngữ khác).
+   Hướng: với Wiktionary chỉ nhận khi có mục **English** và loại các mục chỉ là tên riêng / viết tắt / cổ / lóng / tục (nhãn trong dữ liệu REST); Datamuse **chỉ dùng để lấy nghĩa**, không dùng để công nhận từ; thêm danh sách chặn từ tục (cả khi gõ lẫn khi máy chọn).
+6. **Máy vẫn có thể ra từ lạ hoặc dạng chia** (vd. "throbbing"), vì lùi sang danh sách lớn khi danh sách nhỏ cạn.
+   Hướng: máy chỉ dùng danh sách cơ bản + từ trong bài, không dùng dạng chia (‑ing, ‑ed, ‑s số nhiều…); mức Khó khó nhờ chọn từ có **chữ cuối hiểm** (x, z, q, y…), không nhờ từ lạ.
+
