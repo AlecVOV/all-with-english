@@ -16,7 +16,7 @@
  *       read as a v3 document holding only `wordrain:student`.
  *
  * Two devices never overwrite each other: mergeProgress combines them, key by
- * key (badges: union, earliest date; streak: latest day, then the longer;
+ * key (badges: union, earliest date; streak: runs of days that touch are joined, else the latest;
  * counters: the larger, never added up; spaced repetition: per word, the
  * latest review; recent rounds: union, newest 50; settings, theme, name and
  * avatar: the side changed last). Pure functions, tested in
@@ -165,16 +165,61 @@ function canon(v: unknown): unknown {
   );
 }
 
-/** streak {last, count, best}: the latest day played, then the longer count; best is the larger */
+/** a real calendar day written YYYY-MM-DD, or null */
+function dayOf(v: unknown): string | null {
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && addDays(v, 0) === v ? v : null;
+}
+/** whole days from `from` to `to` (calendar days, no clock involved) */
+function daysBetween(from: string, to: string): number {
+  const utc = (d: string) => {
+    const [y, m, day] = d.split('-').map(Number);
+    return Date.UTC(y!, m! - 1, day!);
+  };
+  return Math.round((utc(to) - utc(from)) / 86_400_000);
+}
+
+/**
+ * streak {last, count, best} (2026-12-20): each streak is the run of days
+ * [last − count + 1, last]. Two runs that overlap or touch (one ends the day
+ * before the other starts, or later) are one run: count = days from the
+ * earliest start to the latest last. Otherwise the run with the latest day
+ * played wins, as before. best is the largest of both bests and the count.
+ * (It used to keep the latest `last` only: 5 days on the old phone up to
+ * 19/12 plus 1 day on a new phone on 20/12, played before signing in, gave 1
+ * instead of 6.)
+ */
 function mergeStreak(a: unknown, b: unknown): unknown {
   if (!isObj(a)) return b;
   if (!isObj(b)) return a;
-  const al = typeof a.last === 'string' ? a.last : '';
-  const bl = typeof b.last === 'string' ? b.last : '';
-  const ac = num(a.count) ?? 0;
-  const bc = num(b.count) ?? 0;
-  const win = al > bl || (al === bl && ac >= bc) ? a : b;
-  return { ...win, best: Math.max(num(a.best) ?? 0, num(b.best) ?? 0, num(win.count) ?? 0) };
+  const count = (v: unknown) => {
+    const n = num(v);
+    return n !== null && Number.isInteger(n) && n >= 1 ? n : 0;
+  };
+  const al = dayOf(a.last);
+  const bl = dayOf(b.last);
+  const ac = count(a.count);
+  const bc = count(b.count);
+  const best = (n: number) => Math.max(num(a.best) ?? 0, num(b.best) ?? 0, n);
+  // a side with no day or no count is no run: the other one (both broken: as before, the later text)
+  if (!al || !ac || !bl || !bc) {
+    if (al && ac) return { ...a, best: best(ac) };
+    if (bl && bc) return { ...b, best: best(bc) };
+    const sl = typeof a.last === 'string' ? a.last : '';
+    const tl = typeof b.last === 'string' ? b.last : '';
+    const win = sl > tl || (sl === tl && ac >= bc) ? a : b;
+    return { ...win, best: best(count(win.count)) };
+  }
+  const later = al > bl || (al === bl && ac >= bc) ? { s: a, last: al, n: ac } : { s: b, last: bl, n: bc };
+  const earlier = later.s === a ? { last: bl, n: bc } : { last: al, n: ac };
+  const laterStart = addDays(later.last, -(later.n - 1));
+  const earlierStart = addDays(earlier.last, -(earlier.n - 1));
+  // the earlier run reaches the day before the later one starts, or further
+  if (addDays(earlier.last, 1) >= laterStart) {
+    const start = earlierStart < laterStart ? earlierStart : laterStart;
+    const n = daysBetween(start, later.last) + 1;
+    return { ...later.s, last: later.last, count: n, best: best(n) };
+  }
+  return { ...later.s, best: best(later.n) };
 }
 
 /** stats: every counter the larger (never added: the same rounds would count twice), lists united */

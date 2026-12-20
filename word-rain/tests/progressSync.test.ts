@@ -51,13 +51,57 @@ describe('mergeProgress: two devices, nothing lost', () => {
     expect(get(m, 'wordrain:badge-dates')).toEqual({ first: '2026-11-20', streak3: '2026-12-10', boss: '2026-12-12' });
   });
 
-  it('streak: the latest day played wins; the same day, the longer count; best is the larger', () => {
+  it('streak: runs that do not touch: the latest day played wins; the same day, the longer count; best is the larger', () => {
     const a = prog({ 'wordrain:streak': { last: '2026-12-16', count: 2, best: 9 } });
-    const b = prog({ 'wordrain:streak': { last: '2026-12-15', count: 7, best: 7 } });
+    // (2026-12-20) was last 15/12 count 7: that run overlaps a's [15/12, 16/12], and is now joined (see "streak runs" below)
+    const b = prog({ 'wordrain:streak': { last: '2026-12-13', count: 7, best: 7 } });
     expect(get(mergeProgress(a, b, NOW), 'wordrain:streak')).toEqual({ last: '2026-12-16', count: 2, best: 9 });
     const c = prog({ 'wordrain:streak': { last: '2026-12-16', count: 5, best: 5 } });
     expect(get(mergeProgress(a, c, NOW), 'wordrain:streak')).toEqual({ last: '2026-12-16', count: 5, best: 9 });
     expect(get(mergeProgress(c, a, NOW), 'wordrain:streak')).toEqual({ last: '2026-12-16', count: 5, best: 9 });
+  });
+
+  describe('streak runs (2026-12-20): each streak is the days [last − count + 1, last]', () => {
+    const streak = (x: unknown, y: unknown) => {
+      const ab = get(mergeProgress(prog({ 'wordrain:streak': x }), prog({ 'wordrain:streak': y }), NOW), 'wordrain:streak');
+      const ba = get(mergeProgress(prog({ 'wordrain:streak': y }), prog({ 'wordrain:streak': x }), NOW), 'wordrain:streak');
+      expect(ab).toEqual(ba); // whichever device merges
+      return ab;
+    };
+
+    it('touching: 5 days on the old phone up to 19/12 + 1 day on the new phone on 20/12 = 6', () => {
+      expect(streak({ last: '2026-12-19', count: 5, best: 5 }, { last: '2026-12-20', count: 1, best: 1 })).toEqual({ last: '2026-12-20', count: 6, best: 6 });
+    });
+
+    it('overlapping: from the earliest start to the latest day', () => {
+      // [10/12, 16/12] and [14/12, 18/12] → [10/12, 18/12]
+      expect(streak({ last: '2026-12-16', count: 7, best: 7 }, { last: '2026-12-18', count: 5, best: 12 })).toEqual({ last: '2026-12-18', count: 9, best: 12 });
+      // one inside the other
+      expect(streak({ last: '2026-12-18', count: 10, best: 10 }, { last: '2026-12-15', count: 2, best: 2 })).toEqual({ last: '2026-12-18', count: 10, best: 10 });
+      // across a month end
+      expect(streak({ last: '2026-11-30', count: 3, best: 3 }, { last: '2026-12-02', count: 2, best: 2 })).toEqual({ last: '2026-12-02', count: 5, best: 5 });
+    });
+
+    it('a day missing between them (2 days apart): not joined, the latest day played wins', () => {
+      expect(streak({ last: '2026-12-17', count: 5, best: 5 }, { last: '2026-12-19', count: 1, best: 1 })).toEqual({ last: '2026-12-19', count: 1, best: 5 });
+    });
+
+    it('the same day: the longer count', () => {
+      expect(streak({ last: '2026-12-20', count: 3, best: 4 }, { last: '2026-12-20', count: 6, best: 6 })).toEqual({ last: '2026-12-20', count: 6, best: 6 });
+    });
+
+    it('one side empty: the other one', () => {
+      expect(get(mergeProgress(prog({}), prog({ 'wordrain:streak': { last: '2026-12-19', count: 5, best: 5 } }), NOW), 'wordrain:streak')).toEqual({ last: '2026-12-19', count: 5, best: 5 });
+      expect(streak({ last: '2026-12-19', count: 5, best: 5 }, { last: '', count: 0, best: 0 })).toEqual({ last: '2026-12-19', count: 5, best: 5 });
+    });
+
+    it('broken data: a side with no real day or no count is no run; nothing throws', () => {
+      expect(streak({ last: '2026-12-19', count: 5, best: 5 }, { last: '2026-13-45', count: 9, best: 9 })).toEqual({ last: '2026-12-19', count: 5, best: 9 });
+      expect(streak({ last: '2026-12-19', count: 5, best: 5 }, { last: '2026-12-20', count: 'x', best: 2 })).toEqual({ last: '2026-12-19', count: 5, best: 5 });
+      expect(streak({ last: '2026-12-19', count: 5, best: 5 }, { last: '2026-12-20', count: -3 })).toEqual({ last: '2026-12-19', count: 5, best: 5 });
+      expect(streak({ last: '2026-12-19', count: 5, best: 5 }, 'garbage')).toEqual({ last: '2026-12-19', count: 5, best: 5 });
+      expect(() => streak({ last: 7, count: null }, { last: 'x', count: 2.5 })).not.toThrow();
+    });
   });
 
   it('stats: every counter the larger (never added), lists united', () => {
