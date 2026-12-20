@@ -5,9 +5,16 @@
  * list; a move from the other side that breaks them is dropped (its player
  * loses a heart) and reported. A missed turn is penalised by whichever device
  * notices first (conditional write on turnNo).
+ *
+ * 2026-12-20: the watcher (useChainMatch.watchMatch) knows this device's
+ * seat and reads often while waiting for the other player; the screen
+ * coming back on / the network returning reads at once and subscribes again
+ * (wake). ?debug=chain lists every row received: turnNo, how it came, when
+ * the server wrote it, when this device got it, the delay.
  */
 import { ROOM_NOT_KEPT } from '../utils/rooms';
 import { serverNow } from '../utils/serverClock';
+import type { ChainVia, WatchedMatch } from '../composables/useChainMatch';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { verifyWord } from '../utils/dictionary';
 import { browserStore } from '../utils/localStore';
@@ -89,7 +96,7 @@ const missing = new Set<string>();
 const meanings = new Map<string, string>();
 /** the lesson's parts of speech (round 11) */
 const kinds = new Map<string, string>();
-let stop: (() => void) | null = null;
+let stop: WatchedMatch | null = null;
 let clock: ReturnType<typeof setInterval> | null = null;
 let recorded = false;
 
@@ -172,9 +179,40 @@ function enter(r: MatchRow) {
   state.value = rowToState(r);
   sessionStorage.setItem(SESSION_KEY, JSON.stringify({ id: r.id, me: me.value }));
   stop?.();
-  stop = api.watchMatch(r.id, onRow);
+  penalising = -1;
+  arrivals.value = [];
+  stop = api.watchMatch(r.id, onRow, { me: me.value, onArrive: debugChain ? logArrival : undefined });
   if (clock) clearInterval(clock);
   clock = setInterval(tick, 250);
+}
+
+// ---------- ?debug=chain: how fast each row arrived ----------
+
+const debugChain = route.query.debug === 'chain';
+interface ChainArrival {
+  turnNo: number;
+  status: string;
+  via: ChainVia;
+  /** passed on (not an old copy or a repeat) */
+  fresh: boolean;
+  /** server time of the write (updatedAt) */
+  wroteAt: number;
+  /** server time this device got it */
+  gotAt: number;
+  delayMs: number;
+}
+const arrivals = ref<ChainArrival[]>([]);
+function logArrival(r: MatchRow, via: ChainVia, fresh: boolean) {
+  const wroteAt = r.updatedAt ? Date.parse(r.updatedAt) : NaN;
+  const gotAt = serverNow();
+  arrivals.value = [...arrivals.value.slice(-79), { turnNo: r.turnNo, status: r.status, via, fresh, wroteAt, gotAt, delayMs: Number.isFinite(wroteAt) ? gotAt - wroteAt : NaN }];
+  (window as unknown as { __chainLog?: ChainArrival[] }).__chainLog = arrivals.value;
+}
+const clockText = (ms: number) => (Number.isFinite(ms) ? new Date(ms).toISOString().slice(11, 23) : '?');
+
+// the screen comes back on, the page comes back from the cache, the network returns: read now, subscribe again
+function wake() {
+  if (document.visibilityState === 'visible') stop?.wake();
 }
 
 // the page drops its setup frame while this device is in a room (no frame around the game and the word list)
@@ -314,6 +352,9 @@ function finish() {
 
 function leave() {
   stop?.();
+  stop = null;
+  // turnNo starts again at 0 in the next match: a stale value would skip one of its timeouts
+  penalising = -1;
   if (clock) clearInterval(clock);
   sessionStorage.removeItem(SESSION_KEY);
   row.value = null;
@@ -324,6 +365,9 @@ function leave() {
 }
 
 onMounted(async () => {
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('online', wake);
+  window.addEventListener('pageshow', wake);
   // back after a reload: same room, same seat
   try {
     const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? 'null') as { id: string; me: Side } | null;
@@ -338,6 +382,9 @@ onMounted(async () => {
   }
 });
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', wake);
+  window.removeEventListener('online', wake);
+  window.removeEventListener('pageshow', wake);
   stop?.();
   if (clock) clearInterval(clock);
 });
@@ -429,10 +476,47 @@ onBeforeUnmount(() => {
 
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
     <WordInfoDialog :word="picked" :meaning="picked ? meanings.get(normalizeWord(picked)) : null" :pos="picked ? kinds.get(normalizeWord(picked)) : null" @close="picked = null" />
+
+    <!-- ?debug=chain: every row received, when the server wrote it and when this device got it -->
+    <details v-if="debugChain && row" class="debug px-sunken" open>
+      <summary>debug=chain ({{ arrivals.length }})</summary>
+      <table>
+        <thead>
+          <tr><th>turnNo</th><th>status</th><th>via</th><th>mới?</th><th>server ghi</th><th>máy nhận</th><th>trễ</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="(a, i) in arrivals" :key="i">
+            <td>{{ a.turnNo }}</td>
+            <td>{{ a.status }}</td>
+            <td>{{ a.via }}</td>
+            <td>{{ a.fresh ? '✓' : 'trùng' }}</td>
+            <td>{{ clockText(a.wroteAt) }}</td>
+            <td>{{ clockText(a.gotAt) }}</td>
+            <td>{{ Number.isFinite(a.delayMs) ? `${a.delayMs} ms` : '?' }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </details>
   </div>
 </template>
 
 <style scoped>
+.debug {
+  margin-top: var(--sp-4);
+  padding: var(--sp-2);
+  background: var(--color-surface-sunken);
+  font-size: var(--fs-sm);
+  overflow-x: auto;
+}
+.debug table {
+  border-collapse: collapse;
+}
+.debug th,
+.debug td {
+  padding: 0 var(--sp-2);
+  text-align: left;
+  white-space: nowrap;
+}
 .not-kept {
   color: var(--color-text-muted);
 }
