@@ -44,4 +44,28 @@ describe('createPoller', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(read).not.toHaveBeenCalled();
   });
+  it('every() called from inside a read (a watcher changing its rhythm) keeps one chain of reads, not two', async () => {
+    let p: ReturnType<typeof createPoller>;
+    const read = vi.fn(async () => {
+      p.every(2000);
+    });
+    p = createPoller(read);
+    p.every(2000);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(read).toHaveBeenCalledTimes(10);
+    p.stop();
+  });
+
+  it('a live game screen can cap the backoff lower (maxMs)', async () => {
+    const read = vi.fn(async () => {
+      throw new Error('offline');
+    });
+    const p = createPoller(read, { maxMs: 10_000 });
+    p.every(2000);
+    await vi.advanceTimersByTimeAsync(2000 + 4000 + 8000 + 10_000);
+    expect(p.delay).toBe(10_000);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(p.delay).toBe(10_000);
+    p.stop();
+  });
 });

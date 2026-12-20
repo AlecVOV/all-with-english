@@ -94,7 +94,8 @@ describe('useProgressSync', () => {
     use(a);
     expect(await sync.syncNow()).toBe(true);
     for (const s of [a, b]) {
-      expect(json(s, 'wordrain:streak')).toEqual({ last: '2026-12-16', count: 2, best: 6 });
+      // (2026-12-20) the runs [15/12, 16/12] and [10/12, 15/12] overlap: one streak of 7 days (was 2, the bug)
+      expect(json(s, 'wordrain:streak')).toEqual({ last: '2026-12-16', count: 7, best: 7 });
       expect(new Set(json(s, 'wordrain:badges'))).toEqual(new Set(['first', 'boss']));
       expect(json(s, 'wordrain:stats')).toEqual({ wordsCleared: 90 });
     }

@@ -5,7 +5,8 @@ import { isFreshRoom, roomExpiresAt } from '../utils/rooms';
 import { createPoller } from '../utils/poller';
 import { noteRowTime, serverNow, withClockRetry } from '../utils/serverClock';
 import { isClockSkewError } from '../utils/apiGuard';
-import { HEARTS, type MatchRow } from '../utils/wordChain';
+import { HEARTS, type MatchRow, type Side } from '../utils/wordChain';
+import { isLiveConnected, onLiveChange } from '../utils/liveConnection';
 import { generateClassCode, normalizeClassCode } from './useClassrooms';
 import { dataAuth } from './useTeacher';
 
@@ -34,8 +35,63 @@ const UPDATE = `mutation UpdateChainMatch($input: UpdateChainMatchInput!, $condi
   updateChainMatch(input: $input, condition: $condition) { ${F} } }`;
 const ON_UPDATE = `subscription OnUpdateChainMatch($filter: ModelSubscriptionChainMatchFilterInput) { onUpdateChainMatch(filter: $filter) { ${F} } }`;
 
-const SAFETY_POLL_MS = 8000;
-const FALLBACK_POLL_MS = 2500;
+/**
+ * How a match keeps up (2026-12-20). The subscription alone was not enough:
+ * a WebSocket that dies quietly (screen off, Wi-Fi to 4G) reports no error,
+ * so every move then came only through the 8 s safety read, and a failing
+ * read backed off to 60 s. Now:
+ * - waiting for the other player's move: read every CHAIN_WAIT_POLL_MS, and
+ *   once more just after their deadline (+ CHAIN_DEADLINE_READ_MS);
+ * - my own turn, or the room still waiting for player B: the slow safety read;
+ * - the realtime connection dropped (Amplify Hub) or the subscription failed:
+ *   the fast fallback read until it is back; back → subscribe again + read now;
+ * - the screen comes back on / the network returns (wake()): read now,
+ *   subscribe again, rhythm reset;
+ * - a turn write that lost the race: read now;
+ * - a failing read backs off to CHAIN_MAX_POLL_MS at most (not 60 s).
+ * Cost of a 10-minute match: word-rain/CLAUDE.md (round "fix/battle-chain-realtime").
+ */
+export const CHAIN_IDLE_POLL_MS = 8000;
+export const CHAIN_FALLBACK_POLL_MS = 2500;
+export const CHAIN_WAIT_POLL_MS = 2000;
+export const CHAIN_DEADLINE_READ_MS = 1000;
+export const CHAIN_MAX_POLL_MS = 10_000;
+/** the Hub's "connected again" only subscribes anew this long after the last (re)subscribe: no loop with our own reconnects */
+export const CHAIN_RESUBSCRIBE_COOLDOWN_MS = 10_000;
+
+/** how a row reached this device (?debug=chain) */
+export type ChainVia = 'sub' | 'poll' | 'wake' | 'deadline' | 'lost' | 'live';
+
+/** waiting for the other player's move (not before the match starts, not after it ends) */
+export function waitingForOpponent(row: Pick<MatchRow, 'status' | 'turn' | 'winner'> | null, me: Side | undefined): boolean {
+  return !!row && !!me && row.status === 'playing' && !row.winner && row.turn !== me;
+}
+
+/** the safety read's rhythm for this state of the match */
+export function chainPollMs(o: { waiting: boolean; subscriptionFailed: boolean; dropped: boolean }): number {
+  if (o.waiting) return CHAIN_WAIT_POLL_MS;
+  if (o.subscriptionFailed || o.dropped) return CHAIN_FALLBACK_POLL_MS;
+  return CHAIN_IDLE_POLL_MS;
+}
+
+export interface WatchMatchOptions {
+  /** this device's seat: decides when it is waiting for the other player */
+  me?: Side;
+  /** every row received, also old copies and repeats (?debug=chain); `fresh` = passed on to onChange */
+  onArrive?: (row: MatchRow, via: ChainVia, fresh: boolean) => void;
+}
+export type WatchedMatch = (() => void) & {
+  /** the screen came back on / the network returned: read now, subscribe again */
+  wake: () => void;
+  /** read now */
+  check: () => void;
+};
+
+/** watchers by match id: a turn write that lost the race makes them read at once */
+const readers = new Map<string, Set<(via: ChainVia) => void>>();
+function readNow(id: string, via: ChainVia) {
+  readers.get(id)?.forEach((r) => r(via));
+}
 
 function errorsOf(e: unknown): Array<{ message?: string; errorType?: string }> {
   const errs = (e as { errors?: Array<{ message?: string; errorType?: string }> })?.errors;
@@ -145,15 +201,27 @@ export function useChainMatch() {
       noteRowTime(d.updateChainMatch, true);
       return d.updateChainMatch;
     } catch (e) {
-      if (isConditionFailure(e)) return null;
+      if (isConditionFailure(e)) {
+        // the row moved on without us: fetch the winning state now, not at the next poll
+        readNow(id, 'lost');
+        return null;
+      }
       throw new Error(messageOf(e));
     }
   }
 
   /** Keep `onChange` fed with the room's latest row until stop() is called. */
-  function watchMatch(id: string, onChange: (row: MatchRow) => void): () => void {
+  function watchMatch(id: string, onChange: (row: MatchRow, via: ChainVia) => void, options: WatchMatchOptions = {}): WatchedMatch {
+    const { me, onArrive } = options;
     let stopped = false;
     let sub: { unsubscribe: () => void } | null = null;
+    let subscribedAt = 0;
+    let failed = false;
+    /** the realtime connection was up during this watch and is not any more */
+    let seenConnected = isLiveConnected();
+    let dropped = false;
+    let latest: MatchRow | null = null;
+    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
     let lastTurnNo = -1;
     let lastStatus = '';
     const stop = () => {
@@ -161,37 +229,113 @@ export function useChainMatch() {
       sub?.unsubscribe();
       sub = null;
       poller.stop();
+      offLive();
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+      deadlineTimer = null;
+      readers.get(id)?.delete(read);
+      if (readers.get(id)?.size === 0) readers.delete(id);
     };
-    const push = (row: MatchRow | null) => {
+    const repoll = () => {
+      if (!stopped) poller.every(chainPollMs({ waiting: waitingForOpponent(latest, me), subscriptionFailed: failed, dropped }));
+    };
+    /** one read just after the other player's deadline: their turn ends (move or penalty) then */
+    const planDeadlineRead = () => {
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+      deadlineTimer = null;
+      if (!latest?.deadline || !waitingForOpponent(latest, me)) return;
+      const at = Date.parse(latest.deadline) + CHAIN_DEADLINE_READ_MS;
+      if (!Number.isFinite(at)) return;
+      deadlineTimer = setTimeout(() => {
+        deadlineTimer = null;
+        read('deadline');
+      }, Math.max(0, at - serverNow()));
+    };
+    const push = (row: MatchRow | null | undefined, via: ChainVia) => {
       if (stopped || !row) return;
       // older copies arriving late (poll vs subscription) are dropped
-      if (row.turnNo < lastTurnNo || (row.turnNo === lastTurnNo && row.status === lastStatus)) return;
+      const fresh = !(row.turnNo < lastTurnNo || (row.turnNo === lastTurnNo && row.status === lastStatus));
+      onArrive?.(row, via, fresh);
+      if (!fresh) return;
+      const wasWaiting = waitingForOpponent(latest, me);
       lastTurnNo = row.turnNo;
       lastStatus = row.status;
-      onChange(row);
+      latest = row;
+      onChange(row, via);
       // "ended" is final: stop, or a review screen left open keeps polling
-      if (row.status === 'ended') stop();
+      if (row.status === 'ended') return stop();
+      planDeadlineRead();
+      // whose turn it is decides the rhythm
+      if (waitingForOpponent(row, me) !== wasWaiting) repoll();
     };
-    const refresh = () => getMatch(id).then(push);
-    // backs off while reads fail (utils/poller.ts)
-    const poller = createPoller(refresh);
-    const startPolling = (ms: number) => !stopped && poller.every(ms);
-    void refresh().catch(() => {});
-    startPolling(SAFETY_POLL_MS);
-    void dataAuth().then((auth) => {
+    const read = (via: ChainVia) => {
+      if (!stopped) void getMatch(id).then((r) => push(r, via), () => {});
+    };
+    // backs off while reads fail, at most 10 s on this screen (utils/poller.ts)
+    const poller = createPoller(() => getMatch(id).then((r) => push(r, 'poll')), { maxMs: CHAIN_MAX_POLL_MS });
+
+    const listen = () =>
+      void dataAuth().then((auth) => {
+        if (stopped) return;
+        subscribedAt = Date.now();
+        try {
+          const obs = client.graphql({ query: ON_UPDATE, variables: { filter: { id: { eq: id } } }, ...auth }) as unknown as {
+            subscribe: (o: { next: (v: { data: { onUpdateChainMatch: MatchRow } }) => void; error: () => void }) => { unsubscribe: () => void };
+          };
+          const s = obs.subscribe({
+            next: (v) => push(v?.data?.onUpdateChainMatch, 'sub'),
+            error: () => {
+              failed = true;
+              repoll();
+            },
+          });
+          if (stopped) s.unsubscribe();
+          else {
+            sub?.unsubscribe();
+            sub = s;
+          }
+        } catch {
+          failed = true;
+          repoll();
+        }
+      });
+    /** close the old subscription, open a new one, read now, polling rhythm (and backoff) reset */
+    const reconnect = (via: ChainVia, resubscribe: boolean) => {
       if (stopped) return;
-      try {
-        const obs = client.graphql({ query: ON_UPDATE, variables: { filter: { id: { eq: id } } }, ...auth }) as unknown as {
-          subscribe: (o: { next: (v: { data: { onUpdateChainMatch: MatchRow } }) => void; error: () => void }) => { unsubscribe: () => void };
-        };
-        const s = obs.subscribe({ next: (v) => push(v?.data?.onUpdateChainMatch), error: () => startPolling(FALLBACK_POLL_MS) });
-        if (stopped) s.unsubscribe();
-        else sub = s;
-      } catch {
-        startPolling(FALLBACK_POLL_MS);
+      if (resubscribe) {
+        sub?.unsubscribe();
+        sub = null;
+        failed = false;
+        listen();
+      }
+      repoll();
+      read(via);
+    };
+
+    // the realtime connection's state (utils/liveConnection.ts, Amplify Hub "api")
+    const offLive = onLiveChange(() => {
+      if (stopped) return;
+      if (isLiveConnected()) {
+        const wasDropped = dropped;
+        seenConnected = true;
+        dropped = false;
+        // back after a drop: the subscription may not have survived it
+        if (wasDropped) reconnect('live', Date.now() - subscribedAt >= CHAIN_RESUBSCRIBE_COOLDOWN_MS);
+        else repoll();
+      } else if (seenConnected) {
+        dropped = true;
+        repoll();
       }
     });
-    return stop;
+
+    if (!readers.has(id)) readers.set(id, new Set());
+    readers.get(id)!.add(read);
+    read('poll');
+    repoll();
+    listen();
+    return Object.assign(stop, {
+      wake: () => reconnect('wake', true),
+      check: () => read('poll'),
+    });
   }
 
   return { getMatch, findOpenMatch, createMatch, joinMatch, writeTurn, watchMatch };

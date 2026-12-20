@@ -15,6 +15,7 @@ import { makeQr, type QrCode } from '../../utils/qr';
 import { bossKindFor } from '../../composables/useBoss';
 import { serverNow } from '../../utils/serverClock';
 import { optionsLayout } from '../../utils/fitText';
+import { createHostFlow, type HostPatch, type HostStep } from '../../utils/hostFlow';
 import { FORM_SHORT, loadFamilies, wordFormQuestions } from '../../utils/wordForm';
 import type { BattleForm } from '../../utils/battle';
 import {
@@ -32,7 +33,6 @@ import {
   speaksOnHost,
   type SpeakAt,
   bossHpFor,
-  createAutoAdvance,
   KIND_LABELS,
   makeQuestions,
   parseQuestions,
@@ -287,20 +287,46 @@ function onVisibility() {
   else {
     wakeLock = null; // the browser drops the lock when the tab is hidden
     void keepAwake();
+    // a step that could not be written: try it again now the tab is back
+    flow.retry();
   }
 }
+/** the network is back: a step that could not be written is tried again */
+function onOnline() {
+  flow.retry();
+}
 
-// ---------- after the answer: next question by itself ----------
+// ---------- moving the battle along (utils/hostFlow.ts): retries, "Thử lại", next question by itself ----------
 
 const autoLeft = ref(0);
 const autoPaused = ref(false);
-const auto = createAutoAdvance(AUTO_NEXT_SECONDS, (left) => (autoLeft.value = left), () => void next());
-const startAuto = () => auto.start(autoSeconds.value);
-function toggleAuto() {
-  if (auto.paused) auto.resume();
-  else auto.pause();
-  autoPaused.value = auto.paused;
-}
+/** the step that still failed after its retries (the "Thử lại" box) */
+const pendingStep = ref<HostStep | null>(null);
+const retryingStep = ref(false);
+const flow = createHostFlow({
+  current: () => (battle.value ? { status: battle.value.status, index: battle.value.questionIndex, count: battle.value.questionCount } : null),
+  write: (patch) => setStatus(patch),
+  bossHp: () => bossHpFor(players.value.length, battle.value?.questionCount ?? 0),
+  questionBegins: (i) => (startedAt.value = [...startedAt.value.slice(0, i), serverNow()]),
+  startClock: () => startClock(),
+  stopClock: () => stopClock(),
+  autoSeconds: () => autoSeconds.value,
+  onAutoTick: (left) => (autoLeft.value = left),
+  onState: (st) => {
+    busy.value = st.busy;
+    pendingStep.value = st.pending;
+    retryingStep.value = st.retrying;
+    autoPaused.value = st.autoPaused;
+  },
+});
+const auto = flow.auto;
+const startAuto = () => flow.startAuto();
+const toggleAuto = () => flow.toggleAuto();
+const PENDING_TEXT: Record<HostStep, string> = {
+  start: 'Chưa bắt đầu được trận',
+  reveal: 'Chưa lật được đáp án',
+  next: 'Chưa qua được câu tiếp',
+};
 
 // ---------- "listen" questions: the projector reads the word ----------
 
@@ -329,8 +355,9 @@ const answerText = computed(() => {
 const debugBattle = route.query.debug === 'battle';
 const hostLog = ref<Array<{ status: string; index: number; sentAt: number; wroteAt: number; rttMs: number }>>([]);
 
-async function setStatus(patch: Partial<Pick<Battle, 'status' | 'questionIndex' | 'bossHp'>>) {
-  if (!battle.value) return;
+/** Write one change of the battle; false when it failed (utils/hostFlow tries again). */
+async function setStatus(patch: HostPatch): Promise<boolean> {
+  if (!battle.value) return false;
   error.value = '';
   try {
     const sentAt = serverNow();
@@ -343,50 +370,35 @@ async function setStatus(patch: Partial<Pick<Battle, 'status' | 'questionIndex' 
       ];
       (window as unknown as { __battleHostLog?: unknown }).__battleHostLog = hostLog.value;
     }
+    return true;
   } catch (e) {
     error.value = (e as Error).message;
+    return false;
   }
 }
 
-async function start() {
+function start() {
   if (!battle.value || busy.value) return;
-  busy.value = true;
   sound.bossAppear();
-  startedAt.value = [serverNow()];
-  await setStatus({ status: 'question', questionIndex: 0, bossHp: bossHpFor(players.value.length, battle.value.questionCount) });
-  startClock();
-  busy.value = false;
+  void flow.start();
 }
 
-let revealing = false;
-async function reveal() {
-  if (revealing || status.value !== 'question') return;
-  revealing = true;
-  stopClock();
-  await setStatus({ status: 'reveal' });
-  revealing = false;
-  autoPaused.value = false;
-  startAuto();
+function reveal() {
+  return flow.reveal();
 }
 
-async function next() {
-  if (!battle.value || busy.value || status.value !== 'reveal') return;
-  auto.stop();
-  busy.value = true;
-  const last = index.value + 1 >= battle.value.questionCount;
-  if (last) {
-    await setStatus({ status: 'ended' });
-  } else {
-    const nextIndex = index.value + 1;
-    startedAt.value = [...startedAt.value.slice(0, nextIndex), serverNow()];
-    await setStatus({ status: 'question', questionIndex: nextIndex });
-    startClock();
-  }
-  busy.value = false;
+function next() {
+  return flow.next();
 }
 
 function newBattle() {
-  auto.stop();
+  // drops a step waiting to be tried again, stops the auto advance
+  flow.cancel();
+  // nothing of this battle may carry into the next one made on this page (its clock, its question start times)
+  stopClock();
+  timeLeft.value = 0;
+  startedAt.value = [];
+  hostLog.value = [];
   wasHidden.value = false;
   void wakeLock?.release().catch(() => {});
   wakeLock = null;
@@ -400,6 +412,7 @@ function newBattle() {
 
 onMounted(async () => {
   document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('online', onOnline);
   await teacher.ensureSession();
   ready.value = true;
   if (!isTeacher.value) return;
@@ -430,7 +443,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibility);
-  auto.stop();
+  window.removeEventListener('online', onOnline);
+  flow.cancel();
   void wakeLock?.release().catch(() => {});
   stopBattle?.();
   stopPlayers?.();
@@ -639,6 +653,13 @@ onBeforeUnmount(() => {
       </div>
     </template>
 
+    <!-- a step that could not be written, even after retrying: the battle waits for this -->
+    <PixelPanel v-if="battle && pendingStep" tone="accent" class="step-failed" role="alert">
+      <p class="step-failed-text">⚠ {{ PENDING_TEXT[pendingStep] }} (mạng?). Học sinh đang chờ.</p>
+      <PixelButton variant="primary" size="lg" @click="flow.retry()">↻ Thử lại</PixelButton>
+      <p class="muted small">Có mạng lại thì máy tự thử lại.</p>
+    </PixelPanel>
+    <p v-else-if="battle && retryingStep" class="muted" role="status">Chưa ghi được, đang thử lại<span class="blink">…</span></p>
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
     <details v-if="debugBattle && hostLog.length" class="debug px-sunken" open>
       <summary>debug=battle (máy chiếu)</summary>
@@ -661,6 +682,18 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.step-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-top: var(--sp-4);
+  padding: var(--sp-4);
+  text-align: center;
+}
+.step-failed-text {
+  font-size: var(--fs-lg);
+}
 .kinds {
   flex-basis: 100%;
 }
