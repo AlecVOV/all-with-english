@@ -34,6 +34,9 @@ jobs:
       # own build and git ignores. A stub is enough to build the static site.
       - name: Stub amplify_outputs.json
         run: echo '{"version":"1.4"}' > amplify_outputs.json
+      # .vue files included; vue-tsc + TypeScript 5 are installed apart from the
+      # project's TypeScript 7 (scripts/typecheck-vue.mjs)
+      - run: npm run typecheck:vue
       - run: npm run generate
         env:
           NITRO_PRESET: static
