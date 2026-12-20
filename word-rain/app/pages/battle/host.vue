@@ -387,6 +387,12 @@ async function next() {
 
 function newBattle() {
   auto.stop();
+  // nothing of this battle may carry into the next one made on this page (its clock, its question start times)
+  stopClock();
+  timeLeft.value = 0;
+  startedAt.value = [];
+  autoPaused.value = false;
+  hostLog.value = [];
   wasHidden.value = false;
   void wakeLock?.release().catch(() => {});
   wakeLock = null;

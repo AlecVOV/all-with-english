@@ -15,6 +15,12 @@
  *   once by themselves, then "Nghe lại" / "Đọc chậm" up to 3 times;
  * - ?debug=battle lists, for every change, the server time it was made, when
  *   this phone got it, how (subscription / poll / check), and the delay.
+ *
+ * 2026-12-20: everything kept about one battle (when each question began,
+ * the reads spent on it) lives in one run (utils/battleRun.ts), dropped when
+ * the student leaves or follows another battle. It used to be keyed by the
+ * question's number alone, so a second battle on the same page took the
+ * first one's start times: "Hết giờ!" at once, no answer box.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { revealReadDelay, type Battle, type BattlePlayer, type BattleVia, type WatchedBattle } from '../../composables/useBattle';
@@ -22,6 +28,7 @@ import { serverNow } from '../../utils/serverClock';
 import { loadProfile } from '../../composables/useGameResults';
 import { bossKindFor } from '../../composables/useBoss';
 import { reloadFresh } from '../../utils/reloadApp';
+import { answerView, createBattleRun, type BattleRun } from '../../utils/battleRun';
 import {
   answerPoints,
   AUTO_NEXT_SECONDS,
@@ -110,17 +117,24 @@ const hpMax = computed(() => battle.value?.bossHp ?? 1);
 const hpLeft = computed(() => Math.max(0, hpMax.value - hits.value));
 const ranked = computed(() => rankPlayers(allPlayers.value));
 const myRank = computed(() => (me.value ? rankOf(allPlayers.value, me.value.id) : 0));
+/** what the answer area shows (utils/battleRun answerView) */
+const view = computed(() =>
+  answerView({ hasVerdict: verdict.value?.index === index.value, answered: answeredThis.value, timeLeft: timeLeft.value, late: lateQuestion.value }),
+);
 
 // ---------- the question clock, on the server's time (round 11) ----------
 
 const timeLeft = ref(0);
 let clock: ReturnType<typeof setInterval> | null = null;
-/** server time each question began (the first copy of the row showing it) */
-const questionStart = new Map<number, number>();
+/** the battle this phone plays: when each question began, the reads spent on it (null outside a battle) */
+let run: BattleRun | null = null;
+/** the current question was already over on the host's screen when this phone heard of it */
+const lateQuestion = ref(false);
 function startClock() {
-  if (clock) clearInterval(clock);
+  stopClock();
   const seconds = battle.value?.seconds ?? 20;
-  const begun = questionStart.get(index.value) ?? serverNow();
+  const begun = run?.startOf(index.value) ?? serverNow();
+  lateQuestion.value = run?.lateOn(index.value) ?? false;
   const tick = () => {
     timeLeft.value = secondsLeft(begun, seconds, serverNow());
     if (timeLeft.value === 0 && clock) clearInterval(clock);
@@ -128,12 +142,15 @@ function startClock() {
   tick();
   clock = setInterval(tick, 200);
 }
+function stopClock() {
+  if (clock) clearInterval(clock);
+  clock = null;
+}
 
 // ---------- reading when a change is due (round 11) ----------
 
 const autoSeconds = computed(() => questions.value[0]?.auto ?? AUTO_NEXT_SECONDS);
 let expectTimers: Array<ReturnType<typeof setTimeout>> = [];
-const expectedUsed = new Map<number, number>();
 function clearExpected() {
   expectTimers.forEach(clearTimeout);
   expectTimers = [];
@@ -146,10 +163,8 @@ function planExpected(b: Battle) {
     const wait = Math.max(0, at - serverNow());
     expectTimers.push(
       setTimeout(() => {
-        const i = battle.value?.questionIndex ?? 0;
-        const used = expectedUsed.get(i) ?? 0;
-        if (used >= MAX_EXPECTED_READS || battle.value?.id !== b.id) return;
-        expectedUsed.set(i, used + 1);
+        if (battle.value?.id !== b.id || run?.battleId !== b.id) return;
+        if (!run.takeExpectedRead(battle.value.questionIndex, MAX_EXPECTED_READS)) return;
         stopBattle?.check();
       }, wait),
     );
@@ -180,8 +195,10 @@ function logArrival(b: Battle, via: ArrivalLog['via']) {
 
 /** a newer copy of the battle, from wherever */
 function onBattle(b: Battle, via: ArrivalLog['via']) {
+  // a late copy of a battle this phone has left
+  if (!run || b.id !== run.battleId) return;
   logArrival(b, via);
-  if (b.status === 'question' && !questionStart.has(b.questionIndex)) questionStart.set(b.questionIndex, b.updatedAt ? Date.parse(b.updatedAt) : serverNow());
+  run.note(b, serverNow());
   battle.value = b;
   planExpected(b);
 }
@@ -228,9 +245,30 @@ watch([status, index], ([s]) => {
 
 // ---------- joining ----------
 
+/** Drop everything kept about the battle this phone was in (stop its watcher and timers first). */
+function resetBattleState() {
+  clearExpected();
+  stopClock();
+  stopReading();
+  run = null;
+  timeLeft.value = 0;
+  lateQuestion.value = false;
+  verdict.value = null;
+  sending.value = false;
+  hurt.value = false;
+  finalBlow.value = false;
+  replays.value = 0;
+  error.value = '';
+  recorded = false;
+  arrivals.value = [];
+  players.value = [];
+}
+
 function follow(b: Battle) {
   stopBattle?.();
-  stopReading();
+  stopBattle = null;
+  resetBattleState();
+  run = createBattleRun(b.id);
   onBattle(b, 'join');
   stopBattle = api.watchBattle(b.id, onBattle);
   // who is in the room so far (a reload in the middle of a battle: the ranking)
@@ -318,16 +356,12 @@ function recordBattle() {
 }
 
 function leave() {
-  clearExpected();
   stopBattle?.();
-  stopReading();
+  stopBattle = null;
+  resetBattleState();
   sessionStorage.removeItem(SESSION_KEY);
   battle.value = null;
   me.value = null;
-  players.value = [];
-  verdict.value = null;
-  finalBlow.value = false;
-  recorded = false;
 }
 
 onMounted(async () => {
@@ -355,7 +389,7 @@ onBeforeUnmount(() => {
   clearExpected();
   stopBattle?.();
   stopReading();
-  if (clock) clearInterval(clock);
+  stopClock();
   music.setScene('menu');
 });
 </script>
@@ -424,12 +458,14 @@ onBeforeUnmount(() => {
         </p>
         <p v-else-if="current.kind === 'listen' && !listenWord" class="muted small">Nghe từ trên loa của lớp.</p>
 
-        <template v-if="verdict && verdict.index === index">
+        <template v-if="view === 'verdict' && verdict">
           <p v-if="verdict.correct" class="verdict ok" role="status">✓ ĐÚNG! <span class="font-arcade">+{{ verdict.points }}</span></p>
           <p v-else class="verdict no" role="status">✗ Sai rồi, chờ đáp án trên màn hình nhé.</p>
         </template>
-        <p v-else-if="answeredThis" class="verdict" role="status">Đã trả lời câu này.</p>
-        <p v-else-if="timeLeft <= 0" class="verdict no" role="status">Hết giờ!</p>
+        <p v-else-if="view === 'answered'" class="verdict" role="status">Đã trả lời câu này.</p>
+        <!-- heard of the question only after its time was up on the host's screen (slow network, screen was off) -->
+        <p v-else-if="view === 'late'" class="verdict no" role="status">Câu này đã hết giờ trên máy thầy cô.</p>
+        <p v-else-if="view === 'timeout'" class="verdict no" role="status">Hết giờ!</p>
         <BattleAnswer v-else :key="index" :q="current" :disabled="sending" @answer="answer" />
         <p class="muted small">Mỗi câu chỉ được trả lời một lần. Càng nhanh càng nhiều điểm.</p>
       </template>
