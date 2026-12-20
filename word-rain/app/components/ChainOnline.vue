@@ -15,6 +15,7 @@
 import { ROOM_NOT_KEPT } from '../utils/rooms';
 import { serverNow } from '../utils/serverClock';
 import type { ChainVia, WatchedMatch } from '../composables/useChainMatch';
+import { createPenaltyGate } from '../utils/chainPenalty';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { verifyWord } from '../utils/dictionary';
 import { browserStore } from '../utils/localStore';
@@ -179,7 +180,7 @@ function enter(r: MatchRow) {
   state.value = rowToState(r);
   sessionStorage.setItem(SESSION_KEY, JSON.stringify({ id: r.id, me: me.value }));
   stop?.();
-  penalising = -1;
+  penalty.reset();
   arrivals.value = [];
   stop = api.watchMatch(r.id, onRow, { me: me.value, onArrive: debugChain ? logArrival : undefined });
   if (clock) clearInterval(clock);
@@ -266,13 +267,20 @@ function tick() {
   if (left < -GRACE_MS) void penalise(s);
 }
 
-let penalising = -1;
+/** one penalty write per missed turn at a time; a failed one (network) is tried again 3 s later (utils/chainPenalty.ts) */
+const penalty = createPenaltyGate();
 async function penalise(s: ChainState) {
-  if (!row.value || penalising === s.turnNo) return;
-  penalising = s.turnNo;
+  if (!row.value || !penalty.canTry(s.turnNo, Date.now())) return;
+  penalty.started(s.turnNo);
   const next = timeOut(s);
-  const written = await api.writeTurn(row.value.id, s.turnNo, { ...statePatch(next), deadline: deadlineFrom(serverNow()) }).catch(() => null);
-  if (written) onRow(written);
+  try {
+    const written = await api.writeTurn(row.value.id, s.turnNo, { ...statePatch(next), deadline: deadlineFrom(serverNow()) });
+    // null: the other device wrote first; writeTurn has asked the watcher to read the row now
+    penalty.done(s.turnNo);
+    if (written) onRow(written);
+  } catch {
+    penalty.failed(s.turnNo, Date.now());
+  }
 }
 
 const deadlineFrom = (now: number) => new Date(now + (row.value?.seconds ?? DEFAULT_SECONDS) * 1000).toISOString();
@@ -354,7 +362,7 @@ function leave() {
   stop?.();
   stop = null;
   // turnNo starts again at 0 in the next match: a stale value would skip one of its timeouts
-  penalising = -1;
+  penalty.reset();
   if (clock) clearInterval(clock);
   sessionStorage.removeItem(SESSION_KEY);
   row.value = null;
