@@ -15,13 +15,21 @@ export interface Poller {
   readonly delay: number;
 }
 
-export function createPoller(read: () => Promise<unknown>): Poller {
+export interface PollerOptions {
+  /** the longest wait while reads fail (default MAX_POLL_MS); a live game screen keeps it short */
+  maxMs?: number;
+}
+
+export function createPoller(read: () => Promise<unknown>, options: PollerOptions = {}): Poller {
+  const maxMs = options.maxMs ?? MAX_POLL_MS;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let base = 0;
   let delay = 0;
   let stopped = false;
   const next = () => {
     if (stopped || !base) return;
+    // every() called during a read has already scheduled one: never run two chains of reads
+    if (timer) clearTimeout(timer);
     timer = setTimeout(async () => {
       timer = null;
       let ok = true;
@@ -30,7 +38,7 @@ export function createPoller(read: () => Promise<unknown>): Poller {
       } catch {
         ok = false;
       }
-      delay = ok ? base : Math.min(MAX_POLL_MS, delay * 2);
+      delay = ok ? base : Math.min(maxMs, delay * 2);
       next();
     }, delay);
   };
